@@ -17,9 +17,7 @@ KSRC="${KSRC:-/lib/modules/$(uname -r)/build}"
 J="-j$(nproc)"
 
 # Steps of tests.yml that this gate does not run, and why.
-declare -A SKIP=(
-  [unit]='make check does not compile: the stubs lag the BCM43602 OTP and firmware code (#6)'
-)
+declare -A SKIP=()
 
 results=()
 fail=0
