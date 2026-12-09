@@ -150,7 +150,13 @@ MARK="b43next-1542-probe-$EPOCH"
 echo "$MARK" > /dev/kmsg
 modprobe mac80211
 modprobe cordic 2>&1 || true
-insmod "$KO" fwpostfix=-1539 verbose=3 bcm43602_tx=1
+# PROBE_LEGACY=1 adds bcm43602_legacy=1 (no HT and no VHT announced, #1542).
+if [ "${PROBE_LEGACY:-0}" = 1 ]; then
+  echo "bcm43602_legacy=1" > "$OUT/module_args.txt"
+  insmod "$KO" fwpostfix=-1539 verbose=3 bcm43602_tx=1 bcm43602_legacy=1
+else
+  insmod "$KO" fwpostfix=-1539 verbose=3 bcm43602_tx=1
+fi
 sleep 3
 echo "card driver after load: $(basename "$(readlink -f /sys/bus/pci/devices/0000:03:00.0/driver 2>&1)" 2>&1)"
 

@@ -122,6 +122,15 @@ static bool modparam_bcm43602_tx = true;
 module_param_named(bcm43602_tx, modparam_bcm43602_tx, bool, 0444);
 MODULE_PARM_DESC(bcm43602_tx, "BCM43602 (core rev 49): allow transmit (default on)");
 
+/*
+ * BCM43602 (#1542) diagnostic: announce no HT and no VHT on core rev 49, so
+ * the AP sends its data frames at legacy rates. In ajob 13009 the chip gave
+ * the host beacons and management frames only, no data frame from the AP.
+ */
+static bool modparam_bcm43602_legacy;
+module_param_named(bcm43602_legacy, modparam_bcm43602_legacy, bool, 0444);
+MODULE_PARM_DESC(bcm43602_legacy, "BCM43602 (core rev 49) diagnostic: announce no HT and no VHT (default off)");
+
 static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
 {
 	return dev && dev->dev->core_rev == 49 && !modparam_bcm43602_tx;
@@ -8207,6 +8216,12 @@ static void b43_ac_set_ht_vht_cap(struct b43_wldev *dev,
 	 * capabilities 0x0f824832, SU beamformer and two sounding dimensions
 	 * on three chains, against 0x03800032 without).
 	 */
+	/* BCM43602 (#1542) diagnostic, see modparam_bcm43602_legacy. */
+	if (dev->dev->core_rev == 49 && modparam_bcm43602_legacy) {
+		memset(ht, 0, sizeof(*ht));
+		memset(vht, 0, sizeof(*vht));
+		return;
+	}
 	if (modparam_txbf && tx_nss > 1)
 		vht->cap |= IEEE80211_VHT_CAP_SU_BEAMFORMER_CAPABLE |
 			    FIELD_PREP(IEEE80211_VHT_CAP_SOUNDING_DIMENSIONS_MASK,
