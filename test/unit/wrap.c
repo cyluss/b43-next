@@ -1762,6 +1762,31 @@ void bcmn_cc_mask32(struct bcmn_drv_cc *cc, u16 offset, u32 mask)
 }
 
 /*
+ * Chipcommon reads and writes of the BCM43602 OTP reader. No profile has
+ * chip 0xaa52, so no capture holds them: not traced, and reads return 0.
+ */
+u32 bcmn_cc_read32(struct bcmn_drv_cc *cc, u16 offset)
+{
+	(void)cc;
+	(void)offset;
+	return 0;
+}
+
+void bcmn_cc_write32(struct bcmn_drv_cc *cc, u16 offset, u32 val)
+{
+	(void)cc;
+	(void)offset;
+	(void)val;
+}
+
+u32 bcmn_read16(struct bcmn_device *core, u16 offset)
+{
+	(void)core;
+	(void)offset;
+	return 0;
+}
+
+/*
  * PLL readback for the driver's own PLLCTL verification. Not traced: the
  * reference captures were taken before the tracer logged PLL reads, so
  * emitting a line here would desync compare.py; the value is what the
