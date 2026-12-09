@@ -656,6 +656,31 @@
 #define SSBN_SPROM11_DOT11AGDUPHRPO	0x01B2
 #define SSBN_SPROM11_DOT11AGDUPLRPO	0x01B4
 
+/*
+ * BCM43602 (#1541): SROM revision 12. The header (MAC address, country code,
+ * txrxc, FEM words, subband5gver) and the power-per-rate words keep their
+ * rev 11 offsets. The antenna gain bytes swap within their words, and the
+ * per-chain power blocks move to 0x0200 with stride 0x90. Source: the
+ * bcm43602-driver rev 12 table (c-driver/bcm43602_min/sprom_rev12_table.h),
+ * checked against the live SROM of the MacBook's card.
+ */
+#define SSBN_SPROM12_AGBG10		0x00A2	/* agbg0 high byte, agbg1 low */
+#define SSBN_SPROM12_AGBG2A0		0x00A4	/* agbg2 high byte, aga0 low */
+#define SSBN_SPROM12_AGA21		0x00A6	/* aga1 high byte, aga2 low */
+#define SSBN_SPROM12_MCSLR5GLPO_MASK	0x0FFF
+#define SSBN_SPROM12_RXGAINS5GMH	0x03C6	/* one u16 per chain: 5gm (lo) / 5gh (hi) */
+
+#define SSBN_SPROM12_PWR_INFO_CORE0	0x0200
+#define SSBN_SPROM12_PWR_INFO_CORE1	0x0290
+#define SSBN_SPROM12_PWR_INFO_CORE2	0x0320
+
+#define SSBN_SPROM12_PWR_MAXP2GA		0x0000	/* maxp2ga (lo) / maxp5gb4a (hi) */
+#define SSBN_SPROM12_PWR_RXGAINS1	0x000A	/* 2g  (lo) / 5gl (hi) */
+#define SSBN_SPROM12_PWR_MAXP5GA		0x000C	/* maxp5gb0a..b3a, 2 x u16 */
+#define SSBN_SPROM12_PWR_PA5GA		0x0010	/* 5 groups x 4 u16 */
+#define SSBN_SPROM12_PWR_PA5GA_BW80	0x0068	/* 4 u16, the 80 MHz block at ch36 */
+#define SSBN_SPROM12_PWR_PA5GA_BW80HI	0x0088	/* 4 u16, the upper 80 MHz block */
+
 /* Values for boardflags_lo read from SPROM */
 #define SSBN_BFL_BTCOEXIST		0x0001	/* implements Bluetooth coexistance */
 #define SSBN_BFL_PACTRL			0x0002	/* GPIO 9 controlling the PA */

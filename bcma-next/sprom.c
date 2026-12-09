@@ -635,6 +635,112 @@ static void bcmn_sprom_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
 }
 
 /*
+ * BCM43602 (#1541): the five rev 12 5 GHz bands b0..b4 onto the four slots
+ * that b43_ppr_sprom_r11_subband() indexes: 0 below 5210 MHz (5250 at 40 MHz),
+ * 1 below 5500, 2 below 5745, 3 above. The rev 12 bands split 5 GHz at 5250,
+ * 5500, 5600 and 5745, so slots 1 and 2 each span two bands. A slot takes the
+ * lower maximum of its bands. A target above the vendor's drives the PA
+ * harder than the board was characterised for. From sprom_fill.c
+ * fill_maxp5ga() of the bcm43602-driver daily driver.
+ */
+static void bcmn_sprom_r12_maxp5ga(u8 maxp5ga[4], const u8 b[5])
+{
+	maxp5ga[0] = b[0];
+	maxp5ga[1] = min(b[0], b[1]);
+	maxp5ga[2] = min(b[2], b[3]);
+	maxp5ga[3] = b[4];
+}
+
+/*
+ * BCM43602 (#1541): SROM revision 12. The rev 11 extractor reads the fields
+ * at the offsets rev 12 keeps: MAC address, board type and flags, country
+ * code, txrxc, FEM words, subband5gver and the power-per-rate words. This
+ * function then replaces the fields that moved, from the rev 12 table of the
+ * bcm43602-driver daily driver (sprom_rev12_table.h, sprom_fill.c):
+ * - the per-chain power blocks (maxp2ga, maxp5ga, pa5ga_r12, the 80 MHz
+ *   blocks and the 2g/5gl rx gains), core 0 at word 256, stride 72 words;
+ * - the 5gm/5gh rx gains, one word per chain from word 483;
+ * - the antenna gains, whose bytes swap within words 81-83;
+ * - the mcslr5glpo mask.
+ * pa2ga[] and pa5ga[] stay 0: rev 12 has no rev 11 three-coefficient model.
+ * Word 92 is not TEMPDELTA on rev 12, so phycal_tempdelta, temps_period and
+ * temps_hysteresis take their unprogrammed values, as the daily driver does.
+ */
+static void bcmn_sprom_extract_r12(struct bcmn_bus *bus, const u16 *sprom)
+{
+	static const u16 pwr_info_offset[] = {
+		SSBN_SPROM12_PWR_INFO_CORE0,
+		SSBN_SPROM12_PWR_INFO_CORE1,
+		SSBN_SPROM12_PWR_INFO_CORE2,
+	};
+	s8 g0, g1, g2;
+	u8 b[5];
+	u16 v;
+	int i, j;
+
+	BUILD_BUG_ON(ARRAY_SIZE(pwr_info_offset) >
+		     ARRAY_SIZE(bus->sprom.core_pwr_info));
+
+	bcmn_sprom_extract_r11(bus, sprom);
+
+	memset(bus->sprom.core_pwr_info, 0, sizeof(bus->sprom.core_pwr_info));
+	memset(&bus->sprom.rxgains_2g, 0, sizeof(bus->sprom.rxgains_2g));
+	memset(&bus->sprom.rxgains_5gl, 0, sizeof(bus->sprom.rxgains_5gl));
+	memset(&bus->sprom.rxgains_5gm, 0, sizeof(bus->sprom.rxgains_5gm));
+	memset(&bus->sprom.rxgains_5gh, 0, sizeof(bus->sprom.rxgains_5gh));
+
+	for (i = 0; i < ARRAY_SIZE(pwr_info_offset); i++) {
+		struct ssbn_sprom_core_pwr_info *p = &bus->sprom.core_pwr_info[i];
+		u16 base = pwr_info_offset[i];
+
+		v = sprom[SPOFF(base + SSBN_SPROM12_PWR_MAXP2GA)];
+		p->maxp2ga = v & 0xff;
+		p->maxpwr_2g = p->maxp2ga;
+		b[4] = v >> 8;
+		v = sprom[SPOFF(base + SSBN_SPROM12_PWR_MAXP5GA)];
+		b[0] = v & 0xff;
+		b[1] = v >> 8;
+		v = sprom[SPOFF(base + SSBN_SPROM12_PWR_MAXP5GA) + 1];
+		b[2] = v & 0xff;
+		b[3] = v >> 8;
+		bcmn_sprom_r12_maxp5ga(p->maxp5ga, b);
+
+		for (j = 0; j < ARRAY_SIZE(p->pa5ga_r12); j++)
+			p->pa5ga_r12[j] =
+				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA) + j];
+		for (j = 0; j < ARRAY_SIZE(p->pa5ga_r12_bw80[0]); j++) {
+			p->pa5ga_r12_bw80[0][j] =
+				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA_BW80) + j];
+			p->pa5ga_r12_bw80[1][j] =
+				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA_BW80HI) + j];
+		}
+
+		v = sprom[SPOFF(base + SSBN_SPROM12_PWR_RXGAINS1)];
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_2g,  i,  v       & 0xff);
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gl, i, (v >> 8) & 0xff);
+		v = sprom[SPOFF(SSBN_SPROM12_RXGAINS5GMH) + i];
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gm, i,  v       & 0xff);
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gh, i, (v >> 8) & 0xff);
+	}
+
+	SPEX(mcslr5gpo[0], SSBN_SPROM11_MCSLR5GLPO, SSBN_SPROM12_MCSLR5GLPO_MASK);
+
+	/* The highest gain of the three antennas of each band, as sprom_fill.c */
+	g0 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGBG10)] >> 8);
+	g1 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGBG10)] & 0xff);
+	g2 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGBG2A0)] >> 8);
+	bus->sprom.antenna_gain_qdb[0] = max3(g0, g1, g2);
+	g0 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGBG2A0)] & 0xff);
+	g1 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGA21)] >> 8);
+	g2 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGA21)] & 0xff);
+	bus->sprom.antenna_gain_qdb[1] = max3(g0, g1, g2);
+
+	bus->sprom.phycal_tempdelta = 255;
+	bus->sprom.temps_period = 0xf;
+	bus->sprom.temps_hysteresis = 0;
+}
+
+/*
  * Indicates the presence of external SPROM.
  */
 static bool bcmn_sprom_ext_available(struct bcmn_bus *bus)
@@ -802,14 +908,10 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 		bcmn_warn(bus, "Invalid SPROM read from the PCIe card, trying to use fallback SPROM\n");
 		err = bcmn_fill_sprom_with_fallback(bus, &bus->sprom);
 	} else {
-		/*
-		 * BCM43602 (#1539): rev 12 has no extractor yet. The rev 11
-		 * one reads the MAC address, country code, chains, FEM and
-		 * subband words at the offsets rev 12 has them too. The
-		 * per-core power blocks moved (core 0 at 0x200 in rev 12),
-		 * so those fields are wrong until rev 12 gets its own.
-		 */
-		if (bus->sprom.revision == 11 || bus->sprom.revision == 12)
+		/* BCM43602 (#1541): rev 12 has its own extractor. */
+		if (bus->sprom.revision == 12)
+			bcmn_sprom_extract_r12(bus, sprom);
+		else if (bus->sprom.revision == 11)
 			bcmn_sprom_extract_r11(bus, sprom);
 		else
 			bcmn_sprom_extract_r8(bus, sprom);
