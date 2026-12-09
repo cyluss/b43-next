@@ -143,6 +143,9 @@ struct ssbn_sprom_core_pwr_info {
 	u8 maxp5ga[4];
 	u16 pa2ga[3];
 	u16 pa5ga[12];
+	/* SROM rev 12 est_pwr coefficients, as in ssbn.h */
+	u16 pa5ga_r12[20];
+	u16 pa5ga_r12_bw80[2][4];
 };
 
 /*
@@ -206,6 +209,7 @@ struct ssbn_sprom {
 	u32 legofdmbw202gpo, legofdmbw205glpo, legofdmbw205gmpo, legofdmbw205ghpo;
 
 	u8 revision;
+	u8 est_pwr_bw80;	/* SSBN_EST_PWR_* of ssbn.h */
 	u16 boardflags_lo, boardflags_hi;
 	u16 boardflags2_lo, boardflags2_hi;
 	u8 rxchain;
@@ -359,6 +363,8 @@ static inline int b43_status(struct b43_wldev *dev) { return B43_STAT_STARTED; }
 #define b43info(wl, fmt, ...) fprintf(stderr, "b43info: " fmt, ##__VA_ARGS__)
 #define b43warn(wl, fmt, ...) fprintf(stderr, "b43warn: " fmt, ##__VA_ARGS__)
 #define b43err(wl, fmt, ...)  fprintf(stderr, "b43err: "  fmt, ##__VA_ARGS__)
+#define wiphy_info(wiphy, fmt, ...) \
+	fprintf(stderr, "wiphy_info: " fmt, ##__VA_ARGS__)
 
 /*
  * Low-level hardware accessors -- provided by wrap.c. On real hardware

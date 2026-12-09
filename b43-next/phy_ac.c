@@ -41,6 +41,7 @@
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/iopoll.h>
+#include <linux/moduleparam.h>
 #include <linux/slab.h>
 #include <crypto/sha2.h>
 #include "b43.h"
@@ -52,6 +53,16 @@
 #include "rates.h"
 #include "calstat.h"
 #include "calibrate.h"
+
+/*
+ * The hardware on/off arm of the SROM revision 12 est_pwr table (#14), see
+ * b43_phy_ac_est_pwr_lut(). On by default: the rev 12 coefficients are used
+ * when the board's SROM revision is 12 or higher. 0 keeps the rev 11 path,
+ * which on a rev 12 board takes the default coefficients.
+ */
+static bool modparam_bcm43602_est_pwr_r12 = true;
+module_param_named(bcm43602_est_pwr_r12, modparam_bcm43602_est_pwr_r12, bool, 0444);
+MODULE_PARM_DESC(bcm43602_est_pwr_r12, "AC-PHY: build the 5 GHz TSSI est_pwr tables from the SROM rev 12 PA coefficients when the SROM revision is 12 or higher (default on; 0 = rev 11 path, default coefficients on rev 12)");
 
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
@@ -2805,6 +2816,70 @@ static void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev)
 }
 
 /*
+ * SROM revision 12 est_pwr model (#14), as the reference driver computes it.
+ *
+ * The 5 GHz slot (1..5) of a channel centre for subband5gver 5, which picks
+ * the group (slot - 1) of pa5ga_r12: 5170-5249, 5250-5499, 5500-5599,
+ * 5600-5744, anything else.
+ */
+static int b43_phy_ac_r12_slot(u16 freq)
+{
+	if (freq >= 5170 && freq < 5250)
+		return 1;
+	if (freq >= 5250 && freq < 5500)
+		return 2;
+	if (freq >= 5500 && freq < 5600)
+		return 3;
+	if (freq >= 5600 && freq < 5745)
+		return 4;
+	return 5;
+}
+
+/*
+ * The fit of the 5 GHz table, from pdgain5g: v = pdgain5g - 0x18 selects
+ * fit 1 for v of 1 and 2, fit 0 for v of 0 and 4 and for any other value.
+ */
+static u8 b43_phy_ac_est_pwr_fit_r12(u8 pdgain)
+{
+	return (pdgain == 0x19 || pdgain == 0x1a) ? 1 : 0;
+}
+
+/*
+ * The 128 entries from one chain's A, B, C, D (signed), with truncating
+ * integer division:
+ *   fit 0: v = (B*k)/2 + A*128 + (D*k)/(k-128) + (C*k*k)/128,
+ *          entry = v < 0x2000 ? 0 : v >> 13
+ *   fit 1: v = (B*k*k)/4096 + A*16 + (k ? (C*k*k)/(k*k - 2*D) : 0),
+ *          entry = v < 0x400 ? 0 : v >> 10
+ * Both cap at 0x7f and floor at 0, not at -8 as the rev 11 model does. Fit 1
+ * takes the quotient as 0 where k*k == 2*D, which would divide by zero.
+ * Every product fits in 32 bits: |C|*127*127 < 2^29.
+ */
+static void b43_phy_ac_est_pwr_lut_r12(s16 A, s16 B, s16 C, s16 D, u8 fit,
+				       u16 *lut)
+{
+	s32 a = A, b = B, c = C, d = D;
+	s32 k;
+
+	for (k = 0; k < 128; k++) {
+		s32 v, out;
+
+		if (fit == 0) {
+			v = (b * k) / 2 + a * 128 + (d * k) / (k - 128) +
+			    (c * k * k) / 128;
+			out = v < 0x2000 ? 0 : v >> 13;
+		} else {
+			s32 den = k * k - 2 * d;
+			s32 r = (k == 0 || den == 0) ? 0 : (c * k * k) / den;
+
+			v = (b * k * k) / 4096 + a * 16 + r;
+			out = v < 0x400 ? 0 : v >> 10;
+		}
+		lut[k] = (u16)(out > 0x7f ? 0x7f : out);
+	}
+}
+
+/*
  * est_pwr transfer function for one core: b43_ppr_est_pwr() over 128
  * entries instead of the N-PHY's 64, capped at 0x7f. The coefficients are
  * the SPROM pa5ga[] triple of the current sub-band, with a per-core default
@@ -2813,21 +2888,54 @@ static void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev)
  * On 2.4 GHz the triple is pa2ga[], one for the band; with the archer-t5e's
  * SROM this matches its tables 0x40 and 0x60 128/128 on both chains. No board
  * here has an empty pa2ga, so the 5 GHz default is used for 2.4 GHz too.
+ *
+ * SROM revision 12 (#14): the rev 11 field pa5ga[] stays 0 on rev 12, so
+ * this function used the default coefficients there, not the board's. Rev
+ * 12 has its own model: four words A, B, C, D per chain per 5 GHz slot
+ * (pa5ga_r12) and one of two integer fits selected by pdgain5g, as the
+ * reference driver builds it (b43_phy_ac_est_pwr_lut_r12()). On 5 GHz with
+ * SROM revision 12 or higher and bcm43602_est_pwr_r12 on, the table comes
+ * from that model. Revision 11 and lower, 2.4 GHz, and a rev 12 board
+ * without usable rev 12 data (subband5gver other than 5, no channel yet, A
+ * of 0) keep the path below unchanged.
+ *
+ * @freq is the channel centre in MHz, 0 while no channel is set. Returns
+ * true when the rev 12 model filled @lut.
  */
-static void b43_phy_ac_est_pwr_lut(struct b43_wldev *dev, unsigned int core,
-				   unsigned int grp, u16 *lut)
+static bool b43_phy_ac_est_pwr_lut(struct b43_wldev *dev, unsigned int core,
+				   unsigned int grp, u16 freq, u16 *lut)
 {
 	static const struct { s16 a1, b0, b1; } pwrdet_def[3] = {
 		{ (s16)0xff49, (s16)0x12d9, (s16)0xfd99 },
 		{ (s16)0xff54, (s16)0x1212, (s16)0xfd89 },
 		{ (s16)0xff53, (s16)0x11b7, (s16)0xfdc0 },
 	};
-	const struct ssbn_sprom_core_pwr_info *pw =
-		&dev->dev->bus_sprom->core_pwr_info[core];
-	const u16 *pa = b43_current_band(dev->wl) == NL80211_BAND_2GHZ ?
-		pw->pa2ga : &pw->pa5ga[grp * 3];
+	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
+	const struct ssbn_sprom_core_pwr_info *pw = &sprom->core_pwr_info[core];
+	bool g = b43_current_band(dev->wl) == NL80211_BAND_2GHZ;
+	const u16 *pa = g ? pw->pa2ga : &pw->pa5ga[grp * 3];
 	s16 a1, b0, b1;
 	int j;
+
+	if (sprom->revision >= 12 && modparam_bcm43602_est_pwr_r12 && !g &&
+	    sprom->subband5gver == 5 && freq) {
+		/*
+		 * The 80 MHz block when the channel code asked for it
+		 * (est_pwr_bw80, which this driver does not set yet), else the
+		 * 20 MHz group of the slot.
+		 */
+		const u16 *w = sprom->est_pwr_bw80 ?
+			pw->pa5ga_r12_bw80[sprom->est_pwr_bw80 - 1] :
+			&pw->pa5ga_r12[(b43_phy_ac_r12_slot(freq) - 1) * 4];
+
+		if (w[0]) {
+			b43_phy_ac_est_pwr_lut_r12((s16)w[0], (s16)w[1],
+						   (s16)w[2], (s16)w[3],
+						   b43_phy_ac_est_pwr_fit_r12(sprom->pdgain5g),
+						   lut);
+			return true;
+		}
+	}
 
 	if (pa[0] || pa[1] || pa[2]) {
 		a1 = (s16)pa[0];
@@ -2841,6 +2949,7 @@ static void b43_phy_ac_est_pwr_lut(struct b43_wldev *dev, unsigned int core,
 
 	for (j = 0; j < 128; j++)
 		lut[j] = (u16)(min(b43_ppr_est_pwr(a1, b0, b1, j), 0x7f) & 0xff);
+	return false;
 }
 
 /*
@@ -2854,7 +2963,7 @@ static void b43_phy_ac_est_pwr_lut(struct b43_wldev *dev, unsigned int core,
  *   8766-9098, 9376-9708]
  */
 static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
-					 unsigned int grp)
+					 unsigned int grp, u16 freq)
 {
 	B43_AC_FN();
 	u8 num_cores = dev->phy.ac->num_cores;
@@ -2929,11 +3038,12 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 	 * plain bulk writes: the gate is held by the relock at the phase
 	 * transition.
 	 */
+	dev->phy.ac->est_pwr_r12_cores = 0;
 	for_each_set_bit(core, &dev->phy.ac->coremask, num_cores) {
 		u16 lut[128];
 
-
-		b43_phy_ac_est_pwr_lut(dev, core, grp, lut);
+		if (b43_phy_ac_est_pwr_lut(dev, core, grp, freq, lut))
+			dev->phy.ac->est_pwr_r12_cores |= BIT(core);
 		b43_actab_write_bulk(dev, B43_ACTAB_ESTPWR(core), 0, 16, 128, lut);
 	}
 	b43_actab_write_bulk(dev, 0x21, 0, 32, 24, ppr);
@@ -2959,7 +3069,60 @@ static void b43_phy_ac_txpwrctrl_setup(struct b43_wldev *dev, u16 freq)
 			   B43_PHY_AC_STATE_CCA_RESET |
 			   B43_PHY_AC_STATE_MAC_EN);
 
-	b43_phy_ac_txpwrctrl_program(dev, grp);
+	b43_phy_ac_txpwrctrl_program(dev, grp, freq);
+}
+
+/*
+ * Once per channel set (#14): which est_pwr model each core
+ * took, and the table entries 0, 32, 64, 96 and 127 read back from the chip,
+ * so a hardware run sees what arrived and not what was computed. The
+ * default (rev 11) path stores negative entries as their low byte (0xfe is
+ * -2). wiphy_info(), not b43info(), which is rate limited.
+ */
+static void b43_phy_ac_est_pwr_log(struct b43_wldev *dev)
+{
+	static const u16 pick[] = { 0, 32, 64, 96, 127 };
+	struct b43_phy_ac *ac = dev->phy.ac;
+	unsigned int core, i;
+
+	for_each_set_bit(core, &ac->coremask, ac->num_cores) {
+		u16 v[ARRAY_SIZE(pick)];
+
+		for (i = 0; i < ARRAY_SIZE(pick); i++)
+			b43_actab_read_bulk(dev, B43_ACTAB_ESTPWR(core), pick[i],
+					    16, 1, &v[i]);
+		wiphy_info(dev->wl->hw->wiphy,
+			   "b43-phy-ac: est_pwr ch %u core %u path %s (srom rev %u, bcm43602_est_pwr_r12 %d): read back [0]=%u [32]=%u [64]=%u [96]=%u [127]=%u\n",
+			   ac->cal_channel, core,
+			   (ac->est_pwr_r12_cores & BIT(core)) ? "r12" : "default",
+			   dev->dev->bus_sprom->revision,
+			   modparam_bcm43602_est_pwr_r12,
+			   v[0], v[1], v[2], v[3], v[4]);
+	}
+}
+
+/*
+ * The TX power control loop per core (#14), read once after association: the
+ * target (0x?646 bits 7:0), the idle TSSI (0x?645 bits 9:0) and the current
+ * index field (0x?64a bits 6:0), so a hardware run sees where the loop
+ * settles. The full register words are printed with the fields.
+ */
+void b43_phy_ac_txpwr_loop_log(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+	unsigned int core;
+
+	for_each_set_bit(core, &ac->coremask, ac->num_cores) {
+		u16 base = core * 0x0200;
+		u16 target = b43_phy_read(dev, 0x0646 + base);
+		u16 itssi = b43_phy_read(dev, 0x0645 + base);
+		u16 idx = b43_phy_read(dev, 0x064a + base);
+
+		wiphy_info(dev->wl->hw->wiphy,
+			   "b43-phy-ac: txpwr loop after assoc ch %u core %u: target 0x%04x (%u) idle_tssi 0x%04x (0x%03x) index 0x%04x (0x%02x)\n",
+			   ac->cal_channel, core, target, target & 0x00ff,
+			   itssi, itssi & 0x03ff, idx, idx & 0x007f);
+	}
 }
 
 /*
@@ -6376,7 +6539,8 @@ static void b43_phy_ac_pwr_report(struct b43_wldev *dev)
 		const u16 *pa = g ? pi->pa2ga : &pi->pa5ga[ac->pa5g_grp * 3];
 		u16 lut[128], sub[9];
 
-		b43_phy_ac_est_pwr_lut(dev, c, ac->pa5g_grp, lut);
+		b43_phy_ac_est_pwr_lut(dev, c, ac->pa5g_grp,
+				       5000 + 5 * ac->cal_channel, lut);
 		for (i = 0; i < 8; i++)
 			sub[i] = lut[i * 16];
 		sub[8] = lut[127];
@@ -10837,7 +11001,13 @@ static void b43_phy_ac_down(struct b43_wldev *dev)
 	 * 0x0070/0x0072 (0x8000, 0x4000, 0x0100, 0x0700) are not documented.
 	 */
 	gate = b43_phy_ac_tbl_write_lock(dev);
-	b43_phy_ac_txpwrctrl_program(dev, dev->phy.ac->pa5g_grp);
+	/*
+	 * The rev 12 est_pwr slot (#14) is picked by the frequency of the
+	 * channel last set; 0 while none is, and the rev 11 path is taken.
+	 */
+	b43_phy_ac_txpwrctrl_program(dev, dev->phy.ac->pa5g_grp,
+				     dev->phy.ac->cal_channel ?
+				     5000 + 5 * dev->phy.ac->cal_channel : 0);
 
 	b43_phy_ac_tbl_write_unlock(dev, gate);
 	b43_phy_ac_afe_gain_regs_reemit(dev);
@@ -11401,6 +11571,14 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 	 * and leaving the enable out keeps the window in which the core writes
 	 * the BSS configuration with the MAC suspended.
 	 */
+	/*
+	 * The est_pwr tables as they arrived (#14), on SROM revision 12 boards
+	 * only, whichever path the parameter chose: rev 11 boards keep their
+	 * register traffic.
+	 */
+	if (dev->dev->bus_sprom->revision >= 12)
+		b43_phy_ac_est_pwr_log(dev);
+
 	B43_AC_BLOCK(dev, "done");
 	dev->phy.ac->txpwr_adjust_due = true;
 	dev->phy.ac->tuned = true;

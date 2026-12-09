@@ -46,6 +46,7 @@
 #include "phy_g.h"
 #include "phy_n.h"
 #include "phy_ht.h"
+#include "phy_ac.h"
 #include "dma.h"
 #include "pio.h"
 #include "sysfs.h"
@@ -6350,6 +6351,17 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 		b43_ac_dump_tx_state(dev, "beaconing");
 
 	b43_mac_enable(dev);
+
+	/*
+	 * #14: where the TX power control loop of each core stands once the
+	 * station is associated, on SROM revision 12 boards, for the hardware
+	 * runs that compare the rev 12 est_pwr table with the default one.
+	 */
+	if (IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) &&
+	    changed & BSS_CHANGED_ASSOC && vif->cfg.assoc &&
+	    dev->phy.type == B43_PHYTYPE_AC &&
+	    dev->dev->bus_sprom->revision >= 12)
+		b43_phy_ac_txpwr_loop_log(dev);
 
 	if (changed & BSS_CHANGED_PS && dev->phy.nphy_ht &&
 	    b43_is_mode(wl, NL80211_IFTYPE_STATION))
