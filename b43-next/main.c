@@ -6223,6 +6223,14 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 	guard(mutex)(&wl->mutex);
 
 	dev = wl->current_dev;
+	/* #1542: every call on core rev 49, the change mask and whether the
+	 * BSSID is set (no address). */
+	if (dev && dev->dev->core_rev == 49)
+		b43info(wl,
+			"BCM43602 (#1542) bss_info_changed changed=0x%llx status=%d bssid_set=%d assoc=%d mbss_slot=%d vif_match=%d\n",
+			(unsigned long long)changed, b43_status(dev),
+			conf->bssid && !is_zero_ether_addr(conf->bssid),
+			vif->cfg.assoc, b43_mbss_slot(wl, vif), wl->vif == vif);
 	if (!dev || b43_status(dev) < B43_STAT_STARTED)
 		return;
 
