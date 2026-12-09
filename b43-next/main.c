@@ -46,6 +46,7 @@
 #include "phy_g.h"
 #include "phy_n.h"
 #include "phy_ht.h"
+#include "phy_ac.h"	/* BCM43602 (#1548) */
 #include "dma.h"
 #include "pio.h"
 #include "sysfs.h"
@@ -6348,6 +6349,11 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 	if (dev->phy.type == B43_PHYTYPE_AC &&
 	    changed & BSS_CHANGED_BEACON_ENABLED && conf->enable_beacon)
 		b43_ac_dump_tx_state(dev, "beaconing");
+
+	/* BCM43602 (#1548) diagnostic bcm43602_txpwr_idx, off by default. */
+	if (dev->phy.type == B43_PHYTYPE_AC &&
+	    changed & BSS_CHANGED_ASSOC && vif->cfg.assoc)
+		b43_phy_ac_bcm43602_txpwr_idx(dev);
 
 	b43_mac_enable(dev);
 

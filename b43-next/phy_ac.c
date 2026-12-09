@@ -1732,6 +1732,60 @@ static void b43_phy_ac_chain_pair(struct b43_wldev *dev,
 }
 
 /*
+ * BCM43602 (#1548) diagnostics, both off by default, both core rev 49 only.
+ *
+ * bcm43602_txpwr_idx = 0x00CCBBAA: the low byte of PHY 0x0643 + core * 0x200
+ * (core 0 AA, core 1 BB, core 2 CC) on every wired core, after association
+ * and after every later channel set; bits 15:8 are kept. It is the daily
+ * driver's phy_txpwr_idx_override (bcm43602-driver 87141bba, #584); there
+ * 0x101010 brought core 1 level with core 0 at the AP (#759). b43 does not
+ * write this register otherwise.
+ *
+ * bcm43602_tx_cores: a TX core mask, bit n core n. When set, the core field
+ * of every rate block takes it, and every written cell of the TX core table
+ * takes the cell ANDed with it (the mask itself where no core is left).
+ * 0x5 takes core 1 out of every frame.
+ */
+static unsigned int b43_modparam_bcm43602_txpwr_idx;
+module_param_named(bcm43602_txpwr_idx, b43_modparam_bcm43602_txpwr_idx,
+		   uint, 0444);
+MODULE_PARM_DESC(bcm43602_txpwr_idx,
+		 "BCM43602 (#1548) diagnostic: 0x00CCBBAA into the low byte of PHY 0x?643 per core after association; 0 = not written (default)");
+
+static unsigned int b43_modparam_bcm43602_tx_cores;
+module_param_named(bcm43602_tx_cores, b43_modparam_bcm43602_tx_cores,
+		   uint, 0444);
+MODULE_PARM_DESC(bcm43602_tx_cores,
+		 "BCM43602 (#1548) diagnostic: TX core mask of every frame and TX core cell, 0x5 = cores 0 and 2; 0 = as computed (default)");
+
+/* bcm43602_tx_cores within the wired cores; 0 when off. */
+u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev)
+{
+	if (dev->dev->core_rev != 49)
+		return 0;
+	return (u16)(b43_modparam_bcm43602_tx_cores & dev->phy.ac->coremask);
+}
+
+void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+	u32 v = b43_modparam_bcm43602_txpwr_idx;
+	u32 back = 0;
+	unsigned int c;
+
+	if (!v || dev->dev->core_rev != 49 || (v & ~0x00ffffffU))
+		return;
+	for_each_set_bit(c, &ac->coremask, ac->num_cores)
+		b43_phy_maskset(dev, 0x0643 + c * 0x0200, (u16)~0x00ff,
+				(u16)((v >> (8 * c)) & 0xff));
+	for_each_set_bit(c, &ac->coremask, ac->num_cores)
+		back |= (u32)(b43_phy_read(dev, 0x0643 + c * 0x0200) & 0xff)
+			<< (8 * c);
+	b43info(dev->wl, "BCM43602 (#1548) txpwr_idx 0x%06x, read back 0x%06x\n",
+		v, back);
+}
+
+/*
  * The cells up to two streams are written; three streams take coremask,
  * which every capture of a three-chain board has at 0x05dc and b43 does not
  * write. CCK goes out on one chain on 2.4 GHz: the MacBookAir6,1's wl
@@ -1743,6 +1797,7 @@ static void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
 	u16 *txcore = dev->phy.ac->txcore;
 	u16 mask = dev->phy.ac->thermal_throttled ?
 		    b43_phy_ac_throttle_chain(dev) : dev->phy.ac->coremask;
+	u16 force = b43_phy_ac_bcm43602_tx_cores(dev);
 	u16 pair[2];
 	unsigned int i;
 
@@ -1754,10 +1809,17 @@ static void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
 	txcore[B43_PHY_AC_TXCORE_NSTS1] = pair[1];
 	txcore[B43_PHY_AC_TXCORE_NSTS1 + 1] =
 		hweight8((u8)pair[1]) > 1 ? pair[1] : mask;
-	txcore[B43_PHY_AC_TXCORE_NSTS1 + 2] = mask;
-	for (i = 0; i <= B43_PHY_AC_TXCORE_NSTS1 + 1; i++)
+	txcore[B43_PHY_AC_TXCORE_NSTS1 + 2] = force ? : mask;
+	for (i = 0; i <= B43_PHY_AC_TXCORE_NSTS1 + 1; i++) {
+		if (force)
+			txcore[i] = txcore[i] & force ? : force;
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_TXCORE_AC + 2 * i,
 				txcore[i]);
+	}
+	if (dev->dev->core_rev == 49)
+		b43dbg(dev->wl,
+		       "BCM43602 (#1548) TX core cells %04x %04x %04x %04x %04x\n",
+		       txcore[0], txcore[1], txcore[2], txcore[3], txcore[4]);
 }
 
 /*
@@ -11404,6 +11466,9 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 	B43_AC_BLOCK(dev, "done");
 	dev->phy.ac->txpwr_adjust_due = true;
 	dev->phy.ac->tuned = true;
+	/* BCM43602 (#1548): a channel set after association writes it again. */
+	if (dev->wl->vif && dev->wl->vif->cfg.assoc)
+		b43_phy_ac_bcm43602_txpwr_idx(dev);
 	return 0;
 }
 

@@ -751,6 +751,10 @@ bool b43_phy_ac_radar_poll(struct b43_wldev *dev);
 #define B43_PHY_AC_TXPWR_INDEX_DEFAULT	0x40
 void b43_phy_ac_txpwr_by_index(struct b43_wldev *dev, u8 idx);
 
+/* BCM43602 (#1548) diagnostics: bcm43602_txpwr_idx and bcm43602_tx_cores. */
+void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev);
+u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev);
+
 void b43_phy_ac_cal_restore(struct b43_wldev *dev, u16 gate);
 
 /*

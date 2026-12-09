@@ -152,14 +152,32 @@ fi
 #     receiver MB/s of each test.
 SPEED_LINES="$OUT/speed.txt"
 : > "$SPEED_LINES"
+# #2: download (-R, 20 s) then upload (10 s), three tests each.
 speed_run() {
-  local dev="$1" who="$2" i rc f
-  for i in 1 2 3; do
-    f="$OUT/iperf-$who-$i.txt"
-    rc=0
-    timeout 40 iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -R -t 20 -f M > "$f" 2>&1 || rc=$?
-    printf '%s\n' "$who $i rc=$rc $(grep -e 'receiver' "$f" | grep -o -e '[0-9.]* MBytes/sec' | tail -n 1)" \
-      | tee -a "$SPEED_LINES"
+  local dev="$1" who="$2" dir i rc f
+  for dir in down up; do
+    for i in 1 2 3; do
+      f="$OUT/iperf-$who-$dir-$i.txt"
+      rc=0
+      if [ "$dir" = down ]; then
+        timeout 40 iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -R -t 20 -f M > "$f" 2>&1 || rc=$?
+      else
+        timeout 30 iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -t 10 -f M > "$f" 2>&1 || rc=$?
+      fi
+      printf '%s\n' "$who $dir $i rc=$rc $(grep -e 'receiver' "$f" | grep -o -e '[0-9.]* MBytes/sec' | tail -n 1)" \
+        | tee -a "$SPEED_LINES"
+    done
+  done
+}
+# #2: ping the AP with payload sizes 64, 512, 1000 and 1472 bytes (H1: a
+# length limit). Counts only.
+ping_sizes() {
+  local dev="$1" who="$2" s p tx rx
+  for s in 64 512 1000 1472; do
+    p="$(ping -n -q -c 5 -W 2 -s "$s" -M do -I "$dev" "$AP_ADDR" 2>&1 || true)"
+    tx="$(printf '%s\n' "$p" | sed -n 's/^\([0-9]*\) packets transmitted.*/\1/p')"
+    rx="$(printf '%s\n' "$p" | sed -n 's/.* \([0-9]*\) received.*/\1/p')"
+    echo "$who ping size $s transmitted: ${tx:-0}, received: ${rx:-0}" | tee -a "$SPEED_LINES"
   done
 }
 # The ping of the AP address on the station interface.
@@ -177,6 +195,7 @@ if [ "${PROBE_SPEED:-0}" = 1 ]; then
   if [ "$PROFILE" = testap ] && sta_join "$DAILY_IFACE"; then
     ping_ap "$DAILY_IFACE"
     echo "daily ping transmitted: $PING_TX, received: $PING_RX" | tee -a "$SPEED_LINES"
+    ping_sizes "$DAILY_IFACE" daily
     speed_run "$DAILY_IFACE" daily
   else
     echo "daily speed: no join on $DAILY_IFACE (station file: $PROFILE)" | tee -a "$SPEED_LINES"
@@ -272,6 +291,7 @@ if [ -n "$IFACE" ]; then
     if [ "${PROBE_SPEED:-0}" = 1 ] && [ "$ASSOC" = yes ]; then
       # #1547: power save before and after (a missed wake stops RX too).
       echo "power_save before: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
+      ping_sizes "$IFACE" fork
       speed_run "$IFACE" fork
       echo "power_save after: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
     fi
