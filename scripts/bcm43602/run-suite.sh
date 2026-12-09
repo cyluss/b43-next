@@ -6,8 +6,9 @@
 #
 # Needs: gcc, make, git, the headers of the running kernel, network access to
 # the linked public repositories (test/linked.sh).
-# K: a Linux tree after `make modules_prepare` with CONFIG_B43=m, for txhdr
-# and integration (tests.yml clones v6.18). Unset: those two steps SKIP.
+# K: a Linux tree after `make modules_prepare` with CONFIG_B43=m, for txhdr,
+# phy_ht, phy_n, phy_lcn and integration (tests.yml clones v6.18 and sets K
+# for the whole job). Unset: those steps SKIP.
 set -uo pipefail
 # The script lives in scripts/bcm43602/. The tree may be an export without .git.
 cd "$(dirname "$0")/../.." || exit 1
@@ -83,9 +84,14 @@ if [ -n "${K:-}" ]; then
 else
   results+=("SKIP txhdr: K is not set (a prepared Linux tree)")
 fi
-step phy_ht phy_ht
-step phy_n phy_n
-step phy_lcn phy_lcn
+# phy_* and integration build kernel sources (lib/math/cordic.c) from K too.
+for part in phy_ht phy_n phy_lcn; do
+  if [ -n "${K:-}" ]; then
+    step "$part" "$part"
+  else
+    results+=("SKIP $part: K is not set (a prepared Linux tree)")
+  fi
+done
 if [ -n "${K:-}" ]; then
   step integration make $J -C test/integration b43-trace
 else
