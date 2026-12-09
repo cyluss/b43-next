@@ -8,8 +8,16 @@
 # the linked public repositories (test/linked.sh).
 # K: a Linux tree after `make modules_prepare` with CONFIG_B43=m, for txhdr,
 # phy_ht, phy_n, phy_lcn and integration (tests.yml clones v6.18 and sets K
-# for the whole job). Unset: those steps SKIP.
+# for the whole job).
+# LINUX_CACHE: a directory for such a tree, used when K is unset. The step
+# "linux" runs scripts/bcm43602/prepare-linux.sh on it (clone v6.18 and
+# prepare it once; later runs reuse it) and, on PASS, sets K and KG to it.
+# K and LINUX_CACHE both unset: the kernel-source steps SKIP.
 set -uo pipefail
+# Make LINUX_CACHE absolute before the cd below.
+if [ -n "${LINUX_CACHE:-}" ] && [ "${LINUX_CACHE#/}" = "$LINUX_CACHE" ]; then
+  LINUX_CACHE="$PWD/$LINUX_CACHE"
+fi
 # The script lives in scripts/bcm43602/. The tree may be an export without .git.
 cd "$(dirname "$0")/../.." || exit 1
 
@@ -76,6 +84,15 @@ step module module_all
 step unit make $J -C test/unit trace check
 step sprom sprom
 step radar make -C test/radar check-synth
+# tests.yml step "Linux 6.18", when K is not given.
+if [ -z "${K:-}" ] && [ -n "${LINUX_CACHE:-}" ]; then
+  step linux scripts/bcm43602/prepare-linux.sh "$LINUX_CACHE"
+  if [ "${results[-1]}" = "PASS linux" ]; then
+    K="$LINUX_CACHE"
+    KG="${KG:-$K}"
+    export K KG
+  fi
+fi
 if [ -n "${K:-}" ]; then
   export K KG="${KG:-$K}"
   step txhdr make $J -C test/txhdr check
