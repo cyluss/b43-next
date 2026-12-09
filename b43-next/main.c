@@ -113,10 +113,14 @@ MODULE_PARM_DESC(txbf, "AC-PHY: beamform to VHT beamformees (default off)");
  * #114, #157: PSM PC 0x031f, TIMER0 set, no TX status). With this off the
  * channels are NO_IR, so mac80211 scans passively, and b43_op_tx() drops
  * what still comes.
+ *
+ * BCM43602 (#1542): on by default. The TX frame ID of ucode 937 is our
+ * daily driver's (generate_cookie()), its legacy OFDM rate block too
+ * (b43_generate_txhdr_ac()). bcm43602_tx=0 still turns transmit off.
  */
-static bool modparam_bcm43602_tx;
+static bool modparam_bcm43602_tx = true;
 module_param_named(bcm43602_tx, modparam_bcm43602_tx, bool, 0444);
-MODULE_PARM_DESC(bcm43602_tx, "BCM43602 (core rev 49): allow transmit (default off)");
+MODULE_PARM_DESC(bcm43602_tx, "BCM43602 (core rev 49): allow transmit (default on)");
 
 static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
 {
@@ -2992,7 +2996,14 @@ static void b43_request_firmware(struct work_struct *work)
 
 	/* mac80211 needs four queues for HT */
 	wl->hw->queues = B43_QOS_QUEUE_NUM;
-	if (!modparam_qos || dev->fw.opensource)
+	/*
+	 * BCM43602 (#1542): one queue on core rev 49, so every frame goes to
+	 * TX FIFO 1 (BE), the only FIFO our daily driver sends on with ucode
+	 * 937 (bcm43602_min tx_ring_vo=0). mac80211 then uses no WMM, HT or
+	 * VHT: legacy OFDM rates only, the rates b43_generate_txhdr_ac() sends
+	 * on this core.
+	 */
+	if (!modparam_qos || dev->fw.opensource || dev->dev->core_rev == 49)
 		wl->hw->queues = 1;
 
 	b43_leds_create_triggers(dev);
@@ -8423,7 +8434,14 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	 * shares; set before ieee80211_register_hw(), so cfg80211 keeps the
 	 * flag as the channel's own.
 	 */
-	if (b43_bcm43602_tx_blocked(dev)) {
+	/*
+	 * BCM43602 (#1542): with transmit on, NO_IR stays on 2.4 GHz (no CCK
+	 * header is verified on ucode 937) and on the 5 GHz radar channels
+	 * (no DFS on this core yet). mac80211 may probe and authenticate on
+	 * the 5 GHz channels without radar duty: 36-48 and 149-165.
+	 */
+	if (dev->dev->core_rev == 49) {
+		bool tx_off = b43_bcm43602_tx_blocked(dev);
 		enum nl80211_band b;
 		int i;
 
@@ -8433,8 +8451,18 @@ static int b43_setup_bands(struct b43_wldev *dev,
 
 			if (!sband)
 				continue;
-			for (i = 0; i < sband->n_channels; i++)
-				sband->channels[i].flags |= IEEE80211_CHAN_NO_IR;
+			for (i = 0; i < sband->n_channels; i++) {
+				struct ieee80211_channel *ch =
+					&sband->channels[i];
+				u16 n = ch->hw_value;
+
+				if (tx_off || b != NL80211_BAND_5GHZ ||
+				    !((n >= 36 && n <= 48) ||
+				      (n >= 149 && n <= 165)))
+					ch->flags |= IEEE80211_CHAN_NO_IR;
+				else
+					ch->flags &= ~IEEE80211_CHAN_NO_IR;
+			}
 		}
 	}
 

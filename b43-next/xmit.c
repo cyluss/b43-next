@@ -841,6 +841,28 @@ static void b43_txhdr_ac_legacy(const struct b43_phy_ac *ac,
 }
 
 /*
+ * BCM43602 (#1542): the legacy OFDM block of core rev 49 (ucode 937) as our
+ * daily driver fills it (bcm43602_min d11_txhdr.c, bcm43602_min_txhdr_ac_fill()):
+ * cores 0 and 1 (txhdr_ac_txant 0xC0; with 0 no frame went on air, tx-23 to
+ * tx-28), TX power 24 (txhdr_ac_pwr, the first probe round trip, 2edef278)
+ * and 3 in the fallback bandwidth word.
+ */
+#define B43_TXH_AC49_CORES	0x3
+#define B43_TXH_AC49_TXPWR	(24 * 8)
+#define B43_TXH_AC49_FBW_INFO	3
+
+static void b43_txhdr_ac_legacy49(struct b43_txhdr_ac_rate *r)
+{
+	u16 phy0 = le16_to_cpu(r->phy_ctl[0]) & ~B43_TXH_AC_PHY0_CORES;
+	u16 phy1 = le16_to_cpu(r->phy_ctl[1]) & ~B43_TXH_AC_PHY1_TXPWR_OFFSET;
+
+	r->phy_ctl[0] = cpu_to_le16(phy0 | FIELD_PREP(B43_TXH_AC_PHY0_CORES,
+						      B43_TXH_AC49_CORES));
+	r->phy_ctl[1] = cpu_to_le16(phy1 | B43_TXH_AC49_TXPWR);
+	r->fbw_info = cpu_to_le16(B43_TXH_AC49_FBW_INFO);
+}
+
+/*
  * One HT rate, as the DSL-3580L's 6.30 lays it out (wlc_acphy_txctl0/1/2_calc(),
  * wlc_compute_plcp()) and as gonsolo's port sends it under 832.127 on MCS
  * 0-15 at 20 MHz: frame type 2 and the cores of the stream count's class in
@@ -1137,6 +1159,7 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	unsigned int len = skb->len + FCS_LEN;
 	u16 mac_lo = 0, mac_hi = 0, rts = 0;
 	unsigned int n, i;
+	bool c49 = dev->dev->core_rev == 49;	/* BCM43602 (#1542) */
 
 	BUILD_BUG_ON(sizeof(struct b43_txhdr_ac) != 128);
 	BUILD_BUG_ON(B43_TXH_AC_RATES > IEEE80211_TX_MAX_RATES);
@@ -1156,25 +1179,41 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 		    (t[0].enc == B43_TX_VHT && t[n].enc != B43_TX_VHT))
 			break;
 	}
+	/*
+	 * BCM43602 (#1542): one rate block on core rev 49, as our daily
+	 * driver, and CCK goes out as OFDM 6 Mbit/s (bcm43602_min
+	 * bcm43602_min_txhdr_ratecode()): no CCK block is verified on ucode 937.
+	 */
+	if (c49) {
+		if (t[0].enc == B43_TX_CCK)
+			b43_tx_rate_legacy(&t[0], B43_OFDM_RATE_6MB, false);
+		n = 1;
+	}
 	for (i = n; i < IEEE80211_TX_MAX_RATES; i++)
 		rates[i].idx = -1;
 
 	memset(txhdr, 0, sizeof(*txhdr));
 	txhdr->toe[0] = 0x02;
-	txhdr->toe[2] = 0x02;
+	/* BCM43602 (#1542): TOE 02 00 00 00 on core rev 49, no epoch bit */
+	txhdr->toe[2] = c49 ? 0 : 0x02;
 
+	/*
+	 * BCM43602 (#1542): MAC TX control on core rev 49 as our daily driver:
+	 * low 0x4800 (STMSDU, ASEQ) and IACK on unicast, no LFRM; high
+	 * FIX_RATE on group frames only.
+	 */
 	if (c->ack)
 		mac_lo |= B43_TXH_AC_MAC_IACK;
-	if (c->hwseq)
+	if (c->hwseq || c49)
 		mac_lo |= B43_TXH_AC_MAC_ASEQ;
-	if (c->first_frag)
+	if (c->first_frag || c49)
 		mac_lo |= B43_TXH_AC_MAC_STMSDU;
-	if (c->long_frame)
+	if (c->long_frame && !c49)
 		mac_lo |= B43_TXH_AC_MAC_LFRM;
-	if (n == 1)
+	if (n == 1 && (!c49 || is_multicast_ether_addr(wlhdr->addr1)))
 		mac_hi |= B43_TXH_AC_MAC_FIX_RATE;
 	/* IEEE80211_TX_CTL_AMPDU stays only on an MPDU sent as one. */
-	if ((info->flags & IEEE80211_TX_CTL_AMPDU) &&
+	if ((info->flags & IEEE80211_TX_CTL_AMPDU) && !c49 &&
 	    b43_txhdr_ac_ampdu(txhdr, info, (struct ieee80211_hdr *)skb->data))
 		mac_lo |= B43_TXH_AC_MAC_AMPDU;
 	else
@@ -1199,6 +1238,8 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 
 	for (i = 0; i < n; i++)
 		b43_txhdr_ac_block(ac, &txhdr->rate[i], &t[i], len);
+	if (c49 && t[0].enc == B43_TX_OFDM)
+		b43_txhdr_ac_legacy49(&txhdr->rate[0]);	/* BCM43602 (#1542) */
 	if (t[0].enc == B43_TX_HT || t[0].enc == B43_TX_VHT)
 		b43_txhdr_ac_mcs_duration(dev, skb, info,
 					  b43_tx_ref_rate(&t[n - 1]));
@@ -2673,7 +2714,8 @@ const struct b43_fw_hdr b43_ac_hdr_784 = {
  * B43_DMA0_RX_FW598_FO); offset 40 is what 784 to 928 use on core rev 42.
  */
 const struct b43_fw_hdr b43_ac_hdr_937 = {
-	.tx_epoch	= true,
+	/* BCM43602 (#1542): our daily driver's TOE has no epoch bit. */
+	.tx_epoch	= false,
 	.tx_ldpc	= true,
 	.gen_txhdr	= b43_generate_txhdr_ac,
 	.tx_rates_cut	= true,

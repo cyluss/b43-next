@@ -193,6 +193,14 @@ struct b43_dmadesc_generic {
 #define B43_DMA0_RX_AC937_BUFSIZE	(B43_DMA0_RX_FW598_FO + \
 					 sizeof(struct b43_plcp_hdr6) + 2 + \
 					 IEEE80211_MAX_MPDU_LEN_VHT_3895)
+/*
+ * BCM43602 (#1542): the TX frame ID of core rev 49 (ucode 937), as our
+ * daily driver writes it (bcm43602_min d11_txhdr.h, bcm43602_min_txid_make()):
+ * the TX FIFO in bits 2:0, a 6-bit counter in bits 14:9.
+ */
+#define B43_TXID49_FIFO			0x0007
+#define B43_TXID49_COUNTER		0x7e00
+#define B43_TXID49_COUNTERS		64
 
 /* MPDUs per A-MPDU on the BCM4331 after TX FIFO underflows: at least
  * B43_AMPDU_TX_MIN_MPDUS, one more after each B43_AMPDU_TX_RECOVER clean
@@ -360,6 +368,13 @@ struct b43_dmaring {
 	/* The QOS priority assigned to this ring. Only used for TX rings.
 	 * This is the mac80211 "queue" value. */
 	u8 queue_prio;
+	/*
+	 * BCM43602 (#1542): the TX frame IDs of core rev 49, see
+	 * generate_cookie(). Per 6-bit counter 1-63 the header slot of its
+	 * frame plus 1, 0 when free; and the counter of the next frame less 1.
+	 */
+	u16 txid49_slot[B43_TXID49_COUNTERS];
+	u8 txid49_next;
 	struct b43_wldev *dev;
 #ifdef CONFIG_B43_NEXT_DEBUG
 	/* Maximum number of used slots. */

@@ -1,0 +1,229 @@
+#!/bin/bash
+# BCM43602 (#1542) step 3: load b43-next.ko on the MacBook card with TX on, scan
+# once, associate with the home AP the way the daily driver's host does, ping
+# the gateway, keep the kernel log, and give the card back to the daily driver.
+#
+# Usage (root, on the MacBook, from the top of the fork):
+#   scripts/bcm43602/probe-step3.sh KO_PATH
+# Writes kernel.log, summary.txt and cleanup.log into $AJOB_OUT (or ./probe-out).
+#
+# The home AP: the daily driver's host has no named profile in its tools.
+# NetworkManager connects the daily interface (wlp3s0, bcm43602-driver
+# tools/daily_driver.py IFACE) with an autoconnect profile, and
+# tools/lib_dut_daily_recovery.py reads it as GENERAL.CON-UUID of that device.
+# This script reads the same UUID before the daily driver stops and brings that
+# profile up on the b43-next interface. The secrets stay in NetworkManager.
+#
+# Written out: counts, the association state, the frequency in MHz and the
+# ping counts only. No password, SSID, BSSID, MAC address or profile name is
+# printed or written (the profile is "home" in summary.txt). nmcli output is
+# dropped, as it can name the profile. MAC addresses in kernel.log are masked.
+# Needs in /lib/firmware/bcm43602_min the files of our daily driver:
+# bmc_params_corerev49.bin, txgain_epa_5g_2069rev7.bin, femtable_femctrl2_2069rev7.bin.
+# Pass: see summary.txt. The script exit code is the cleanup result, not the probe result.
+set -euo pipefail
+KO="$1"
+OUT="${AJOB_OUT:-$PWD/probe-out}"
+SRCFW=/lib/firmware/bcm43602_c
+FWDIR=/lib/firmware/b43-1539
+BOARDFW=/lib/firmware/bcm43602_min
+DAILY=bcm43602-daily.service
+DAILY_IFACE=wlp3s0
+HERE="$(cd "$(dirname "$0")" && pwd)"
+mkdir -p "$OUT"
+
+PROFILE_UUID=""
+IFACE=""
+NM_UP=no
+
+# Run nmcli, drop its output (it can name the profile), return its exit code.
+nm_quiet() {
+  local out rc=0
+  out="$(nmcli "$@" 2>&1)" || rc=$?
+  unset out
+  return "$rc"
+}
+
+# The UUID of the connection on device $1, empty when none.
+nm_dev_uuid() {
+  local u
+  u="$(nmcli -g GENERAL.CON-UUID device show "$1" 2>&1 || true)"
+  if printf '%s\n' "$u" | grep -q -x -E '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'; then
+    printf '%s\n' "$u"
+  fi
+}
+
+# Leave the home profile and the b43-next interface to NetworkManager's
+# defaults again, then give the card back. Safe to run more than once.
+step3_cleanup() {
+  if [ "$NM_UP" = yes ]; then
+    nm_quiet --wait 15 connection down "$PROFILE_UUID" || echo "cleanup: connection down failed"
+    NM_UP=no
+  fi
+  if [ -n "$IFACE" ] && [ -e "/sys/class/net/$IFACE" ]; then
+    nm_quiet device set "$IFACE" managed no || true
+  fi
+  local rc=0
+  bash "$HERE/cleanup-step1.sh" 2>&1 || rc=$?
+  # The daily driver's interface takes the profile again (autoconnect).
+  # Wait up to 30 s, then ask NetworkManager once.
+  if [ -n "$PROFILE_UUID" ]; then
+    local back=no i
+    for i in $(seq 1 30); do
+      if [ "$(nm_dev_uuid "$DAILY_IFACE")" = "$PROFILE_UUID" ]; then
+        back=yes; break
+      fi
+      sleep 1
+    done
+    if [ "$back" = no ]; then
+      nm_quiet device set "$DAILY_IFACE" managed yes || true
+      if nm_quiet --wait 30 connection up "$PROFILE_UUID" ifname "$DAILY_IFACE"; then
+        back=yes
+      fi
+    fi
+    echo "cleanup: home profile on $DAILY_IFACE: $back"
+  fi
+  return "$rc"
+}
+trap 'step3_cleanup 2>&1 | tee "$OUT/cleanup.log"' EXIT
+
+echo "ko sha256: $(sha256sum "$KO" | cut -d' ' -f1)"
+echo "kernel: $(uname -r)"
+
+# 1. Microcode: our 48 build (ADR-0012 default), written as b43 .fw files.
+#    Same files and postfix as steps 1 and 2.
+mkdir -p "$FWDIR"
+python3 "$HERE/../convert-brcmsmac-ucode.py" \
+  "$SRCFW/d11ucode48.bin" "$SRCFW/d11ac8initvals48.bin" "$SRCFW/d11ac8bsinitvals48.bin" "$FWDIR"
+ls -l "$FWDIR"
+
+# 2. Board files the PHY init and the BMC init read (sizes only).
+for f in bmc_params_corerev49.bin txgain_epa_5g_2069rev7.bin femtable_femctrl2_2069rev7.bin; do
+  if [ -e "$BOARDFW/$f" ]; then
+    echo "board file $f: $(stat -c %s "$BOARDFW/$f") bytes"
+  else
+    echo "board file $f: missing" >&2
+  fi
+done
+
+# 3. The home profile: the Wi-Fi connection the daily interface has now (UUID only).
+PROFILE_UUID="$(nm_dev_uuid "$DAILY_IFACE")"
+PROFILE=none
+if [ -n "$PROFILE_UUID" ]; then
+  PTYPE="$(nmcli -g connection.type connection show "$PROFILE_UUID" 2>&1 || true)"
+  if [ "$PTYPE" = 802-11-wireless ]; then PROFILE=home; else PROFILE_UUID=""; fi
+  unset PTYPE
+fi
+echo "profile: $PROFILE"
+
+# 4. Daily driver out. Its ExecStopPost gives the card to brcmfmac.
+systemctl stop "$DAILY"
+# brcmfmac was just loaded by the unit stop and its probe can still hold it
+# (bcm43602-driver #935): retry for up to 10 s, as the daily unit does.
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if modprobe -r brcmfmac_wcc brcmfmac 2>&1; then break; fi
+  sleep 1
+done
+sleep 1
+if [ -e /sys/bus/pci/devices/0000:03:00.0/driver ]; then
+  echo "card still bound to $(basename "$(readlink -f /sys/bus/pci/devices/0000:03:00.0/driver)"); stop" >&2
+  exit 1
+fi
+echo "card driver before load: none"
+
+# 5. Load with TX on (#1542 default; given here so the log shows it).
+# The log is read back from the journal from EPOCH on (ajob 12985).
+EPOCH="$(date +%s)"
+MARK="b43next-1542-probe-$EPOCH"
+echo "$MARK" > /dev/kmsg
+modprobe mac80211
+modprobe cordic 2>&1 || true
+insmod "$KO" fwpostfix=-1539 verbose=3 bcm43602_tx=1
+sleep 3
+echo "card driver after load: $(basename "$(readlink -f /sys/bus/pci/devices/0000:03:00.0/driver 2>&1)" 2>&1)"
+
+for n in /sys/class/net/*; do
+  [ -e "$n/device" ] || continue
+  if readlink -f "$n/device" | grep -q '0000:03:00.0'; then IFACE="$(basename "$n")"; fi
+done
+echo "iface: ${IFACE:-none}"
+
+IS_UP=no
+BSS_COUNT=0
+ASSOC=no
+FREQ=none
+PING_TX=0
+PING_RX=0
+NM_RC=n/a
+if [ -n "$IFACE" ]; then
+  # 6. One scan with NetworkManager off the interface (as step 2). With TX on
+  #    mac80211 probes actively on the 5 GHz channels without radar duty.
+  nm_quiet device set "$IFACE" managed no || true
+  ip link set "$IFACE" up 2>&1 || echo "ip link up failed"
+  sleep 2
+  if ip link show dev "$IFACE" 2>&1 | grep -q '<[^>]*UP[^>]*>'; then IS_UP=yes; fi
+  SCAN="$(timeout 15 iw dev "$IFACE" scan 2>&1 || true)"
+  BSS_COUNT="$(printf '%s\n' "$SCAN" | grep -c '^BSS' || true)"
+  unset SCAN
+  echo "scan bss count: $BSS_COUNT"
+
+  # 7. Associate: the home profile on the b43-next interface.
+  if [ -n "$PROFILE_UUID" ]; then
+    nm_quiet device set "$IFACE" managed yes || true
+    sleep 2
+    NM_UP=yes
+    NM_RC=0
+    nm_quiet --wait 30 connection up "$PROFILE_UUID" ifname "$IFACE" || NM_RC=$?
+    echo "nmcli connection up exit: $NM_RC"
+    LINK="$(iw dev "$IFACE" link 2>&1 || true)"
+    if printf '%s\n' "$LINK" | grep -q '^Connected to'; then ASSOC=yes; fi
+    FREQ="$(printf '%s\n' "$LINK" | sed -n 's/^[[:space:]]*freq: \([0-9]*\).*/\1/p' | head -n 1)"
+    [ -n "$FREQ" ] || FREQ=none
+    unset LINK
+    echo "associated: $ASSOC, freq: $FREQ"
+
+    # 8. Ping the gateway of the default route on the interface.
+    GW="$(ip -4 route show default dev "$IFACE" 2>&1 | awk '$1 == "default" && $2 == "via" {print $3; exit}')"
+    if [ -n "$GW" ]; then
+      PING="$(ping -n -q -c 5 -W 2 -I "$IFACE" "$GW" 2>&1 || true)"
+      PING_TX="$(printf '%s\n' "$PING" | sed -n 's/^\([0-9]*\) packets transmitted.*/\1/p')"
+      PING_RX="$(printf '%s\n' "$PING" | sed -n 's/.* \([0-9]*\) received.*/\1/p')"
+      [ -n "$PING_TX" ] || PING_TX=0
+      [ -n "$PING_RX" ] || PING_RX=0
+      unset PING
+    else
+      echo "no default route on $IFACE"
+    fi
+    unset GW
+    echo "ping transmitted: $PING_TX, received: $PING_RX"
+
+    # 9. Back to the defaults before the cleanup: profile down, unmanaged.
+    nm_quiet --wait 15 connection down "$PROFILE_UUID" || echo "connection down failed"
+    NM_UP=no
+    nm_quiet device set "$IFACE" managed no || true
+  fi
+  ip link set "$IFACE" down 2>&1 || true
+fi
+
+# 10. Keep the kernel log from the mark on (the journal, not the dmesg ring),
+#     MAC addresses masked: mac80211 logs the BSSID at authentication.
+journalctl -k --since "@$EPOCH" --no-pager 2>&1 | \
+  sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g' > "$OUT/kernel.log" || true
+echo "kernel.log lines: $(wc -l < "$OUT/kernel.log")"
+
+# 11. Summary of the Done when lines (#1542).
+{
+  echo "profile                      $PROFILE"
+  echo "iface_up                     $IS_UP"
+  echo "scan_bss_count               $BSS_COUNT"
+  echo "nmcli_up_exit                $NM_RC"
+  echo "associated                   $ASSOC"
+  echo "freq_mhz                     $FREQ"
+  echo "ping_transmitted             $PING_TX"
+  echo "ping_received                $PING_RX"
+  for p in 'MAC suspend failed' 'PSM microcode watchdog' 'Controller RESET' \
+           'TX status' 'TX-status' 'TX suppressed' 'DMA tx mapping failure' \
+           'PHY init failed' 'Oops' 'BUG' 'WARNING'; do
+    printf '%-28s %s\n' "$p" "$(grep -c -e "$p" "$OUT/kernel.log" || true)"
+  done
+} | tee "$OUT/summary.txt"

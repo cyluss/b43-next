@@ -1500,10 +1500,80 @@ err_destroy_bk:
 	return err;
 }
 
+/*
+ * BCM43602 (#1542): ucode 937 on core rev 49 waits at PSM PC 0x031f until
+ * bits 2:0 of the TX frame ID equal the FIFO it serves (bcm43602-driver
+ * #114, f40f6bea; docs/investigations/2026-09-30-ucode48-dataflow.md). The
+ * b43 cookie has the slot there, and the first frame stopped the PSM (ajob
+ * 12985). So on this core the ID is our daily driver's: the FIFO in bits
+ * 2:0, a counter 1-63 in bits 14:9, and a table from counter to header
+ * slot (bcm43602_min d11_dma_glue_tx.c, txid_cookie[][]). At most 63
+ * frames per ring wait for their status: dma_txid49_full().
+ */
+static bool dma_txid49(const struct b43_dmaring *ring)
+{
+	return ring->tx && ring->dev->dev->core_rev == 49;
+}
+
+/* The counter of the ring's next frame, 1-63. */
+static u8 dma_txid49_counter(const struct b43_dmaring *ring)
+{
+	return ring->txid49_next + 1;
+}
+
+static u16 dma_txid49_make(const struct b43_dmaring *ring, u8 counter)
+{
+	return (ring->index & B43_TXID49_FIFO) |
+	       (((u16)counter << 9) & B43_TXID49_COUNTER);
+}
+
+/* Whether the next counter still names a frame without its status. */
+static bool dma_txid49_full(const struct b43_dmaring *ring)
+{
+	return dma_txid49(ring) &&
+	       ring->txid49_slot[dma_txid49_counter(ring)];
+}
+
+/* The header in @slot has its ID: the next counter, taken. */
+static void dma_txid49_take(struct b43_dmaring *ring, int slot)
+{
+	ring->txid49_slot[dma_txid49_counter(ring)] = slot + 1;
+	ring->txid49_next = (ring->txid49_next + 1) %
+			    (B43_TXID49_COUNTERS - 1);
+}
+
+/* The counter whose header is in @slot, 0 when none. */
+static u8 dma_txid49_find(const struct b43_dmaring *ring, int slot)
+{
+	u8 c;
+
+	for (c = 1; c < B43_TXID49_COUNTERS; c++) {
+		if (ring->txid49_slot[c] == slot + 1)
+			return c;
+	}
+	return 0;
+}
+
+/* @slot is free again: so is the ID of a header in it. */
+static void dma_txid49_put(struct b43_dmaring *ring, int slot)
+{
+	u8 c;
+
+	if (!dma_txid49(ring))
+		return;
+	c = dma_txid49_find(ring, slot);
+	if (c)
+		ring->txid49_slot[c] = 0;
+}
+
 /* Generate a cookie for the TX header. */
 static u16 generate_cookie(struct b43_dmaring *ring, int slot)
 {
 	u16 cookie;
+
+	/* BCM43602 (#1542): the ID of the next counter, see dma_txid49(). */
+	if (dma_txid49(ring))
+		return dma_txid49_make(ring, dma_txid49_counter(ring));
 
 	/* Use the upper 4 bits of the cookie as
 	 * DMA controller ID and store the slot number
@@ -1520,12 +1590,61 @@ static u16 generate_cookie(struct b43_dmaring *ring, int slot)
 	return cookie;
 }
 
+/* The cookie of the frame whose header is in @slot. */
+static u16 dma_slot_cookie(struct b43_dmaring *ring, int slot)
+{
+	u8 c;
+
+	if (!dma_txid49(ring))
+		return generate_cookie(ring, slot);
+	/* BCM43602 (#1542): 0 when no ID names @slot, parse_cookie() fails. */
+	c = dma_txid49_find(ring, slot);
+	return c ? dma_txid49_make(ring, c) : 0;
+}
+
+/* BCM43602 (#1542): the ring and header slot of a core rev 49 frame ID. */
+static struct b43_dmaring *parse_cookie49(struct b43_wldev *dev, u16 cookie,
+					  int *slot)
+{
+	struct b43_dma *dma = &dev->dma;
+	struct b43_dmaring *ring = NULL;
+	u8 c = (cookie & B43_TXID49_COUNTER) >> 9;
+
+	switch (cookie & B43_TXID49_FIFO) {
+	case 0:
+		ring = dma->tx_ring_AC_BK;
+		break;
+	case 1:
+		ring = dma->tx_ring_AC_BE;
+		break;
+	case 2:
+		ring = dma->tx_ring_AC_VI;
+		break;
+	case 3:
+		ring = dma->tx_ring_AC_VO;
+		break;
+	case 4:
+		ring = dma->tx_ring_mcast;
+		break;
+	}
+	if (unlikely(!ring || !c || !ring->txid49_slot[c])) {
+		b43warn(dev->wl, "TX-status contains invalid frame ID: 0x%04X\n",
+			cookie);
+		return NULL;
+	}
+	*slot = ring->txid49_slot[c] - 1;
+	return ring;
+}
+
 /* Inspect a cookie and find out to which controller/slot it belongs. */
 static
 struct b43_dmaring *parse_cookie(struct b43_wldev *dev, u16 cookie, int *slot)
 {
 	struct b43_dma *dma = &dev->dma;
 	struct b43_dmaring *ring = NULL;
+
+	if (dev->dev->core_rev == 49)
+		return parse_cookie49(dev, cookie, slot);
 
 	switch (cookie & 0xF000) {
 	case 0x1000:
@@ -1823,6 +1942,10 @@ static int dma_tx_fragment(struct b43_dmaring *ring,
 	old_top_slot = ring->current_slot;
 	old_used_slots = ring->used_slots;
 
+	/* BCM43602 (#1542): no free frame ID, see dma_txid49(). */
+	if (unlikely(dma_txid49_full(ring)))
+		return -ENOSPC;
+
 	/* Get a slot for the header. */
 	slot = request_slot(ring);
 	desc = ops->idx2desc(ring, slot, &meta_hdr);
@@ -1883,6 +2006,9 @@ static int dma_tx_fragment(struct b43_dmaring *ring,
 	 */
 	if (tx_epoch)
 		ring->ac_epoch = ac_epoch;
+	/* BCM43602 (#1542): the header's frame ID is in use from now on. */
+	if (dma_txid49(ring))
+		dma_txid49_take(ring, slot);
 	/* Now transfer the whole frame, or the A-MPDU after its last member. */
 	if (ampdu && !ampdu->last)
 		return 0;
@@ -1950,7 +2076,8 @@ bool b43_dma_tx_room(struct b43_wldev *dev, u8 queue_prio)
 
 	/* Not while B43_AMPDU_TX_MAX_PENDING A-MPDUs await their status. */
 	return !ring->stopped && free_slots(ring) >= TX_SLOTS_MAX &&
-	       ring->ampdu_pending < B43_AMPDU_TX_MAX_PENDING;
+	       ring->ampdu_pending < B43_AMPDU_TX_MAX_PENDING &&
+	       !dma_txid49_full(ring);	/* BCM43602 (#1542) */
 }
 
 int b43_dma_tx(struct b43_wldev *dev, struct sk_buff *skb)
@@ -2014,7 +2141,8 @@ int b43_dma_tx(struct b43_wldev *dev, struct sk_buff *skb)
 		b43err(dev->wl, "DMA tx mapping failure\n");
 		goto out;
 	}
-	if ((free_slots(ring) < TX_SLOTS_MAX) ||
+	/* BCM43602 (#1542): also when 63 frames wait for their status. */
+	if ((free_slots(ring) < TX_SLOTS_MAX) || dma_txid49_full(ring) ||
 	    should_inject_overflow(ring)) {
 		/* This TX ring is full. */
 		unsigned int skb_mapping = skb_get_queue_mapping(skb);
@@ -2080,6 +2208,7 @@ static void dma_tx_unwind(struct b43_dmaring *ring, int old_used_slots)
 	struct b43_dmadesc_meta *meta;
 
 	while (ring->used_slots > old_used_slots) {
+		dma_txid49_put(ring, ring->current_slot);	/* BCM43602 (#1542) */
 		ops->idx2desc(ring, ring->current_slot, &meta);
 		unmap_descbuffer(ring, meta->dmaaddr, meta->len, 1);
 		kfree(meta->bounce);
@@ -2264,6 +2393,7 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 		ops->idx2desc(ring, slot, &meta);
 		unmap_descbuffer(ring, meta->dmaaddr, meta->len, 1);
 		meta->len = 0;
+		dma_txid49_put(ring, slot);	/* BCM43602 (#1542) */
 		ring->used_slots -= 2;
 		slot = next_slot(ring, next_slot(ring, slot));
 		n++;
@@ -2449,6 +2579,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 
 slot_done:
 		/* Everything unmapped and free'd. So it's not used anymore. */
+		dma_txid49_put(ring, slot);	/* BCM43602 (#1542) */
 		ring->used_slots--;
 
 		if (meta->is_last_fragment && !skip) {
@@ -2479,10 +2610,15 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 	mpdu.mpdus_lost = 0;
 	for (mpdu.mpdu_index = 0; ; mpdu.mpdu_index++) {
 		ring = dma_handle_txstatus_one(dev, &mpdu);
+		/*
+		 * BCM43602 (#1542): one frame per status on core rev 49. No
+		 * A-MPDU is sent there yet, and the MPDU count of ucode 937's
+		 * status is not verified.
+		 */
 		if (!ring || mpdu.mpdu_index + 1 >= status->mpdus ||
-		    !ring->used_slots)
+		    !ring->used_slots || dma_txid49(ring))
 			break;
-		mpdu.cookie = generate_cookie(ring, first_used_slot(ring));
+		mpdu.cookie = dma_slot_cookie(ring, first_used_slot(ring));
 	}
 }
 
