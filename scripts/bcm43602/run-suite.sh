@@ -1,60 +1,95 @@
 #!/bin/bash
-# The pull request test gate: build the module, then run every part under
-# test/ that has a gates.sh or a check.sh. One line per part at the end.
-# Exit 1 when the build or any part that ran failed.
-set -euo pipefail
-cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+# The pull request test gate of this fork: the same steps as
+# .github/workflows/tests.yml, run on one Linux build host instead of
+# GitHub Actions. Keep the two in step: when tests.yml changes, change this.
+# One PASS/FAIL/SKIP line per step at the end. Exit 1 when a step failed.
+#
+# Needs: gcc, make, git, the headers of the running kernel, network access to
+# the linked public repositories (test/linked.sh).
+# K: a Linux tree after `make modules_prepare` with CONFIG_B43=m, for txhdr
+# and integration (tests.yml clones v6.18). Unset: those two steps SKIP.
+set -uo pipefail
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 1
 
-# Parts that cannot run on a build host with kernel headers, gcc, make and
-# python3, and why: what they read that is not in this tree.
+KSRC="${KSRC:-/lib/modules/$(uname -r)/build}"
+J="-j$(nproc)"
+
+# Steps of tests.yml that this gate does not run, and why.
 declare -A SKIP=(
-  [phy_ht]='gates.sh and check.sh read the R6400 captures under $TRACES/bcm4331-rev2'
-  [phy_lcn]='gates.sh reads the CQ57 capture under $TRACES/bcm4313-rev1 and b43trace from $TRACE_TOOLS'
-  [phy_lcn40]='gates.sh reads the HP 2230 capture under $TRACES/bcm43142-rev1 and b43trace from $TRACE_TOOLS'
-  [phy_n]='gates.sh reads the RT-AC56U captures under $TRACES/bcm43217-rev0'
-  # When #6 is fixed, move unit to RUN as 'make -C test/unit check' (the
-  # harness self-test; gates.sh needs the sweep segments and $TRACE_TOOLS).
   [unit]='make check does not compile: the stubs lag the BCM43602 OTP and firmware code (#6)'
-)
-
-# How each other part runs without the captures.
-declare -A RUN=(
-  # check.sh synth: the synthetic bursts, without the captures.
-  [radar]='make -C test/radar check-synth'
 )
 
 results=()
 fail=0
 
-echo "=== module"
-if scripts/bcm43602/build-module.sh; then
-  results+=("PASS module")
-else
-  results+=("FAIL module")
-  fail=1
-fi
-
-for dir in test/*/; do
-  part=$(basename "$dir")
-  [ -f "$dir/gates.sh" ] || [ -f "$dir/check.sh" ] || continue
-  if [ -n "${SKIP[$part]:-}" ]; then
-    results+=("SKIP $part: ${SKIP[$part]}")
-    continue
+step() {
+  local name="$1"
+  shift
+  if [ -n "${SKIP[$name]:-}" ]; then
+    results+=("SKIP $name: ${SKIP[$name]}")
+    return
   fi
-  if [ -z "${RUN[$part]:-}" ]; then
-    results+=("FAIL $part: not listed in RUN or SKIP of run-suite.sh")
-    fail=1
-    continue
-  fi
-  echo "=== $part: ${RUN[$part]}"
-  read -r -a cmd <<< "${RUN[$part]}"
-  if "${cmd[@]}"; then
-    results+=("PASS $part")
+  echo "=== $name"
+  if "$@"; then
+    results+=("PASS $name")
   else
-    results+=("FAIL $part")
+    results+=("FAIL $name")
     fail=1
   fi
-done
+}
+
+# job "module"
+module_all() {
+  make $J KSRC="$KSRC" KCFLAGS=-Werror &&
+    make $J KSRC="$KSRC" KCFLAGS=-Werror B43_NEXT_DEBUG=y B43_NEXT_CALSTAT=y &&
+    make $J KSRC="$KSRC" KCFLAGS=-Werror BUILD=build-ssb B43_NEXT_PHYS=g,lp &&
+    make $J KSRC="$KSRC" KCFLAGS=-Werror BUILD=build-bcma B43_NEXT_PHYS=lcn,lcn40,ac
+}
+
+# job "tests"
+sprom() {
+  make $J -C test/sprom check-bcm4360usb test_nvram &&
+    test/sprom/test_nvram test/sprom/vectors/bcm4360usb.nvram &&
+    test/sprom/test_nvram test/sprom/vectors/sromrev9-rxgainerr.nvram
+}
+phy_ht() {
+  test/linked.sh TRACES bcm4331-rev2/r6400v1 &&
+    test/linked.sh TRACE_TOOLS src &&
+    make $J -C test/phy_ht ht-trace &&
+    test/phy_ht/check.sh &&
+    test/phy_ht/gates.sh --min-block 8 --gap-tol 2
+}
+phy_n() {
+  test/linked.sh TRACES bcm43217-rev0/rt-ac56u &&
+    test/linked.sh TRACE_TOOLS src &&
+    make $J -C test/phy_n n-trace &&
+    test/phy_n/gates.sh --min-block 8 --gap-tol 2
+}
+phy_lcn() {
+  test/linked.sh TRACES bcm4313-rev1/compaq-cq57 &&
+    test/linked.sh TRACE_TOOLS src &&
+    make $J -C test/phy_lcn lcn-trace &&
+    test/phy_lcn/gates.sh --min-block 8 --gap-tol 2
+}
+
+step module module_all
+step unit make $J -C test/unit trace check
+step sprom sprom
+step radar make -C test/radar check-synth
+if [ -n "${K:-}" ]; then
+  export K KG="${KG:-$K}"
+  step txhdr make $J -C test/txhdr check
+else
+  results+=("SKIP txhdr: K is not set (a prepared Linux tree)")
+fi
+step phy_ht phy_ht
+step phy_n phy_n
+step phy_lcn phy_lcn
+if [ -n "${K:-}" ]; then
+  step integration make $J -C test/integration b43-trace
+else
+  results+=("SKIP integration: K is not set (a prepared Linux tree)")
+fi
 
 echo "=== results"
 printf '%s\n' "${results[@]}"
