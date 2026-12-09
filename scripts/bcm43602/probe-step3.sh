@@ -60,7 +60,9 @@ nm_quiet() {
 # set STA_ADDR. Returns 0 when associated. Output: counts and states only.
 sta_join() {
   local dev="$1" i
-  nm_quiet device set "$dev" managed no || true
+  local nm_rc=0
+  nm_quiet device set "$dev" managed no || nm_rc=$?
+  [ "$nm_rc" = 0 ] || echo "nmcli unmanage $dev exit: $nm_rc"
   ip link set "$dev" up 2>&1 || echo "ip link up $dev failed"
   rm -f "$WPA_PID"
   # NetworkManager's supplicant may still hold the control socket of $dev
@@ -99,7 +101,9 @@ sta_leave() {
 step3_cleanup() {
   sta_leave
   if [ -n "$IFACE" ] && [ -e "/sys/class/net/$IFACE" ]; then
-    nm_quiet device set "$IFACE" managed no || true
+    local nm_rc=0
+    nm_quiet device set "$IFACE" managed no || nm_rc=$?
+    [ "$nm_rc" = 0 ] || echo "nmcli unmanage $IFACE exit: $nm_rc"
   fi
   local rc=0
   bash "$HERE/cleanup-step1.sh" 2>&1 || rc=$?
@@ -161,6 +165,30 @@ fi
 #     receiver MB/s of each test.
 SPEED_LINES="$OUT/speed.txt"
 : > "$SPEED_LINES"
+# #18: the default routes (device and metric only, sorted). On 2026-12-10 the
+# default route moved to the test interface during runs and the host lost
+# internet. The set is read before the first join and after each speed run.
+route_defaults() {
+  ip -4 route show default 2>&1 | awk '{
+      d = "-"; m = "-"
+      for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "metric") m = $(i + 1) }
+      print "dev " d " metric " m }' | sort | paste -s -d ',' - || true
+}
+ROUTE_START="$(route_defaults)"
+echo "default routes at start: $ROUTE_START" | tee -a "$SPEED_LINES"
+# Mark the arm invalid when a default route uses $1 or the set changed, and
+# remove only a default route on $1.
+route_check() {
+  local dev="$1" who="$2" now
+  now="$(route_defaults)"
+  echo "$who default routes: $now" | tee -a "$SPEED_LINES"
+  if ip -4 route show default 2>&1 | grep -q -e " dev $dev\( \|$\)" || [ "$now" != "$ROUTE_START" ]; then
+    echo "arm_valid: no (default route moved: start [$ROUTE_START] now [$now] test dev $dev)" | tee -a "$SPEED_LINES"
+    while ip -4 route show default dev "$dev" 2>&1 | grep -q -e '^default'; do
+      ip route del default dev "$dev" 2>&1 || break
+    done
+  fi
+}
 # #2: download (-R, 20 s) then upload (10 s), three tests each.
 # #16: PROBE_DOWN_S and PROBE_UP_S set longer tests (stall check). The
 # per-second iperf3 lines stay in the iperf-*.txt files.
@@ -210,6 +238,7 @@ if [ "${PROBE_SPEED:-0}" = 1 ]; then
     echo "daily ping transmitted: $PING_TX, received: $PING_RX" | tee -a "$SPEED_LINES"
     ping_sizes "$DAILY_IFACE" daily
     speed_run "$DAILY_IFACE" daily
+    route_check "$DAILY_IFACE" daily
   else
     echo "daily speed: no join on $DAILY_IFACE (station file: $PROFILE)" | tee -a "$SPEED_LINES"
   fi
@@ -274,7 +303,9 @@ JOIN_RC=n/a
 if [ -n "$IFACE" ]; then
   # 6. One scan with NetworkManager off the interface (as step 2). With TX on
   #    mac80211 probes actively on the 5 GHz channels without radar duty.
-  nm_quiet device set "$IFACE" managed no || true
+  NM_RC=0
+  nm_quiet device set "$IFACE" managed no || NM_RC=$?
+  [ "$NM_RC" = 0 ] || echo "nmcli unmanage $IFACE exit: $NM_RC"
   ip link set "$IFACE" up 2>&1 || echo "ip link up failed"
   sleep 2
   if ip link show dev "$IFACE" 2>&1 | grep -q '<[^>]*UP[^>]*>'; then IS_UP=yes; fi
@@ -306,6 +337,7 @@ if [ -n "$IFACE" ]; then
       echo "power_save before: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
       ping_sizes "$IFACE" fork
       speed_run "$IFACE" fork
+      route_check "$IFACE" fork
       echo "power_save after: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
     fi
 
