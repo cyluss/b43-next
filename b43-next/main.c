@@ -150,22 +150,22 @@ MODULE_PARM_DESC(bcm43602_vht, "BCM43602 (core rev 49) diagnostic: announce VHT 
  * (b43_generate_txhdr_ac()); one TX status then covers them
  * (b43_dma_handle_txstatus()). The reference driver runs 16.
  */
-static int modparam_bcm43602_tx_ampdu_mpdu_count;
+static int modparam_bcm43602_tx_ampdu_mpdu_count = 16;
 module_param_named(bcm43602_tx_ampdu_mpdu_count,
 		   modparam_bcm43602_tx_ampdu_mpdu_count, int, 0444);
-MODULE_PARM_DESC(bcm43602_tx_ampdu_mpdu_count, "BCM43602 (core rev 49): MPDUs per TX A-MPDU, 1-32; 0 sends none (default 0)");
+MODULE_PARM_DESC(bcm43602_tx_ampdu_mpdu_count, "BCM43602 (core rev 49): MPDUs per TX A-MPDU, 1-32 (default 16); 0 turns TX A-MPDU off");
 
 /*
  * BCM43602 (#16): with bcm43602_tx_ampdu_mpdu_count, how a TX status of one
- * MPDU or none for an AMPDU-marked frame is judged. 0 (default): by the
- * block ack bitmap, as a status of an A-MPDU. 1: by the ACK bit of its first
+ * MPDU or none for an AMPDU-marked frame is judged. 0: by the
+ * block ack bitmap, as a status of an A-MPDU. 1 (default): by the ACK bit of its first
  * word, as a single frame, without a resend, BAR or A-MPDU report
  * (b43_txstatus_ampdu_single()).
  */
-static int modparam_bcm43602_tx_ampdu_single_ack;
+static int modparam_bcm43602_tx_ampdu_single_ack = 1;
 module_param_named(bcm43602_tx_ampdu_single_ack,
 		   modparam_bcm43602_tx_ampdu_single_ack, int, 0444);
-MODULE_PARM_DESC(bcm43602_tx_ampdu_single_ack, "BCM43602 (core rev 49): with TX A-MPDU, judge a TX status of one MPDU by its ACK bit, 1; 0 by the block ack bitmap (default 0)");
+MODULE_PARM_DESC(bcm43602_tx_ampdu_single_ack, "BCM43602 (core rev 49): with TX A-MPDU, judge a TX status of one MPDU by its ACK bit, 1 (default); 0 turns this off and uses the block ack bitmap");
 
 static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
 {
