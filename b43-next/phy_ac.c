@@ -1766,6 +1766,78 @@ u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev)
 	return (u16)(b43_modparam_bcm43602_tx_cores & dev->phy.ac->coremask);
 }
 
+/*
+ * BCM43602 diagnostics for the upload grid, both off by default, both core
+ * rev 49 only. Together they route frames as the reference driver does,
+ * which uploads with data on cores 0 and 2.
+ *
+ * bcm43602_txant: the reference driver's raw value for word 0 of the rate
+ * block. It ORs the value into word 0 of every rate block of every frame
+ * (legacy OFDM, HT and VHT; management, control and data). Bits 8:6 are the
+ * core field, so 0x140 (320) is cores 0 and 2 and 0xc0 (192) cores 0 and 1.
+ * Here the core field is cleared first and then the value is ORed in, which
+ * gives the same word. Bits above 15 are dropped. The microcode replaces the
+ * cores of a legacy OFDM frame with SHARED 0x05d6, so for those frames the
+ * header value does not decide.
+ *
+ * bcm43602_shm_5d6: the core mask of the OFDM cell of the TX core table,
+ * SHARED 0x05d6. A nonzero mask inside the wired cores is written after
+ * every write of the TX core table, so it holds after every channel set, as
+ * the reference driver writes it after every channel set. 0 cannot be a
+ * mask, so it means not written. The reference driver uses 0x2 (core 1).
+ * Unlike bcm43602_tx_cores, no other cell of the table changes.
+ */
+static unsigned int b43_modparam_bcm43602_txant;
+module_param_named(bcm43602_txant, b43_modparam_bcm43602_txant, uint, 0444);
+MODULE_PARM_DESC(bcm43602_txant,
+		 "BCM43602 diagnostic: value of rate-block word 0, core field cleared then this ORed in, every frame; bits 8:6 cores, 320 (0x140) = cores 0 and 2; 0 = as computed (default)");
+
+static unsigned int b43_modparam_bcm43602_shm_5d6;
+module_param_named(bcm43602_shm_5d6, b43_modparam_bcm43602_shm_5d6, uint,
+		   0444);
+MODULE_PARM_DESC(bcm43602_shm_5d6,
+		 "BCM43602 diagnostic: core mask written to SHARED 0x05d6 (OFDM TX core cell) after every TX core table write, 2 = core 1; must be inside the wired cores; 0 = as computed (default)");
+
+/* bcm43602_txant as a word-0 value; 0 when off. */
+u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev)
+{
+	if (dev->dev->core_rev != 49)
+		return 0;
+	return (u16)b43_modparam_bcm43602_txant;
+}
+
+/* bcm43602_shm_5d6 into the OFDM cell, logged when the read-back changes. */
+static void b43_phy_ac_bcm43602_shm_5d6(struct b43_wldev *dev)
+{
+	static u32 logged = U32_MAX;
+	struct b43_phy_ac *ac = dev->phy.ac;
+	u32 v = b43_modparam_bcm43602_shm_5d6;
+	u16 cell = B43_SHM_SH_TXCORE_AC + 2 * B43_PHY_AC_TXCORE_OFDM;
+	u16 back;
+
+	if (!v || dev->dev->core_rev != 49)
+		return;
+	if (v & ~(u32)ac->coremask) {
+		if (logged != v << 16) {
+			logged = v << 16;
+			wiphy_info(dev->wl->hw->wiphy,
+				   "BCM43602 shm_5d6 0x%x not written: outside coremask 0x%x\n",
+				   v, (unsigned int)ac->coremask);
+		}
+		return;
+	}
+	ac->txcore[B43_PHY_AC_TXCORE_OFDM] = (u16)v;
+	b43_shm_write16(dev, B43_SHM_SHARED, cell, (u16)v);
+	back = b43_shm_read16(dev, B43_SHM_SHARED, cell);
+	/* Not b43info: it is rate limited and drops lines in a busy log. */
+	if (logged != back) {
+		logged = back;
+		wiphy_info(dev->wl->hw->wiphy,
+			   "BCM43602 shm_5d6 0x%x written to SHARED 0x%04x, read back 0x%04x\n",
+			   v, cell, back);
+	}
+}
+
 void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
@@ -1817,6 +1889,7 @@ static void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_TXCORE_AC + 2 * i,
 				txcore[i]);
 	}
+	b43_phy_ac_bcm43602_shm_5d6(dev);
 	if (dev->dev->core_rev == 49)
 		b43dbg(dev->wl,
 		       "BCM43602 (#1548) TX core cells %04x %04x %04x %04x %04x\n",

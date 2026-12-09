@@ -892,6 +892,40 @@ static void b43_txhdr_ac_cores49(struct b43_wldev *dev,
 }
 
 /*
+ * BCM43602 diagnostic: bcm43602_txant (phy_ac.c) into word 0 of every rate
+ * block, as the reference driver fills that word: the core field cleared,
+ * then the value ORed in. It runs after bcm43602_tx_cores, so it wins over
+ * that knob in the header. The first frame of each encoding logs word 0
+ * before and after.
+ */
+static void b43_txhdr_ac_txant49(struct b43_wldev *dev,
+				 struct b43_txhdr_ac *txhdr, unsigned int n,
+				 const struct b43_tx_rate *t, unsigned int len)
+{
+	static unsigned long seen;
+	u16 txant = b43_phy_ac_bcm43602_txant(dev);
+	u16 before = le16_to_cpu(txhdr->rate[0].phy_ctl[0]);
+	unsigned int i;
+
+	if (!txant)
+		return;
+	for (i = 0; i < n; i++) {
+		u16 phy0 = le16_to_cpu(txhdr->rate[i].phy_ctl[0]);
+
+		phy0 &= ~B43_TXH_AC_PHY0_CORES;
+		txhdr->rate[i].phy_ctl[0] = cpu_to_le16(phy0 | txant);
+	}
+	/* Not b43info: it is rate limited and drops lines in a busy log. */
+	if (!test_and_set_bit(t->enc, &seen))
+		wiphy_info(dev->wl->hw->wiphy,
+			   "BCM43602 txant 0x%x: enc %d rate %u nss %u bw %u len %u blocks %u word0 0x%04x -> 0x%04x cores 0x%x\n",
+			   txant, t->enc, t->rate, t->nss, t->bw, len, n,
+			   before, le16_to_cpu(txhdr->rate[0].phy_ctl[0]),
+			   (unsigned int)FIELD_GET(B43_TXH_AC_PHY0_CORES,
+				le16_to_cpu(txhdr->rate[0].phy_ctl[0])));
+}
+
+/*
  * One HT rate, as the DSL-3580L's 6.30 lays it out (wlc_acphy_txctl0/1/2_calc(),
  * wlc_compute_plcp()) and as gonsolo's port sends it under 832.127 on MCS
  * 0-15 at 20 MHz: frame type 2 and the cores of the stream count's class in
@@ -1269,8 +1303,10 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 		b43_txhdr_ac_block(ac, &txhdr->rate[i], &t[i], len);
 	if (c49 && t[0].enc == B43_TX_OFDM)
 		b43_txhdr_ac_legacy49(&txhdr->rate[0]);	/* BCM43602 (#1542) */
-	if (c49)
+	if (c49) {
 		b43_txhdr_ac_cores49(dev, txhdr, n, &t[0], len);
+		b43_txhdr_ac_txant49(dev, txhdr, n, &t[0], len);
+	}
 	if (t[0].enc == B43_TX_HT || t[0].enc == B43_TX_VHT)
 		b43_txhdr_ac_mcs_duration(dev, skb, info,
 					  b43_tx_ref_rate(&t[n - 1]));
