@@ -2997,13 +2997,12 @@ static void b43_request_firmware(struct work_struct *work)
 	/* mac80211 needs four queues for HT */
 	wl->hw->queues = B43_QOS_QUEUE_NUM;
 	/*
-	 * BCM43602 (#1542): one queue on core rev 49, so every frame goes to
-	 * TX FIFO 1 (BE), the only FIFO our daily driver sends on with ucode
-	 * 937 (bcm43602_min tx_ring_vo=0). mac80211 then uses no WMM, HT or
-	 * VHT: legacy OFDM rates only, the rates b43_generate_txhdr_ac() sends
-	 * on this core.
+	 * BCM43602 (#1542): core rev 49 keeps four queues. mac80211 refuses
+	 * fewer than four with HT or VHT (WARN in ieee80211_register_hw,
+	 * ajob 12997). select_ring_by_priority() sends every queue to the BE
+	 * ring (TX FIFO 1) on this core instead.
 	 */
-	if (!modparam_qos || dev->fw.opensource || dev->dev->core_rev == 49)
+	if (!modparam_qos || dev->fw.opensource)
 		wl->hw->queues = 1;
 
 	b43_leds_create_triggers(dev);

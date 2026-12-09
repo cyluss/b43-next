@@ -2044,6 +2044,11 @@ static struct b43_dmaring *select_ring_by_priority(struct b43_wldev *dev,
 {
 	struct b43_dmaring *ring;
 
+	/* BCM43602 (#1542): ucode 937 sends on TX FIFO 1 (BE) only, as in
+	 * our daily driver (bcm43602_min tx_ring_vo=0). */
+	if (dev->dev->core_rev == 49)
+		return dev->dma.tx_ring_AC_BE;
+
 	if (dev->qos_enabled) {
 		/* 0 = highest priority */
 		switch (queue_prio) {
