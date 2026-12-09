@@ -3917,10 +3917,10 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 	int n = 0;
 
 	wiphy_info(dev->wl->hw->wiphy,
-		   "BCM43602 (#1540) rxdiag count at=%s irqs=%lu rx_irqs=%lu uflow=%lu irq_or=0x%08x dma0_or=0x%08x dma_rx_calls=%lu desc=%lu dma_wait=%lu rx_calls=%lu to_mac80211=%lu fcs_flagged=%lu plcp_flagged=%lu last_len=%u last_phystat0=0x%04x last_macstat=0x%08x last_chanstat=0x%04x\n",
+		   "BCM43602 (#1540) rxdiag count at=%s irqs=%lu rx_irqs=%lu uflow=%lu irq_or=0x%08x dma0_or=0x%08x dma_rx_calls=%lu desc=%lu dma_wait=%lu rx_calls=%lu to_mac80211=%lu legacy_rate_guess=%lu fcs_flagged=%lu plcp_flagged=%lu last_len=%u last_phystat0=0x%04x last_macstat=0x%08x last_chanstat=0x%04x\n",
 		   at, d->irqs, d->rx_irqs, d->uflow, d->irq_reason_or,
 		   d->dma0_reason_or, d->dma_rx_calls, d->desc, d->dma_wait,
-		   d->rx_calls, d->to_mac80211, d->fcs_flagged,
+		   d->rx_calls, d->to_mac80211, d->legacy_rate_guess, d->fcs_flagged,
 		   d->plcp_flagged, d->last_len, d->last_phystat0,
 		   d->last_macstat, d->last_chanstat);
 	buf[0] = '\0';

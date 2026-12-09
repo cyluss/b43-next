@@ -970,6 +970,7 @@ struct b43_rxdiag49 {
 	unsigned long fcs_flagged;	/* passed up with RX_FLAG_FAILED_FCS_CRC */
 	unsigned long plcp_flagged;	/* passed up with RX_FLAG_FAILED_PLCP_CRC */
 	unsigned long to_mac80211;	/* queued for ieee80211_rx_list() */
+	unsigned long legacy_rate_guess; /* legacy frames given the lowest rate (#1540) */
 	/* The last frame b43_rx() saw: length and status words, no address */
 	u16 last_len;
 	u16 last_phystat0;

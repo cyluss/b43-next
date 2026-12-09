@@ -2261,6 +2261,19 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	} else {
 		rate_idx = b43_plcp_get_bitrate_idx_cck(plcp);
 	}
+	/* BCM43602 (#1540): on core rev 49 (ucode 937) the legacy PLCP bytes do not
+	 * match the rate code tables (ajob 12991: 31 of 31 frames). Our daily
+	 * driver does not decode the legacy rate either: it reports the lowest
+	 * rate of the band (b43c_rx.c, status.rate_idx = 0). Do the same here,
+	 * and keep the frame. HT and VHT keep their decoders. */
+	if (unlikely(rate_idx == -1) && diag49 &&
+	    (phystat0 & B43_RX_PHYST0_FTYPE) <= B43_RX_PHYST0_OFDM) {
+		dev->rxdiag49.legacy_rate_guess++;
+		if ((phystat0 & B43_RX_PHYST0_FTYPE) == B43_RX_PHYST0_OFDM && !rx_5ghz)
+			rate_idx = ARRAY_SIZE(b43_cck_rates);
+		else
+			rate_idx = 0;
+	}
 	if (unlikely(rate_idx == -1)) {
 		/* PLCP seems to be corrupted.
 		 * Drop the frame, if we are not interested in corrupted frames. */
