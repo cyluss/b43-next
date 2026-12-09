@@ -162,6 +162,10 @@ fi
 SPEED_LINES="$OUT/speed.txt"
 : > "$SPEED_LINES"
 # #2: download (-R, 20 s) then upload (10 s), three tests each.
+# #16: PROBE_DOWN_S and PROBE_UP_S set longer tests (stall check). The
+# per-second iperf3 lines stay in the iperf-*.txt files.
+PROBE_DOWN_S="${PROBE_DOWN_S:-20}"
+PROBE_UP_S="${PROBE_UP_S:-10}"
 speed_run() {
   local dev="$1" who="$2" dir i rc f
   for dir in down up; do
@@ -169,9 +173,9 @@ speed_run() {
       f="$OUT/iperf-$who-$dir-$i.txt"
       rc=0
       if [ "$dir" = down ]; then
-        timeout 40 iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -R -t 20 -f M > "$f" 2>&1 || rc=$?
+        timeout $((PROBE_DOWN_S + 20)) iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -R -t "$PROBE_DOWN_S" -f M > "$f" 2>&1 || rc=$?
       else
-        timeout 30 iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -t 10 -f M > "$f" 2>&1 || rc=$?
+        timeout $((PROBE_UP_S + 20)) iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -t "$PROBE_UP_S" -f M > "$f" 2>&1 || rc=$?
       fi
       printf '%s\n' "$who $dir $i rc=$rc $(grep -e 'receiver' "$f" | grep -o -e '[0-9.]* MBytes/sec' | tail -n 1)" \
         | tee -a "$SPEED_LINES"

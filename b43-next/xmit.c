@@ -1161,6 +1161,7 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	u16 mac_lo = 0, mac_hi = 0, rts = 0;
 	unsigned int n, i;
 	bool c49 = dev->dev->core_rev == 49;	/* BCM43602 (#1542) */
+	unsigned int ampdu49 = b43_bcm43602_ampdu_mpdu_count(dev);	/* #16 */
 
 	BUILD_BUG_ON(sizeof(struct b43_txhdr_ac) != 128);
 	BUILD_BUG_ON(B43_TXH_AC_RATES > IEEE80211_TX_MAX_RATES);
@@ -1213,12 +1214,29 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 		mac_lo |= B43_TXH_AC_MAC_LFRM;
 	if (n == 1 && (!c49 || is_multicast_ether_addr(wlhdr->addr1)))
 		mac_hi |= B43_TXH_AC_MAC_FIX_RATE;
-	/* IEEE80211_TX_CTL_AMPDU stays only on an MPDU sent as one. */
-	if ((info->flags & IEEE80211_TX_CTL_AMPDU) && !c49 &&
-	    b43_txhdr_ac_ampdu(txhdr, info, (struct ieee80211_hdr *)skb->data))
+	/*
+	 * IEEE80211_TX_CTL_AMPDU stays only on an MPDU sent as one. BCM43602
+	 * (#16): on core rev 49 only with bcm43602_tx_ampdu_mpdu_count, which
+	 * caps the MPDUs per A-MPDU, as the reference driver does. Without
+	 * ASEQ there, as the reference driver: the block ack bitmap is matched
+	 * to the sequence number mac80211 gave the MPDU
+	 * (b43_txstatus_mpdu_acked()).
+	 */
+	if ((info->flags & IEEE80211_TX_CTL_AMPDU) && (!c49 || ampdu49) &&
+	    b43_txhdr_ac_ampdu(txhdr, info, (struct ieee80211_hdr *)skb->data)) {
 		mac_lo |= B43_TXH_AC_MAC_AMPDU;
-	else
+		if (c49) {
+			mac_lo &= ~B43_TXH_AC_MAC_ASEQ;
+			txhdr->mpdu_max = min_t(unsigned int, txhdr->mpdu_max,
+						ampdu49);
+			txhdr->mpdu_max_fb = txhdr->mpdu_max;
+			dev->rxdiag49.tx_ampdu_hdr_count++;
+		}
+	} else {
+		if (ampdu49 && (info->flags & IEEE80211_TX_CTL_AMPDU))
+			dev->rxdiag49.tx_ampdu_hdr_miss_count++;
 		info->flags &= ~IEEE80211_TX_CTL_AMPDU;
+	}
 	if (t[0].enc == B43_TX_VHT && !(mac_lo & B43_TXH_AC_MAC_AMPDU))
 		mac_hi |= B43_TXH_AC_MAC_SVHT;
 
@@ -2578,6 +2596,19 @@ bool b43_txstatus_mpdu_acked(const struct b43_txstatus *status,
 	unsigned int off = (sn - status->ba_ssn) & IEEE80211_MAX_SN;
 
 	return status->acked && off < 64 && (status->ba_bitmap & BIT_ULL(off));
+}
+
+/*
+ * BCM43602 (#16): whether an AMPDU-marked frame was acknowledged. A status
+ * judged single (b43_txstatus_ampdu_single()) has the ACK bit of its first
+ * word, every other status the block ack bitmap.
+ */
+bool b43_txstatus_ampdu_acked(const struct b43_txstatus *status,
+			      const struct sk_buff *skb, bool single_ack)
+{
+	if (b43_txstatus_ampdu_single(status, single_ack))
+		return status->acked;
+	return b43_txstatus_mpdu_acked(status, skb);
 }
 
 /*

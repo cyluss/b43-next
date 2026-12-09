@@ -992,6 +992,32 @@ struct b43_rxdiag49 {
 	unsigned long tx_mgmt_ack, tx_mgmt_nack;
 	unsigned long tx_data_ack, tx_data_nack;
 	unsigned long tx_eapol_ack, tx_eapol_nack;
+	/*
+	 * #16: TX A-MPDU. Headers with AMPDU, and MPDUs of a block ack session
+	 * sent without it; TX statuses of two MPDUs or more, their MPDUs and
+	 * the most in one; MPDUs of those the block ack bitmap acknowledged
+	 * or not; statuses without their second package; A-MPDUs whose next
+	 * frame on the ring had not the next frame ID; frames completed as
+	 * lost because a later frame's status came first.
+	 */
+	unsigned long tx_ampdu_hdr_count, tx_ampdu_hdr_miss_count;
+	unsigned long tx_ampdu_status_count, tx_ampdu_status_mpdu_count;
+	unsigned int tx_ampdu_status_mpdu_max_count;
+	unsigned long tx_ampdu_mpdu_acked_count, tx_ampdu_mpdu_nacked_count;
+	unsigned long tx_status_pkg2_missing_count;
+	unsigned long tx_ampdu_chain_mismatch_count;
+	unsigned long tx_status_skip_frame_count;
+	/*
+	 * #16: TX statuses of one MPDU or none for an AMPDU-marked frame, by
+	 * the ACK bit (bit 15 of word 0) and the valid bit of the second
+	 * package, and by their MPDU count, 0 or 1.
+	 */
+	unsigned long tx_ampdu_single_ack_pkg2_count;
+	unsigned long tx_ampdu_single_ack_nopkg2_count;
+	unsigned long tx_ampdu_single_noack_pkg2_count;
+	unsigned long tx_ampdu_single_noack_nopkg2_count;
+	unsigned long tx_ampdu_single_mpdus0_count;
+	unsigned long tx_ampdu_single_mpdus1_count;
 	/* The last frame b43_rx() saw: length and status words, no address */
 	u16 last_len;
 	u16 last_phystat0;
@@ -1220,6 +1246,17 @@ struct b43_wldev {
 	u16 dirmap_cck[16];
 	/* BCM43602 (#1540): RX counters of core rev 49, under wl->mutex */
 	struct b43_rxdiag49 rxdiag49;
+	/*
+	 * BCM43602 (#16): MPDUs per TX A-MPDU on core rev 49, 0 for none; the
+	 * module parameter of the same name, taken at the interface start.
+	 */
+	u8 bcm43602_tx_ampdu_mpdu_count;
+	/*
+	 * BCM43602 (#16): the module parameter of the same name, taken at the
+	 * interface start: a TX status of one MPDU or none for an AMPDU-marked
+	 * frame is judged as a single frame (b43_txstatus_ampdu_single()).
+	 */
+	bool bcm43602_tx_ampdu_single_ack;
 };
 
 /* Data structure for the WLAN parts (802.11 cores) of the b43 chip. */
@@ -1491,6 +1528,12 @@ static inline bool b43_is_ac_core(struct b43_wldev *dev)
 	/* BCM43602 (#1539): core rev 49 is an AC core too */
 	return dev->dev->core_rev == 40 || dev->dev->core_rev == 42 ||
 	       dev->dev->core_rev == 49;
+}
+
+/* BCM43602 (#16): the MPDUs per TX A-MPDU, 0 when no A-MPDU is sent. */
+static inline unsigned int b43_bcm43602_ampdu_mpdu_count(const struct b43_wldev *dev)
+{
+	return dev->dev->core_rev == 49 ? dev->bcm43602_tx_ampdu_mpdu_count : 0;
 }
 
 /* BCM43602 (#1540): count an RX drop, on core rev 49 only. */
