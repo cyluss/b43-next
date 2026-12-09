@@ -1976,6 +1976,18 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 		*rxhdr = first;
 		if (type == B43_RX_AGG_SINGLE)
 			return skb;
+		/* #1547: on core rev 49 (ucode 937) each piece ends in a
+		 * 2-byte trailer, which the join must leave out (daily
+		 * driver #564, b43c_rx_amsdu_trim_span(): job 9315 matched
+		 * the FCS in 4793 of 4793 joins with it left out, 0 with
+		 * it kept). A later piece starts at byte 0, PADDING or not. */
+		if (dev->dev->core_rev == 49) {
+			if (skb->len < 2) {
+				dev_kfree_skb_any(skb);
+				return NULL;
+			}
+			skb_trim(skb, skb->len - 2);
+		}
 		dev->rx_amsdu = skb;
 		dev->rx_amsdu_err = 0;
 		return NULL;
@@ -1993,6 +2005,12 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 		}
 		if (head->len + skb->len > b43_rx_amsdu_len(head, first))
 			goto drop;
+	}
+	if (dev->dev->core_rev == 49) {
+		/* #1547: the piece's trailer, as for the first piece. */
+		if (skb->len < 2)
+			goto drop;
+		skb_trim(skb, skb->len - 2);
 	}
 	dev->rx_amsdu_err |= macstat & err;
 	need = skb->len - skb_tailroom(head);
