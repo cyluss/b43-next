@@ -2127,6 +2127,12 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 
 	/* Skip PLCP and padding */
 	padding = (macstat & B43_RX_MAC_PADDING) ? 2 : 0;
+	/* BCM43602 (#1540): with ucode 937 and frame offset 38 the PADDING bit
+	 * is set on every frame, but the 802.11 header starts right after the
+	 * 6 PLCP bytes (ajob 12993: the beacon frame control 0x0080 sat 2 bytes
+	 * before where pad=2 put the header). The offset 38 already covers it. */
+	if (diag49)
+		padding = 0;
 	if (unlikely(skb->len < B43_DMA_RX_MIN_FRAME_LEN + padding)) {
 		b43dbg(dev->wl, "RX: Packet size underrun\n");
 		why = B43_RXD49_SHORT;
