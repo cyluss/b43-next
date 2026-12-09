@@ -3955,6 +3955,38 @@ static void b43_rxdiag49_shm(struct b43_wldev *dev, const char *at)
 		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXF0OVFL));
 }
 
+/*
+ * #1547: the state of each TX ring, to tell a stall with frames waiting for
+ * a TX status (IDs held, A-MPDUs pending) from an empty ring that nobody
+ * fills. job 13030: TX statuses stopped at once 17 s into a download.
+ */
+static void b43_txring49_state(struct b43_wldev *dev, const char *at)
+{
+	struct b43_dmaring *rings[] = {
+		dev->dma.tx_ring_AC_BK, dev->dma.tx_ring_AC_BE,
+		dev->dma.tx_ring_AC_VI, dev->dma.tx_ring_AC_VO,
+	};
+	unsigned int i, c, ids;
+
+	if (!b43_using_pio_transfers(dev) && dev->dma.tx_ring_AC_BE) {
+		for (i = 0; i < ARRAY_SIZE(rings); i++) {
+			struct b43_dmaring *r = rings[i];
+
+			if (!r)
+				continue;
+			ids = 0;
+			for (c = 1; c < B43_TXID49_COUNTERS; c++)
+				ids += !!r->txid49_slot[c];
+			wiphy_info(dev->wl->hw->wiphy,
+				   "BCM43602 (#1547) txring at=%s ring=%d used_slots=%d stopped=%d qstopped=%d ampdu_pending=%u ids_held=%u\n",
+				   at, r->index, r->used_slots, r->stopped,
+				   r->queue_prio < B43_QOS_QUEUE_NUM ?
+				   dev->wl->tx_queue_stopped[r->queue_prio] : -1,
+				   (unsigned int)r->ampdu_pending, ids);
+		}
+	}
+}
+
 /* The counts since the interface start, and the drops by name. */
 static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 {
@@ -3975,6 +4007,7 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   at, d->rx_data, d->rx_eapol, d->tx_mgmt_ack, d->tx_mgmt_nack,
 		   d->tx_data_ack, d->tx_data_nack, d->tx_eapol_ack,
 		   d->tx_eapol_nack);
+	b43_txring49_state(dev, at);
 	wiphy_info(dev->wl->hw->wiphy,
 		   "BCM43602 (#1542) rx to_me at=%s mgmt=%lu mgmt_retry=%lu data=%lu data_retry=%lu\n",
 		   at, d->rx_mgmt_me, d->rx_mgmt_me_retry, d->rx_data_me,
