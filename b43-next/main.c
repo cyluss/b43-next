@@ -6362,6 +6362,9 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	if (dev->fw.pcm_request_failed || !dev->hwcrypto_enabled) {
 		/* We don't have firmware for the crypto engine.
 		 * Must use software-crypto. */
+		if (dev->dev->core_rev == 49)
+			wiphy_info(hw->wiphy, "BCM43602 (#1547) set_key: software crypto (pcm_failed=%d hwcrypto=%d)\n",
+				   dev->fw.pcm_request_failed, dev->hwcrypto_enabled);
 		return -EOPNOTSUPP;
 	}
 
@@ -6432,6 +6435,11 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 			err = b43_key_write(dev, index, algorithm,
 					    key->key, key->keylen, NULL, key);
 		}
+		/* #1547: which crypto the fork uses on rev 49 (no key bytes). */
+		if (dev->dev->core_rev == 49)
+			wiphy_info(hw->wiphy, "BCM43602 (#1547) set_key: hardware cipher=%#x pairwise=%d keyidx=%u err=%d\n",
+				   key->cipher, !!(key->flags & IEEE80211_KEY_FLAG_PAIRWISE),
+				   index, err);
 		if (err)
 			return err;
 
