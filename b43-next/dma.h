@@ -189,6 +189,10 @@ struct b43_dmadesc_generic {
 #define B43_DMA0_RX_AC_BUFSIZE		(B43_DMA0_RX_AC_FO + \
 					 sizeof(struct b43_plcp_hdr6) + 2 + \
 					 IEEE80211_MAX_MPDU_LEN_VHT_3895)
+/* BCM43602 (#1540): ucode 937 with the 598 frame offset, the same frame room */
+#define B43_DMA0_RX_AC937_BUFSIZE	(B43_DMA0_RX_FW598_FO + \
+					 sizeof(struct b43_plcp_hdr6) + 2 + \
+					 IEEE80211_MAX_MPDU_LEN_VHT_3895)
 
 /* MPDUs per A-MPDU on the BCM4331 after TX FIFO underflows: at least
  * B43_AMPDU_TX_MIN_MPDUS, one more after each B43_AMPDU_TX_RECOVER clean

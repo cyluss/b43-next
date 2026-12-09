@@ -2599,3 +2599,28 @@ const struct b43_fw_hdr b43_ac_hdr_784 = {
 	.rx_channel	= offsetof(struct b43_rxhdr_fw4, format_598.channel),
 	.rx_amsdu	= true,
 };
+
+/*
+ * BCM43602 (#1540): ucode 937 on core rev 49, the 784 header with the RX
+ * frame offset of the 598 header. Our daily driver receives beacons with
+ * this ucode on this card at offset 38 (bcm43602_min d11_rx_layout.h,
+ * B43_DMA0_RX_FW598_FO); offset 40 is what 784 to 928 use on core rev 42.
+ */
+const struct b43_fw_hdr b43_ac_hdr_937 = {
+	.tx_epoch	= true,
+	.tx_ldpc	= true,
+	.gen_txhdr	= b43_generate_txhdr_ac,
+	.tx_rates_cut	= true,
+	.rx_rate	= b43_rx_rate_ac,
+	.txstatus_poll	= b43_txstatus_poll_ac,
+	.txstatus_drain	= b43_txstatus_drain_ac,
+	.txstatus_rates	= b43_fill_txstatus_rates_ac,
+	.txstatus_raw	= true,
+	.tx_len		= sizeof(struct b43_txhdr_ac),
+	.rx_frame_offset = B43_DMA0_RX_FW598_FO,
+	.rx_buffersize	= B43_DMA0_RX_AC937_BUFSIZE,
+	.rx_mac_status	= offsetof(struct b43_rxhdr_fw4, format_598.mac_status),
+	.rx_mac_time	= offsetof(struct b43_rxhdr_fw4, format_598.mac_time),
+	.rx_channel	= offsetof(struct b43_rxhdr_fw4, format_598.channel),
+	.rx_amsdu	= true,
+};

@@ -56,7 +56,10 @@ fi
 echo "card driver before load: none"
 
 # 4. Load. The PCI table has 0x43ba, so the bridge binds the free card at load time.
-MARK="b43next-1540-probe-$(date +%s)"
+# The log is read back from the journal from EPOCH on: debug output can push
+# the mark out of the dmesg ring (ajob 12985: kernel.log was empty).
+EPOCH="$(date +%s)"
+MARK="b43next-1540-probe-$EPOCH"
 echo "$MARK" > /dev/kmsg
 modprobe mac80211
 modprobe cordic 2>&1 || true
@@ -88,8 +91,9 @@ if [ -n "$IFACE" ]; then
   ip link set "$IFACE" down 2>&1 || true
 fi
 
-# 6. Keep the kernel log from the mark on.
-dmesg | sed -n "/$MARK/,\$p" > "$OUT/kernel.log"
+# 6. Keep the kernel log from the mark on (the journal, not the dmesg ring).
+journalctl -k --since "@$EPOCH" --no-pager > "$OUT/kernel.log" 2>&1 || true
+echo "kernel.log lines: $(wc -l < "$OUT/kernel.log")"
 
 # 7. Summary of the Done when lines (#1540).
 {
@@ -99,7 +103,9 @@ dmesg | sed -n "/$MARK/,\$p" > "$OUT/kernel.log"
   echo "scan_error_lines             ${SCAN_ERR:-n/a}"
   for p in 'PHY.*[Rr]evision 18' 'Radio.*0x2069' 'Loading firmware version' 'BMC init' \
            'PHY init failed' 'channel' 'Microcode not responding' 'file-format error' \
-           'firmware file' 'Oops' 'BUG' 'WARNING'; do
+           'firmware file' 'MAC suspend failed' 'PSM microcode watchdog' \
+           'Controller RESET' 'TX dropped, bcm43602_tx=0' 'Wireless interface started' \
+           'Oops' 'BUG' 'WARNING'; do
     printf '%-28s %s\n' "$p" "$(grep -c -e "$p" "$OUT/kernel.log" || true)"
   done
 } | tee "$OUT/summary.txt"

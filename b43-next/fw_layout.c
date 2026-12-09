@@ -194,9 +194,20 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
 /*
  * BCM43602 (#1539): the microcode reports rev 937, which no capture here
  * has a layout for, so every revision falls to the unknown AC layout.
+ * (#1540) B43_FW_AC with the 937 header: the RX frame offset of our daily
+ * driver, 38, in place of 784's 40.
  */
 static const struct b43_fw_range b43_fw_revs_ucode49[] = {
-	{ 0, 0xffff, { B43_FW_AC, .unknown = true } },
+	{ 0, 0xffff, { .hdr = &b43_ac_hdr_937,
+		       .keyidxblock = B43_SHM_SH_KEYIDXBLOCK_AC,
+		       .new_kidx_api = true,
+		       .g_chanid_number = true,
+		       .kidx_empty_zero = true,
+		       .sec_algo_d11 = true,
+		       .dfq_valid = true,
+		       .ampdu = true,
+		       .txbf = true,
+		       .unknown = true } },
 };
 
 B43_FW_FAMILY(ucode49, b43_fw_revs_ucode49);

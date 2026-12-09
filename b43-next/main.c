@@ -106,6 +106,24 @@ module_param_named(txbf, modparam_txbf, int, 0444);
 MODULE_PARM_DESC(txbf, "AC-PHY: beamform to VHT beamformees (default off)");
 
 /*
+ * BCM43602 (#1540): no transmit on core rev 49 by default, as our daily
+ * driver (bcm43602_min: every channel NO_IR, allow_emission=0). Its AC TX
+ * header for ucode 937 is not the 784 one b43_generate_txhdr_ac() builds,
+ * and a header the ucode does not take stops the PSM (bcm43602-driver
+ * #114, #157: PSM PC 0x031f, TIMER0 set, no TX status). With this off the
+ * channels are NO_IR, so mac80211 scans passively, and b43_op_tx() drops
+ * what still comes.
+ */
+static bool modparam_bcm43602_tx;
+module_param_named(bcm43602_tx, modparam_bcm43602_tx, bool, 0444);
+MODULE_PARM_DESC(bcm43602_tx, "BCM43602 (core rev 49): allow transmit (default off)");
+
+static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
+{
+	return dev && dev->dev->core_rev == 49 && !modparam_bcm43602_tx;
+}
+
+/*
  * VHT on 2.4 GHz, Broadcom's TurboQAM: VHT MCS 0-9 at 20 and 40 MHz, which
  * adds 256-QAM (MCS 8 and 9) to HT. 802.11 has no VHT on 2.4 GHz; wl does
  * it as an extension when vht_features bit 0 is set (FreshTomato sets 3
@@ -4570,6 +4588,12 @@ static void b43_op_tx(struct ieee80211_hw *hw,
 		ieee80211_free_txskb(hw, skb);
 		return;
 	}
+	/* BCM43602 (#1540): see modparam_bcm43602_tx. */
+	if (unlikely(b43_bcm43602_tx_blocked(READ_ONCE(wl->current_dev)))) {
+		b43dbg(wl, "BCM43602: TX dropped, bcm43602_tx=0\n");
+		ieee80211_free_txskb(hw, skb);
+		return;
+	}
 	B43_WARN_ON(skb_shinfo(skb)->nr_frags);
 	if (unlikely(!b43_tx_rates_ok(wl->current_dev, IEEE80211_SKB_CB(skb)))) {
 		const struct ieee80211_tx_rate *r =
@@ -5115,6 +5139,9 @@ static void b43_op_wake_tx_queue(struct ieee80211_hw *hw,
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 
+	/* BCM43602 (#1540): the frames stay queued, see modparam_bcm43602_tx. */
+	if (unlikely(b43_bcm43602_tx_blocked(READ_ONCE(wl->current_dev))))
+		return;
 	if (b43_tx_pulls(READ_ONCE(wl->current_dev)))
 		ieee80211_queue_work(hw, &wl->tx_work);
 	else
@@ -8195,6 +8222,28 @@ static int b43_setup_bands(struct b43_wldev *dev,
 
 	dev->phy.supports_2ghz = have_2ghz_phy;
 	dev->phy.supports_5ghz = have_5ghz_phy;
+
+	/*
+	 * BCM43602 (#1540): every channel NO_IR while transmit is off, as in
+	 * our daily driver's channel table (wl_iface_min.c), so mac80211 scans
+	 * passively. The channel arrays are the static ones every b43 device
+	 * shares; set before ieee80211_register_hw(), so cfg80211 keeps the
+	 * flag as the channel's own.
+	 */
+	if (b43_bcm43602_tx_blocked(dev)) {
+		enum nl80211_band b;
+		int i;
+
+		for (b = 0; b < NUM_NL80211_BANDS; b++) {
+			struct ieee80211_supported_band *sband =
+				hw->wiphy->bands[b];
+
+			if (!sband)
+				continue;
+			for (i = 0; i < sband->n_channels; i++)
+				sband->channels[i].flags |= IEEE80211_CHAN_NO_IR;
+		}
+	}
 
 	/*
 	 * The BCM4331 the same, by its SHM base address; its ucode version is
