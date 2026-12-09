@@ -31,6 +31,7 @@ KFLAGS := -nostdinc -I$(REPO)/b43-next -I$(REPO) $(KINC) -D__KERNEL__ -DMODULE \
 AUTOCONF := $(KG)/include/config/auto.conf
 KFLAGS += $(shell sed -n 's/^CONFIG_CC_MS_EXTENSIONS=//p' $(AUTOCONF))
 KFLAGS += $(if $(shell grep -s '^CONFIG_FUNCTION_TRACER=y' $(AUTOCONF)),-DCC_USING_FENTRY)
+KFLAGS += $(if $(shell grep -s '^CONFIG_X86_KERNEL_IBT=y' $(AUTOCONF)),-fcf-protection)
 
 UFLAGS := -O2 -g -Wall -Werror -std=gnu++17
 
