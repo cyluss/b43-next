@@ -140,7 +140,8 @@ speed_run() {
   for i in 1 2 3; do
     f="$OUT/tput-$who-$i.jsonl"
     rc=0
-    timeout 60 python3 -I "$TPUT" --duration 25 --bind-dev "$dev" --iface "$who" > "$f" 2>&1 || rc=$?
+    # ajob 13018: the router's file is now 6183837 bytes (was 6037948).
+    timeout 60 python3 -I "$TPUT" --duration 25 --expect-bytes 6183837 --bind-dev "$dev" --iface "$who" > "$f" 2>&1 || rc=$?
     printf '%s\n' "$who $i rc=$rc $(grep -o -e '"mbps_mean": [0-9.]*' -e '"verdict": "[A-Z]*"' -e '"iface_is_wireless": [a-z]*' "$f" | tr '\n' ' ')" \
       | tee -a "$SPEED_LINES"
   done
