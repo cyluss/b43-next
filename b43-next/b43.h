@@ -956,6 +956,20 @@ enum b43_rxdiag49_drop {
 	B43_RXD49_NR,
 };
 
+/* #1542: an unencrypted EAPOL data frame (LLC/SNAP ethertype 0x888e). */
+static inline bool b43_skb_is_eapol49(const struct sk_buff *skb)
+{
+	const struct ieee80211_hdr *h = (const void *)skb->data;
+	unsigned int hl;
+
+	if (skb->len < 24 || !ieee80211_is_data(h->frame_control))
+		return false;
+	hl = ieee80211_hdrlen(h->frame_control);
+	if (skb->len < hl + 8)
+		return false;
+	return skb->data[hl + 6] == 0x88 && skb->data[hl + 7] == 0x8e;
+}
+
 struct b43_rxdiag49 {
 	unsigned long irqs;		/* runs of the IRQ thread */
 	unsigned long rx_irqs;		/* ... with RX_DONE or RDESC_UFLOW in DMA0 */
@@ -971,6 +985,11 @@ struct b43_rxdiag49 {
 	unsigned long plcp_flagged;	/* passed up with RX_FLAG_FAILED_PLCP_CRC */
 	unsigned long to_mac80211;	/* queued for ieee80211_rx_list() */
 	unsigned long legacy_rate_guess; /* legacy frames given the lowest rate (#1540) */
+	/* #1542: data and EAPOL frames, RX given to mac80211 and TX status */
+	unsigned long rx_data, rx_eapol;
+	unsigned long tx_mgmt_ack, tx_mgmt_nack;
+	unsigned long tx_data_ack, tx_data_nack;
+	unsigned long tx_eapol_ack, tx_eapol_nack;
 	/* The last frame b43_rx() saw: length and status words, no address */
 	u16 last_len;
 	u16 last_phystat0;

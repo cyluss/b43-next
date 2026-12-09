@@ -2562,6 +2562,38 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 				ring->nr_failed_tx_packets++;
 			ring->nr_total_packet_tries += status->frame_count;
 #endif /* DEBUG */
+			if (dev->dev->core_rev == 49) {
+				/* #1542: TX status by frame kind, no address. */
+				const struct ieee80211_hdr *h =
+					(const void *)meta->skb->data;
+				bool ack = info->flags & IEEE80211_TX_STAT_ACK;
+				struct b43_rxdiag49 *d = &dev->rxdiag49;
+
+				if (b43_skb_is_eapol49(meta->skb)) {
+					if (ack)
+						d->tx_eapol_ack++;
+					else
+						d->tx_eapol_nack++;
+					b43info(dev->wl,
+						"BCM43602 (#1542) tx eapol ack=%d len=%u fc=0x%04x tries=%u rate0_idx=%d rate0_flags=0x%x cookie=0x%04x\n",
+						ack, meta->skb->len,
+						le16_to_cpu(h->frame_control),
+						txstat->frame_count,
+						info->status.rates[0].idx,
+						info->status.rates[0].flags,
+						status->cookie);
+				} else if (ieee80211_is_data(h->frame_control)) {
+					if (ack)
+						d->tx_data_ack++;
+					else
+						d->tx_data_nack++;
+				} else if (ieee80211_is_mgmt(h->frame_control)) {
+					if (ack)
+						d->tx_mgmt_ack++;
+					else
+						d->tx_mgmt_nack++;
+				}
+			}
 			b43_ps_tx_status(dev, meta->skb,
 					 info->flags & IEEE80211_TX_STAT_ACK);
 			/* Reported by b43_rx_deliver(), outside wl->mutex. */
