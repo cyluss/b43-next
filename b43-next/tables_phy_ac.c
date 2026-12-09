@@ -519,6 +519,13 @@ const u16 (*b43_actab_get_tx_gain_table(struct b43_wldev *dev))[3]
 {
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
 		return acphy_txgain_epa_2g_2069rev4;
+	/*
+	 * BCM43602 (#1540): radio 2069 rev 7 takes its own 5 GHz table, loaded
+	 * from firmware at op_init (bcm43602-driver local-0004b). There is
+	 * no rev 4 substitute: op_init refuses the chip without it.
+	 */
+	if (dev->phy.radio_rev == 7 && dev->phy.ac->bcm43602)
+		return (const u16 (*)[3])dev->phy.ac->bcm43602->txgain_5g;
 	return acphy_txgain_epa_5g_2069rev4;
 }
 

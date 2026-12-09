@@ -35,6 +35,8 @@
 #include <linux/slab.h>
 #include <linux/unaligned.h>
 #include <linux/bitfield.h>
+#include <linux/firmware.h>
+#include <crypto/sha2.h>
 
 #include "b43.h"
 #include "main.h"
@@ -3597,6 +3599,216 @@ static void b43_aqm_init_rev42(struct b43_wldev *dev)
 }
 
 /*
+ * BCM43602 (#1540): the buffer memory controller (BMC) init of core rev 49,
+ * which sizes the RX queues and the TX FIFOs in place of the rev 42 chain
+ * above. Without it the core receives and classifies frames but none reaches
+ * the host (bcm43602-driver #2; steps 3 and 5 are each required, run
+ * 2026-09-24-bmc-skip-01). This is our daily driver's procedure
+ * (bcm43602-driver c-driver/bcm43602_min/d11_bmc_init.c, ADR-0004) with its
+ * defaults: the corerev 49 table, non-strict waits, 1 ms per wait.
+ *
+ * The 28-byte table is vendor data and not in this tree. The user extracts
+ * it from their own copy of the stock driver; it is checked by size and
+ * SHA-256. Layout, little-endian: enable u8, pad, rxq0 u16, rxq1 u16,
+ * layout u8, mode u8, word u16, nine per-FIFO buffer counts u16.
+ */
+#define B43_BMC49_FW		"bcm43602_min/bmc_params_corerev49.bin"
+#define B43_BMC49_LEN		28
+#define B43_BMC49_NFIFO		9
+#define B43_BMC49_MACHWCAP	0x015c
+#define B43_BMC49_POOL_MASK	0x0ff8
+#define B43_BMC49_POOL_ADDEND	0x01fec000	/* corerev 0x30/0x31 */
+#define B43_BMC49_BASE_BUFS	0x0068
+#define B43_BMC49_RXQ0_START	0x042c
+#define B43_BMC49_RXQ0_END	0x042e
+#define B43_BMC49_RXQ1_START	0x043a
+#define B43_BMC49_RXQ1_END	0x043c
+#define B43_BMC49_BUFS_TO_BOUND	0x0080
+#define B43_BMC49_RCV_FIFO_CTL	0x0406
+#define B43_BMC49_POOL_SIZE	0x0542
+#define B43_BMC49_CONFIG	0x0540
+#define B43_BMC49_PERFIFO_B00	0x0b00
+#define B43_BMC49_PERFIFO_54A	0x054a
+#define B43_BMC49_PERFIFO_54C	0x054c
+#define B43_BMC49_PERFIFO_520	0x0520
+#define B43_BMC49_PERFIFO_54E	0x054e
+#define B43_BMC49_PERFIFO_550	0x0550
+#define B43_BMC49_PERFIFO_COMMIT 0x0548
+#define B43_BMC49_MSDU_START	0x0534
+#define B43_BMC49_MSDU_END	0x0536
+#define B43_BMC49_MSDU_COUNT	0x0532
+#define B43_BMC49_MSDU_COMMIT	0x0530
+#define B43_BMC49_WAIT_US	1000
+
+static const u8 b43_bmc49_sha256[SHA256_DIGEST_SIZE] = {
+	0x49, 0x30, 0x73, 0xad, 0x64, 0xbd, 0x64, 0xc9,
+	0x34, 0xe3, 0x2f, 0xf6, 0x1f, 0xa7, 0x4f, 0x82,
+	0xf3, 0x62, 0xbe, 0x66, 0xf8, 0x1f, 0x73, 0xf5,
+	0x4c, 0x5a, 0x97, 0x5c, 0xb8, 0xe6, 0x57, 0x70,
+};
+
+/* The FIFO order of step 5: an order, not data (ADR-0004, decision 4). */
+static const u8 b43_bmc49_fifo_order[B43_BMC49_NFIFO] = { 7, 0, 1, 2, 3, 4, 5, 6, 8 };
+
+/* Wait for @mask to clear in @off; a timeout is counted, not fatal. */
+static unsigned int b43_bmc49_wait(struct b43_wldev *dev, u16 off, u16 mask)
+{
+	unsigned int us;
+
+	for (us = 0; us < B43_BMC49_WAIT_US; us += 10) {
+		if (!(b43_read16(dev, off) & mask))
+			return 0;
+		udelay(10);
+	}
+	return 1;
+}
+
+static int b43_bmc_init_rev49(struct b43_wldev *dev)
+{
+	const struct firmware *fw = NULL;
+	u8 digest[SHA256_DIGEST_SIZE];
+	u16 rxq0, rxq1, word, fifo[B43_BMC49_NFIFO];
+	u16 pool, base = B43_BMC49_BASE_BUFS;
+	u8 enable, layout, mode;
+	unsigned int k, nfifo, fifo_total, timeouts = 0;
+	int err;
+
+	err = request_firmware(&fw, B43_BMC49_FW, dev->dev->dev);
+	if (err) {
+		b43err(dev->wl, "BMC init: firmware file %s not loaded (%d)\n",
+		       B43_BMC49_FW, err);
+		return err;
+	}
+	if (fw->size != B43_BMC49_LEN) {
+		b43err(dev->wl, "BMC init: %s has %zu bytes, want %u\n",
+		       B43_BMC49_FW, fw->size, B43_BMC49_LEN);
+		err = -EINVAL;
+		goto out;
+	}
+	sha256(fw->data, fw->size, digest);
+	if (memcmp(digest, b43_bmc49_sha256, sizeof(digest))) {
+		b43err(dev->wl, "BMC init: %s SHA-256 mismatch\n", B43_BMC49_FW);
+		err = -EBADMSG;
+		goto out;
+	}
+	enable = fw->data[0];
+	rxq0 = get_unaligned_le16(fw->data + 2);
+	rxq1 = get_unaligned_le16(fw->data + 4);
+	layout = fw->data[6];
+	mode = fw->data[7];
+	word = get_unaligned_le16(fw->data + 8);
+	for (k = 0; k < B43_BMC49_NFIFO; k++)
+		fifo[k] = get_unaligned_le16(fw->data + 10 + 2 * k);
+	if (!enable) {
+		b43err(dev->wl, "BMC init: table not enabled\n");
+		err = -EINVAL;
+		goto out;
+	}
+
+	/* Step 0: the pool in 512-byte buffers, truncated to 16 bits. */
+	pool = (u16)((((b43_read32(dev, B43_BMC49_MACHWCAP) & B43_BMC49_POOL_MASK) << 8) +
+		      B43_BMC49_POOL_ADDEND) >> 9);
+	nfifo = layout ? B43_BMC49_NFIFO : 7;
+	fifo_total = 0;
+	for (k = 0; k < nfifo; k++)
+		fifo_total += fifo[b43_bmc49_fifo_order[k]];
+	if ((u32)rxq0 + rxq1 + base + fifo_total > pool) {
+		b43err(dev->wl, "BMC init: table needs more than the pool of %u buffers\n",
+		       pool);
+		err = -EINVAL;
+		goto out;
+	}
+
+	/* Step 1: the RX queue bounds. */
+	if (layout) {
+		b43_write16(dev, B43_BMC49_RXQ0_START, 0);
+		b43_write16(dev, B43_BMC49_RXQ0_END, rxq0 * B43_BMC49_BUFS_TO_BOUND - 1);
+		b43_write16(dev, B43_BMC49_RXQ1_START, rxq0 * B43_BMC49_BUFS_TO_BOUND);
+		b43_write16(dev, B43_BMC49_RXQ1_END,
+			    (rxq0 + rxq1) * B43_BMC49_BUFS_TO_BOUND - 1);
+	} else {
+		b43_write16(dev, B43_BMC49_RXQ0_START, base * B43_BMC49_BUFS_TO_BOUND);
+		b43_write16(dev, B43_BMC49_RXQ0_END,
+			    (base + rxq0) * B43_BMC49_BUFS_TO_BOUND - 1);
+		b43_write16(dev, B43_BMC49_RXQ1_START,
+			    (base + rxq0) * B43_BMC49_BUFS_TO_BOUND);
+		b43_write16(dev, B43_BMC49_RXQ1_END,
+			    (base + rxq0 + rxq1) * B43_BMC49_BUFS_TO_BOUND - 1);
+		base += rxq0 + rxq1;
+	}
+
+	/* Step 2: the receive FIFO select and strobe. */
+	b43_write16(dev, B43_BMC49_RCV_FIFO_CTL, 0x0101);
+	b43_write16(dev, B43_BMC49_RCV_FIFO_CTL, 0x0001);
+
+	/* Step 3: the pool size. */
+	b43_write16(dev, B43_BMC49_POOL_SIZE, pool);
+
+	/* Step 4: the BMC config and its completion. */
+	b43_write16(dev, B43_BMC49_CONFIG, 0x0005);
+	timeouts += b43_bmc49_wait(dev, B43_BMC49_CONFIG, 0x0001);
+
+	/* Step 5: the per-FIFO allocation, in the order above. */
+	for (k = 0; k < nfifo; k++) {
+		u8 f = b43_bmc49_fifo_order[k];
+		u16 a, c, w520, lo, hi;
+
+		if (k == 0) {
+			a = base;
+			c = base;
+			w520 = base;
+			lo = base;
+			hi = base - 4;
+		} else {
+			if (k >= 7) {
+				b43_write16(dev, B43_BMC49_PERFIFO_B00, fifo[f]);
+				a = fifo[f] + 3;
+				c = fifo[f] + 3;
+			} else {
+				a = pool - base;
+				c = fifo[f];
+			}
+			if (mode == 0) {
+				w520 = word;
+				lo = 2 * word;
+				hi = 2 * word - 4;
+			} else {
+				w520 = 1;
+				lo = 2;
+				hi = 2;
+			}
+		}
+		b43_write16(dev, B43_BMC49_PERFIFO_54A, a);
+		b43_write16(dev, B43_BMC49_PERFIFO_54C, c);
+		b43_write16(dev, B43_BMC49_PERFIFO_520, w520);
+		b43_write16(dev, B43_BMC49_PERFIFO_54E, (u16)(lo | (hi << 8)));
+		b43_write16(dev, B43_BMC49_PERFIFO_550, 0x740c);
+		b43_write16(dev, B43_BMC49_PERFIFO_COMMIT, f | 0x0010);
+	}
+
+	/* Step 6: the PSM MSDU buffers, three at a time. */
+	for (k = 0; k < base; k++) {
+		u16 end = k + 2 >= base ? base - 1 : k + 2;
+
+		b43_write16(dev, B43_BMC49_MSDU_START, k);
+		b43_write16(dev, B43_BMC49_MSDU_END, end);
+		b43_write16(dev, B43_BMC49_MSDU_COUNT, end - k + 1);
+		b43_write16(dev, B43_BMC49_MSDU_COMMIT, (k << 4) | 0x8007);
+		timeouts += b43_bmc49_wait(dev, B43_BMC49_MSDU_COMMIT, 0x8000);
+	}
+
+	b43info(dev->wl, "BMC init: RXQ0=[0x%04x,0x%04x] RXQ1=[0x%04x,0x%04x] config=0x%04x pool=%u timeouts=%u\n",
+		b43_read16(dev, B43_BMC49_RXQ0_START),
+		b43_read16(dev, B43_BMC49_RXQ0_END),
+		b43_read16(dev, B43_BMC49_RXQ1_START),
+		b43_read16(dev, B43_BMC49_RXQ1_END),
+		b43_read16(dev, B43_BMC49_CONFIG), pool, timeouts);
+out:
+	release_firmware(fw);
+	return err;
+}
+
+/*
  * What the AC cores' stock driver writes after the band initvals, the same
  * on the agcombo (7.14) and on the MacBookAir6,1 (6.30), where it repeats
  * on every band init:
@@ -3828,15 +4040,28 @@ static int b43_chip_init(struct b43_wldev *dev)
 	if (err)
 		goto err_gpio_clean;
 
+	/*
+	 * BCM43602 (#1540): the BMC init right after the band-independent
+	 * initvals, the vendor order our daily driver keeps
+	 * (d11_chip_init.c, bcm43602_min_d11_chip_init_post_ucode()).
+	 */
+	if (dev->dev->core_rev == 49) {
+		b43dbg(dev->wl, "init: BMC\n");
+		err = b43_bmc_init_rev49(dev);
+		if (err)
+			goto err_gpio_clean;
+	}
+
 	b43dbg(dev->wl, "init: band initvals\n");
 	err = b43_bsinit(dev);
 	if (err)
 		goto err_gpio_clean;
 
 	/*
-	 * BCM43602 (#1539): core rev 49 sizes its FIFOs with the BMC, not
-	 * with the 42-block chain below, so it skips this until the BMC init
-	 * is ported.
+	 * BCM43602 (#1540): core rev 49 sizes its RX queues and TX FIFOs with
+	 * the BMC, not with the 42-block chain below. The AQM registers are
+	 * left to the initvals, as in our daily driver at its default
+	 * tx_ampdu=0, and b43_mac_switch_freq() has no BCM43602 case.
 	 */
 	if (dev->dev->core_rev == 42) {
 		b43dbg(dev->wl, "init: TX FIFOs\n");
@@ -6278,9 +6503,9 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #ifdef CONFIG_B43_NEXT_PHY_AC
 	case B43_PHYTYPE_AC:
 		/*
-		 * BCM43602 (#1539): rev 18 on core rev 49 is let through so
-		 * that the firmware loads; its PHY ops refuse it before any
-		 * PHY write (b43_phy_ac_rev_supported()).
+		 * BCM43602 (#1539, #1540): rev 18 on core rev 49. The PHY
+		 * ops have the rev 18 / radio 2069 rev 7 branches of our
+		 * daily driver (phy_ac.c).
 		 */
 		if (phy_rev > 1 && !(phy_rev == 18 && core_rev == 49))
 			unsupported = 1;

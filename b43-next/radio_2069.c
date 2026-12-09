@@ -1005,8 +1005,17 @@ void r2069_upload_chantab(struct b43_wldev *dev,
 {
 	unsigned int i;
 
-	for (i = 0; i < ARRAY_SIZE(r2069_chantab_regs); i++)
-		b43_radio_write(dev, r2069_chantab_regs[i], e->radio_raw[i]);
+	for (i = 0; i < ARRAY_SIZE(r2069_chantab_regs); i++) {
+		u16 val = e->radio_raw[i];
+
+		/*
+		 * BCM43602 (#1540): radio 2069 rev 7 ORs 0x0ff0 into 0x065e
+		 * on every channel (bcm43602-driver local-0001c).
+		 */
+		if (r2069_chantab_regs[i] == 0x065e && dev->phy.radio_rev == 7)
+			val |= 0x0ff0;
+		b43_radio_write(dev, r2069_chantab_regs[i], val);
+	}
 	for (i = 0; i < ARRAY_SIZE(r2069_chantab_regs6); i++)
 		b43_radio_write(dev, r2069_chantab_regs6[i], e->chan_raw6[i]);
 }
