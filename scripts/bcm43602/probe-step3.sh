@@ -128,6 +128,31 @@ echo "profile: $PROFILE"
 # A test copy left by an earlier run that did not finish (#1542).
 nm_quiet connection delete id "$TEST_NAME" || true
 
+# 3b. PROBE_SPEED=1 (#1546): download speed with the daily driver first, as
+#     the baseline of the same session. Method of the daily runs (-tput-25):
+#     tools/net/router_throughput.py, 25 s from the home router's web server,
+#     bound to the interface. Three tests per driver. Value: mbps_mean (MB/s).
+TPUT=/home/kang/repos/bcm43602-driver/tools/net/router_throughput.py
+SPEED_LINES="$OUT/speed.txt"
+: > "$SPEED_LINES"
+speed_run() {
+  local dev="$1" who="$2" i rc f
+  for i in 1 2 3; do
+    f="$OUT/tput-$who-$i.jsonl"
+    rc=0
+    timeout 60 python3 -I "$TPUT" --duration 25 --bind-dev "$dev" --iface "$who" > "$f" 2>&1 || rc=$?
+    printf '%s\n' "$who $i rc=$rc $(grep -o -e '"mbps_mean": [0-9.]*' -e '"verdict": "[A-Z]*"' -e '"iface_is_wireless": [a-z]*' "$f" | tr '\n' ' ')" \
+      | tee -a "$SPEED_LINES"
+  done
+}
+if [ "${PROBE_SPEED:-0}" = 1 ]; then
+  if [ -n "$PROFILE_UUID" ]; then
+    speed_run "$DAILY_IFACE" daily
+  else
+    echo "daily speed: no home profile on $DAILY_IFACE" | tee -a "$SPEED_LINES"
+  fi
+fi
+
 # 4. Daily driver out. Its ExecStopPost gives the card to brcmfmac.
 systemctl stop "$DAILY"
 # brcmfmac was just loaded by the unit stop and its probe can still hold it
@@ -239,6 +264,11 @@ if [ -n "$IFACE" ]; then
     unset GW
     echo "ping transmitted: $PING_TX, received: $PING_RX"
 
+    # 8b. PROBE_SPEED=1 (#1546): the same download test on the fork.
+    if [ "${PROBE_SPEED:-0}" = 1 ] && [ "$ASSOC" = yes ]; then
+      speed_run "$IFACE" fork
+    fi
+
     # 9. Back to the defaults before the cleanup: profile down, unmanaged.
     if [ "$NM_UP" = yes ]; then
       nm_quiet --wait 15 connection down "$TEST_UUID" || echo "connection down failed"
@@ -301,6 +331,7 @@ cat "$JOIN_COUNTS"
   echo "freq_mhz                     $FREQ"
   echo "ping_transmitted             $PING_TX"
   echo "ping_received                $PING_RX"
+  cat "$SPEED_LINES"
   for p in 'MAC suspend failed' 'PSM microcode watchdog' 'Controller RESET' \
            'TX status' 'TX-status' 'TX suppressed' 'DMA tx mapping failure' \
            'PHY init failed' 'Oops' 'BUG' 'WARNING'; do
