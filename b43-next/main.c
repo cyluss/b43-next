@@ -155,6 +155,18 @@ module_param_named(bcm43602_tx_ampdu_mpdu_count,
 		   modparam_bcm43602_tx_ampdu_mpdu_count, int, 0444);
 MODULE_PARM_DESC(bcm43602_tx_ampdu_mpdu_count, "BCM43602 (core rev 49): MPDUs per TX A-MPDU, 1-32; 0 sends none (default 0)");
 
+/*
+ * BCM43602 (#16): with bcm43602_tx_ampdu_mpdu_count, how a TX status of one
+ * MPDU or none for an AMPDU-marked frame is judged. 0 (default): by the
+ * block ack bitmap, as a status of an A-MPDU. 1: by the ACK bit of its first
+ * word, as a single frame, without a resend, BAR or A-MPDU report
+ * (b43_txstatus_ampdu_single()).
+ */
+static int modparam_bcm43602_tx_ampdu_single_ack;
+module_param_named(bcm43602_tx_ampdu_single_ack,
+		   modparam_bcm43602_tx_ampdu_single_ack, int, 0444);
+MODULE_PARM_DESC(bcm43602_tx_ampdu_single_ack, "BCM43602 (core rev 49): with TX A-MPDU, judge a TX status of one MPDU by its ACK bit, 1; 0 by the block ack bitmap (default 0)");
+
 static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
 {
 	return dev && dev->dev->core_rev == 49 && !modparam_bcm43602_tx;
@@ -4032,7 +4044,7 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   d->tx_eapol_nack);
 	/* #16: TX A-MPDU, the values of struct b43_rxdiag49 by their names */
 	wiphy_info(dev->wl->hw->wiphy,
-		   "BCM43602 (#16) tx ampdu at=%s bcm43602_tx_ampdu_mpdu_count=%u tx_ampdu_hdr_count=%lu tx_ampdu_hdr_miss_count=%lu tx_ampdu_status_count=%lu tx_ampdu_status_mpdu_count=%lu tx_ampdu_status_mpdu_max_count=%u tx_ampdu_mpdu_acked_count=%lu tx_ampdu_mpdu_nacked_count=%lu tx_status_pkg2_missing_count=%lu tx_ampdu_chain_mismatch_count=%lu tx_status_skip_frame_count=%lu\n",
+		   "BCM43602 (#16) tx ampdu at=%s bcm43602_tx_ampdu_mpdu_count=%u tx_ampdu_hdr_count=%lu tx_ampdu_hdr_miss_count=%lu tx_ampdu_status_count=%lu tx_ampdu_status_mpdu_count=%lu tx_ampdu_status_mpdu_max_count=%u tx_ampdu_mpdu_acked_count=%lu tx_ampdu_mpdu_nacked_count=%lu tx_status_pkg2_missing_count=%lu tx_ampdu_chain_mismatch_count=%lu tx_status_skip_frame_count=%lu bcm43602_tx_ampdu_single_ack=%u tx_ampdu_single_ack_pkg2_count=%lu tx_ampdu_single_ack_nopkg2_count=%lu tx_ampdu_single_noack_pkg2_count=%lu tx_ampdu_single_noack_nopkg2_count=%lu tx_ampdu_single_mpdus0_count=%lu tx_ampdu_single_mpdus1_count=%lu\n",
 		   at, dev->bcm43602_tx_ampdu_mpdu_count, d->tx_ampdu_hdr_count,
 		   d->tx_ampdu_hdr_miss_count, d->tx_ampdu_status_count,
 		   d->tx_ampdu_status_mpdu_count,
@@ -4040,7 +4052,14 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   d->tx_ampdu_mpdu_acked_count, d->tx_ampdu_mpdu_nacked_count,
 		   d->tx_status_pkg2_missing_count,
 		   d->tx_ampdu_chain_mismatch_count,
-		   d->tx_status_skip_frame_count);
+		   d->tx_status_skip_frame_count,
+		   dev->bcm43602_tx_ampdu_single_ack,
+		   d->tx_ampdu_single_ack_pkg2_count,
+		   d->tx_ampdu_single_ack_nopkg2_count,
+		   d->tx_ampdu_single_noack_pkg2_count,
+		   d->tx_ampdu_single_noack_nopkg2_count,
+		   d->tx_ampdu_single_mpdus0_count,
+		   d->tx_ampdu_single_mpdus1_count);
 	b43_txring49_state(dev, at);
 	wiphy_info(dev->wl->hw->wiphy,
 		   "BCM43602 (#1542) rx to_me at=%s mgmt=%lu mgmt_retry=%lu data=%lu data_retry=%lu\n",
@@ -6718,6 +6737,14 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 			n = 0;
 		}
 		dev->bcm43602_tx_ampdu_mpdu_count = n;
+		/* #16: anything but 0 or 1 keeps the bitmap rule */
+		n = modparam_bcm43602_tx_ampdu_single_ack;
+		if (n != 0 && n != 1) {
+			b43warn(dev->wl, "bcm43602_tx_ampdu_single_ack=%d is not 0 or 1, 0 taken\n",
+				n);
+			n = 0;
+		}
+		dev->bcm43602_tx_ampdu_single_ack = n;
 	}
 
 	drain_txstatus_queue(dev);

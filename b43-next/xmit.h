@@ -323,6 +323,23 @@ struct b43_txstatus {
 	u32 raw[8];		/* AC: the two packages, as read */
 };
 
+/*
+ * BCM43602 (#16): whether the TX status of an AMPDU-marked frame is judged
+ * as the status of a single frame, with @single_ack the module parameter
+ * bcm43602_tx_ampdu_single_ack. A status of one MPDU or none then takes the
+ * ACK bit of its first word, as a frame sent without AMPDU: no block ack
+ * bitmap, no resend, no BAR, no A-MPDU report to rate control. A status of
+ * two MPDUs or more is always judged by the bitmap.
+ */
+static inline bool b43_txstatus_ampdu_single(const struct b43_txstatus *status,
+					     bool single_ack)
+{
+	return single_ack && status->mpdus <= 1;
+}
+
+bool b43_txstatus_ampdu_acked(const struct b43_txstatus *status,
+			      const struct sk_buff *skb, bool single_ack);
+
 /* txstatus supp_reason values */
 enum {
 	B43_TXST_SUPP_NONE,	/* Not suppressed */

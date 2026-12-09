@@ -757,6 +757,72 @@ static void ampdu49_counter_checks(void)
 		       b43_dma_slot_ahead(0, 62, 256, 64) == 62);
 }
 
+/*
+ * #16: the ACK of an AMPDU-marked frame from its TX status. With
+ * bcm43602_tx_ampdu_single_ack, a status of one MPDU or none takes the ACK
+ * bit of its first word. Without it, and for a status of two MPDUs or more,
+ * the block ack bitmap decides.
+ */
+static void ampdu49_single_ack_checks(void)
+{
+	static u8 buf[32];
+	struct ieee80211_hdr *h = (struct ieee80211_hdr *)buf;
+	struct sk_buff s = { .data = buf, .len = sizeof(buf) };
+	struct b43_txstatus st;
+
+	h->frame_control = cpu_to_le16(IEEE80211_FTYPE_DATA |
+				       IEEE80211_STYPE_QOS_DATA);
+	h->seq_ctrl = cpu_to_le16(IEEE80211_SN_TO_SEQ(100));
+
+	/* One MPDU, ACK bit set, no bitmap (H1 of #16) */
+	memset(&st, 0, sizeof(st));
+	st.mpdus = 1;
+	st.acked = 1;
+	ampdu49_expect("single ack: rule on, acked",
+		       b43_txstatus_ampdu_acked(&st, &s, true));
+	ampdu49_expect("single ack: rule off, bitmap says not acked",
+		       !b43_txstatus_ampdu_acked(&st, &s, false));
+	ampdu49_expect("single ack: rule on, judged single",
+		       b43_txstatus_ampdu_single(&st, true));
+	ampdu49_expect("single ack: rule off, not judged single",
+		       !b43_txstatus_ampdu_single(&st, false));
+	st.mpdus = 0;
+	ampdu49_expect("single ack: mpdus 0, rule on, acked",
+		       b43_txstatus_ampdu_acked(&st, &s, true) &&
+		       b43_txstatus_ampdu_single(&st, true));
+
+	/* One MPDU, ACK bit clear: not acked, even with a bitmap bit */
+	st.mpdus = 1;
+	st.acked = 0;
+	st.ba_ssn = 100;
+	st.ba_bitmap = 1;
+	ampdu49_expect("single nack: rule on, not acked",
+		       !b43_txstatus_ampdu_acked(&st, &s, true));
+	ampdu49_expect("single nack: rule off, not acked",
+		       !b43_txstatus_ampdu_acked(&st, &s, false));
+
+	/* Two MPDUs or more: the bitmap with and without the rule */
+	st.mpdus = 8;
+	st.acked = 1;
+	st.ba_ssn = 98;
+	st.ba_bitmap = BIT_ULL(2);
+	ampdu49_expect("multi: bit set, rule on, acked",
+		       b43_txstatus_ampdu_acked(&st, &s, true));
+	ampdu49_expect("multi: bit set, rule off, acked",
+		       b43_txstatus_ampdu_acked(&st, &s, false));
+	ampdu49_expect("multi: rule on, not judged single",
+		       !b43_txstatus_ampdu_single(&st, true));
+	st.ba_bitmap = ~BIT_ULL(2);
+	ampdu49_expect("multi: bit clear, rule on, not acked",
+		       !b43_txstatus_ampdu_acked(&st, &s, true));
+	ampdu49_expect("multi: bit clear, rule off, not acked",
+		       !b43_txstatus_ampdu_acked(&st, &s, false));
+	st.ba_bitmap = BIT_ULL(2);
+	st.acked = 0;
+	ampdu49_expect("multi: no block ack, rule on, not acked",
+		       !b43_txstatus_ampdu_acked(&st, &s, true));
+}
+
 void txhdr_run(void)
 {
 	unsigned int i;
@@ -776,5 +842,6 @@ void txhdr_run(void)
 	}
 	ampdu49_header_checks();
 	ampdu49_counter_checks();
+	ampdu49_single_ack_checks();
 	txhdr_value("ampdu49 failed", ampdu49_failed);
 }

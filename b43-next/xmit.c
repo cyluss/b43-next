@@ -2599,6 +2599,19 @@ bool b43_txstatus_mpdu_acked(const struct b43_txstatus *status,
 }
 
 /*
+ * BCM43602 (#16): whether an AMPDU-marked frame was acknowledged. A status
+ * judged single (b43_txstatus_ampdu_single()) has the ACK bit of its first
+ * word, every other status the block ack bitmap.
+ */
+bool b43_txstatus_ampdu_acked(const struct b43_txstatus *status,
+			      const struct sk_buff *skb, bool single_ack)
+{
+	if (b43_txstatus_ampdu_single(status, single_ack))
+		return status->acked;
+	return b43_txstatus_mpdu_acked(status, skb);
+}
+
+/*
  * The AC status counts the attempts at each rate block, and the frame's
  * rates are its blocks (b43_generate_txhdr_ac()). With one block, FIX_RATE,
  * only block 0's count is attempts (b43_txstatus_read_ac()).

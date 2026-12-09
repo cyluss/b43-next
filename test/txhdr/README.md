@@ -8,8 +8,9 @@ N-PHY with and without HT, HT-PHY, AC at 2.4 GHz and at 80 MHz, the
 BCM43602 (core rev 49) with TX A-MPDU off and on, every legacy rate, HT
 MCS 0-31, VHT, protection, keys, A-MPDU members.
 
-For the BCM43602 it also checks the A-MPDU header bytes and the frame ID
-arithmetic of the TX status (#16): a failed check prints an
+For the BCM43602 it also checks the A-MPDU header bytes, the frame ID
+arithmetic of the TX status and the ACK of a status of one MPDU with and
+without `bcm43602_tx_ampdu_single_ack` (#16): a failed check prints an
 `ampdu49 FAIL` line, and the last line counts them.
 
 ```sh

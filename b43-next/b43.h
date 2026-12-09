@@ -1007,6 +1007,17 @@ struct b43_rxdiag49 {
 	unsigned long tx_status_pkg2_missing_count;
 	unsigned long tx_ampdu_chain_mismatch_count;
 	unsigned long tx_status_skip_frame_count;
+	/*
+	 * #16: TX statuses of one MPDU or none for an AMPDU-marked frame, by
+	 * the ACK bit (bit 15 of word 0) and the valid bit of the second
+	 * package, and by their MPDU count, 0 or 1.
+	 */
+	unsigned long tx_ampdu_single_ack_pkg2_count;
+	unsigned long tx_ampdu_single_ack_nopkg2_count;
+	unsigned long tx_ampdu_single_noack_pkg2_count;
+	unsigned long tx_ampdu_single_noack_nopkg2_count;
+	unsigned long tx_ampdu_single_mpdus0_count;
+	unsigned long tx_ampdu_single_mpdus1_count;
 	/* The last frame b43_rx() saw: length and status words, no address */
 	u16 last_len;
 	u16 last_phystat0;
@@ -1240,6 +1251,12 @@ struct b43_wldev {
 	 * module parameter of the same name, taken at the interface start.
 	 */
 	u8 bcm43602_tx_ampdu_mpdu_count;
+	/*
+	 * BCM43602 (#16): the module parameter of the same name, taken at the
+	 * interface start: a TX status of one MPDU or none for an AMPDU-marked
+	 * frame is judged as a single frame (b43_txstatus_ampdu_single()).
+	 */
+	bool bcm43602_tx_ampdu_single_ack;
 };
 
 /* Data structure for the WLAN parts (802.11 cores) of the b43 chip. */

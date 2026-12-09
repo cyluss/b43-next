@@ -2423,6 +2423,43 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 	return n > 0;
 }
 
+/*
+ * BCM43602 (#16): a TX status of one MPDU or none for an AMPDU-marked frame.
+ * It is counted by its ACK bit (bit 15 of word 0) and the valid bit of its
+ * second package, and by its MPDU count. The words of the first 16 are
+ * printed: they tell whether such a status has an ACK without a block ack.
+ */
+static void dma_txstatus49_single(struct b43_wldev *dev,
+				  const struct b43_txstatus *status)
+{
+	struct b43_rxdiag49 *d = &dev->rxdiag49;
+	const u32 *w = status->raw;
+	bool pkg2 = w[4] & 0x00000001;
+	unsigned long n = d->tx_ampdu_single_mpdus0_count +
+			  d->tx_ampdu_single_mpdus1_count;
+
+	if (status->mpdus > 1)
+		return;
+	if (status->acked && pkg2)
+		d->tx_ampdu_single_ack_pkg2_count++;
+	else if (status->acked)
+		d->tx_ampdu_single_ack_nopkg2_count++;
+	else if (pkg2)
+		d->tx_ampdu_single_noack_pkg2_count++;
+	else
+		d->tx_ampdu_single_noack_nopkg2_count++;
+	if (status->mpdus)
+		d->tx_ampdu_single_mpdus1_count++;
+	else
+		d->tx_ampdu_single_mpdus0_count++;
+	if (n < 16)
+		wiphy_info(dev->wl->hw->wiphy,
+			   "BCM43602 (#16) single status raw n=%lu mpdus=%u acked=%u pkg2=%u cookie=0x%04x w=%08x %08x %08x %08x / %08x %08x %08x %08x\n",
+			   n, status->mpdus, status->acked, pkg2,
+			   status->cookie, w[0], w[1], w[2], w[3], w[4], w[5],
+			   w[6], w[7]);
+}
+
 /* One frame's status. Returns its ring, NULL when it could not be matched. */
 static struct b43_dmaring *
 dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
@@ -2546,23 +2583,44 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 				if (dev->dev->core_rev == 49)	/* #16 */
 					dev->rxdiag49.tx_status_skip_frame_count++;
 			} else if (info->flags & IEEE80211_TX_CTL_AMPDU) {
+				bool single_ack = false;
+
+				if (b43_bcm43602_ampdu_mpdu_count(dev)) {	/* #16 */
+					dma_txstatus49_single(dev, status);
+					single_ack =
+						dev->bcm43602_tx_ampdu_single_ack;
+				}
 				mpdu = *status;
-				mpdu.acked = b43_txstatus_mpdu_acked(status,
-								     meta->skb);
+				mpdu.acked = b43_txstatus_ampdu_acked(status,
+								      meta->skb,
+								      single_ack);
 				if (dev->dev->core_rev == 49) {	/* #16 */
 					if (mpdu.acked)
 						dev->rxdiag49.tx_ampdu_mpdu_acked_count++;
 					else
 						dev->rxdiag49.tx_ampdu_mpdu_nacked_count++;
 				}
-				if (!mpdu.acked &&
-				    b43_dma_ampdu_resend(dev, meta->skb)) {
+				if (b43_txstatus_ampdu_single(status,
+							      single_ack)) {
+					/*
+					 * #16: a status of one MPDU or none
+					 * has no block ack to judge. Its ACK
+					 * bit decides, as for a frame sent
+					 * without AMPDU: not sent again, no
+					 * BAR, and rate control gets it as a
+					 * single frame, not an A-MPDU.
+					 */
+					info->flags &= ~IEEE80211_TX_CTL_AMPDU;
+					txstat = status;
+				} else if (!mpdu.acked &&
+					   b43_dma_ampdu_resend(dev, meta->skb)) {
 					meta->skb = B43_DMA_PTR_POISON;
 					goto slot_done;
+				} else {
+					if (!mpdu.acked)
+						mpdu.mpdus_lost = ++status->mpdus_lost;
+					txstat = &mpdu;
 				}
-				if (!mpdu.acked)
-					mpdu.mpdus_lost = ++status->mpdus_lost;
-				txstat = &mpdu;
 			} else {
 				txstat = status;
 			}
