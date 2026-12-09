@@ -5,19 +5,20 @@
 # arm has a baseline from the same minutes. Run as root on the MacBook from
 # the top of the fork.
 #
-#   GRID="name=args;name=args" bash scripts/bcm43602/run-grid.sh
-#   args are module arguments split on commas, empty for the default.
+#   GRID="name=args/name=args" bash scripts/bcm43602/run-grid.sh
+#   args are module arguments split on commas, empty for the default. Arms
+#   split on "/" (the job command may not hold a ";").
 # Each arm writes into $AJOB_OUT/arm-<name>/. grid.txt lists every arm's
 # speed lines. The exit code is 1 when a probe run fails its cleanup.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${AJOB_OUT:-$PWD/build-out}"
-GRID="${GRID:?set GRID, e.g. GRID='base=;novht=bcm43602_vht=0'}"
+GRID="${GRID:?set GRID, e.g. GRID='base=/novht=bcm43602_vht=0'}"
 bash "$HERE/build-module.sh"
 KO="$OUT/b43-next.ko"
 RC=0
 : > "$OUT/grid.txt"
-IFS=';' read -r -a ARMS <<< "$GRID"
+IFS='/' read -r -a ARMS <<< "$GRID"
 for arm in "${ARMS[@]}"; do
   name="${arm%%=*}"
   args="${arm#*=}"
