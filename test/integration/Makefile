@@ -62,9 +62,13 @@ KFLAGS := -nostdinc -I$(REPO)/b43-next -I$(REPO) $(KINC) -D__KERNEL__ -DMODULE -
 # What the kernel's own Makefile adds from the headers' configuration: the C
 # dialect's extensions (CONFIG_CC_MS_EXTENSIONS, -fms-extensions from 6.19)
 # and CC_USING_FENTRY, which asm/ftrace.h requires with the function tracer.
+# With CONFIG_X86_KERNEL_IBT, asm/ibt.h uses the nocf_check attribute, which
+# gcc accepts only with -fcf-protection: on by default in Ubuntu's gcc, off
+# in others (Arch).
 AUTOCONF := $(KG)/include/config/auto.conf
 KFLAGS += $(shell sed -n 's/^CONFIG_CC_MS_EXTENSIONS=//p' $(AUTOCONF))
 KFLAGS += $(if $(shell grep -s '^CONFIG_FUNCTION_TRACER=y' $(AUTOCONF)),-DCC_USING_FENTRY)
+KFLAGS += $(if $(shell grep -s '^CONFIG_X86_KERNEL_IBT=y' $(AUTOCONF)),-fcf-protection)
 
 # The rest of b43's, bcma's and ssb's options as the headers' kernel has them,
 # under this tree's names.

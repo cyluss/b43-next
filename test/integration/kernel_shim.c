@@ -701,6 +701,36 @@ char __this_module[512];
 char param_ops_int[64];
 char param_ops_string[64];
 char param_ops_uint[64];
+char param_ops_bool[64];
+
+/* --- strings and digests ---------------------------------------------- */
+
+/* The kernel's contract: the characters written, without the NUL. */
+int scnprintf(char *buf, size_t size, const char *fmt, ...)
+{
+	va_list ap;
+	int n;
+
+	if (!size)
+		return 0;
+	va_start(ap, fmt);
+	n = vsnprintf(buf, size, fmt, ap);
+	va_end(ap);
+	if (n < 0)
+		return 0;
+	return (size_t)n < size ? n : (int)(size - 1);
+}
+
+/*
+ * Not a real digest, as in ../unit/stubs/crypto/sha2.h. b43 checks the
+ * BCM43602 board files (rev 49) against a known SHA-256, so here that check
+ * fails as for a wrong file: a run that needs those files needs a real
+ * sha256 first.
+ */
+void sha256(const unsigned char *data, size_t len, unsigned char out[32])
+{
+	memset(out, 0, 32);
+}
 
 #ifdef __SANITIZE_ADDRESS__
 /*

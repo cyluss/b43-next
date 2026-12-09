@@ -132,6 +132,15 @@ void *skb_pull(struct sk_buff *skb, unsigned int len)
 	return skb->data;
 }
 
+/* xmit.c cuts the 2-byte RX trailer with it. Linear skbs only, as here. */
+void skb_trim(struct sk_buff *skb, unsigned int len)
+{
+	if (skb->len <= len)
+		return;
+	skb->len = len;
+	skb->tail = skb->data - skb->head + len;
+}
+
 /*
  * The RX buffers' page pool is not created: dma.c falls back on
  * __dev_alloc_skb(), above, and the buffers stay the ones the poison and the
