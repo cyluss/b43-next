@@ -2352,6 +2352,16 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	/* Delivered by b43_rx_deliver(), outside wl->mutex. */
 	skb_queue_tail(&dev->wl->rx_queue, skb);
 	if (diag49) {
+		/* BCM43602 (#1540): the first frames as mac80211 gets them.
+		 * Frame control, length, PLCP bytes, band and frequency only:
+		 * no address of the frame. */
+		if (dev->rxdiag49.to_mac80211 < 8)
+			b43info(dev->wl,
+				"BCM43602 (#1540) rxframe n=%lu fc=0x%04x len=%u pad=%d plcp=%6phN band=%d freq=%u signal=%d flag=0x%08x\n",
+				dev->rxdiag49.to_mac80211,
+				le16_to_cpu(fctl), skb->len, padding,
+				plcp->raw, status.band, status.freq,
+				status.signal, status.flag);
 		dev->rxdiag49.to_mac80211++;
 		if (status.flag & RX_FLAG_FAILED_FCS_CRC)
 			dev->rxdiag49.fcs_flagged++;
