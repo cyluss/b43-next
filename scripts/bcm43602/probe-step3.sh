@@ -37,6 +37,8 @@ IFACE=""
 NM_UP=no
 TEST_UUID=""
 TEST_NAME=b43next-1542-test
+IFNAME_CHANGED=no
+ORIG_IFNAME=""
 
 # Run nmcli, drop its output (it can name the profile), return its exit code.
 nm_quiet() {
@@ -62,10 +64,11 @@ step3_cleanup() {
     nm_quiet --wait 15 connection down "$TEST_UUID" || echo "cleanup: connection down failed"
     NM_UP=no
   fi
-  # The in-memory test copy of the profile (#1542): never on disk, delete it.
-  if [ -n "$TEST_UUID" ]; then
-    nm_quiet connection delete "$TEST_UUID" || echo "cleanup: test copy delete failed"
-    TEST_UUID=""
+  # The in-memory interface binding of the profile (#1542): put it back.
+  if [ "$IFNAME_CHANGED" = yes ]; then
+    nm_quiet connection modify --temporary "$PROFILE_UUID" connection.interface-name "$ORIG_IFNAME" \
+      || echo "cleanup: interface binding restore failed"
+    IFNAME_CHANGED=no
   fi
   if [ -n "$IFACE" ] && [ -e "/sys/class/net/$IFACE" ]; then
     nm_quiet device set "$IFACE" managed no || true
@@ -181,21 +184,22 @@ if [ -n "$IFACE" ]; then
     nm_quiet device set "$IFACE" managed yes || true
     sleep 2
     # ajob 12999: the home profile binds to the daily interface name, so
-    # NetworkManager refuses it on another interface. Use an in-memory copy
-    # (--temporary: never written to disk) bound to the b43-next interface,
-    # and delete it after the test. The home profile itself is not changed.
+    # NetworkManager refuses it on another interface. ajob 13000: an
+    # in-memory copy (clone) joins but has no secrets (no-secrets). So bind
+    # the home profile itself to the b43-next interface in memory only
+    # (--temporary: the file on disk does not change), and put the old
+    # interface name back after the test and in the cleanup.
     NM_RC=0
-    if nm_quiet connection clone --temporary "$PROFILE_UUID" "$TEST_NAME"; then
-      TEST_UUID="$(nmcli -g connection.uuid connection show "$TEST_NAME" 2>&1 | head -n 1 || true)"
-    fi
     echo "profile channel: $(nmcli -g 802-11-wireless.channel connection show "$PROFILE_UUID" 2>&1 | head -n 1)"
-    if [ -n "$TEST_UUID" ] && nm_quiet connection modify --temporary "$TEST_UUID" \
-         connection.interface-name "$IFACE" connection.autoconnect no; then
+    ORIG_IFNAME="$(nmcli -g connection.interface-name connection show "$PROFILE_UUID" 2>&1 | head -n 1 || true)"
+    if nm_quiet connection modify --temporary "$PROFILE_UUID" connection.interface-name "$IFACE"; then
+      IFNAME_CHANGED=yes
+      TEST_UUID="$PROFILE_UUID"
       NM_UP=yes
-      nm_quiet --wait 30 connection up "$TEST_UUID" ifname "$IFACE" || NM_RC=$?
+      nm_quiet --wait 45 connection up "$PROFILE_UUID" ifname "$IFACE" || NM_RC=$?
     else
-      echo "test copy of the profile: failed"
-      NM_RC=clone-failed
+      echo "interface binding of the profile: failed"
+      NM_RC=bind-failed
     fi
     echo "nmcli connection up exit: $NM_RC"
     LINK="$(iw dev "$IFACE" link 2>&1 || true)"
@@ -225,10 +229,12 @@ if [ -n "$IFACE" ]; then
       nm_quiet --wait 15 connection down "$TEST_UUID" || echo "connection down failed"
     fi
     NM_UP=no
-    if [ -n "$TEST_UUID" ]; then
-      nm_quiet connection delete "$TEST_UUID" || echo "test copy delete failed"
-      TEST_UUID=""
+    if [ "$IFNAME_CHANGED" = yes ]; then
+      nm_quiet connection modify --temporary "$PROFILE_UUID" connection.interface-name "$ORIG_IFNAME" \
+        || echo "interface binding restore failed"
+      IFNAME_CHANGED=no
     fi
+    TEST_UUID=""
     nm_quiet device set "$IFACE" managed no || true
   fi
   ip link set "$IFACE" down 2>&1 || true
