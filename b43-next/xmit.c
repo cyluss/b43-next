@@ -2133,6 +2133,9 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		if (!(macstat & B43_RX_MAC_RXST_VALID))
 			status.flag &= ~RX_FLAG_FAILED_PLCP_CRC;
 		padding = (macstat & B43_RX_MAC_PADDING) ? 2 : 0;
+		/* BCM43602 (#1542): the PLCP position, see below. */
+		if (diag49)
+			padding = (macstat & B43_RX_MAC_PADDING) ? 0 : -2;
 		if (fh->rx_ht_plcp &&
 		    !(status.flag & RX_FLAG_FAILED_PLCP_CRC) &&
 		    skb->len >= sizeof(struct b43_plcp_hdr6) + padding)
@@ -2168,12 +2171,15 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 
 	/* Skip PLCP and padding */
 	padding = (macstat & B43_RX_MAC_PADDING) ? 2 : 0;
-	/* BCM43602 (#1540): with ucode 937 and frame offset 38 the PADDING bit
-	 * is set on every frame, but the 802.11 header starts right after the
-	 * 6 PLCP bytes (ajob 12993: the beacon frame control 0x0080 sat 2 bytes
-	 * before where pad=2 put the header). The offset 38 already covers it. */
+	/* BCM43602 (#1540, #1542): after frame offset 38 the 802.11 header
+	 * starts at byte 4, or at byte 6 when PADDING is set, as our daily
+	 * driver reads it (b43c_rx_frame_bounds(), bcm43602-driver #165:
+	 * management frames come padded, the AP's QoS data frames not). The
+	 * 6-byte PLCP ends right before the header, so without PADDING it
+	 * starts 2 bytes before the payload. ajob 12993 saw beacons only,
+	 * all padded; ajob 13011 lost every EAPOL frame to the 2-byte shift. */
 	if (diag49)
-		padding = 0;
+		padding = (macstat & B43_RX_MAC_PADDING) ? 0 : -2;
 	if (unlikely(skb->len < B43_DMA_RX_MIN_FRAME_LEN + padding)) {
 		b43dbg(dev->wl, "RX: Packet size underrun\n");
 		why = B43_RXD49_SHORT;
