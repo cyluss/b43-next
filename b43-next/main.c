@@ -943,6 +943,15 @@ void b43_macfilter_set(struct b43_wldev *dev, u16 offset, const u8 *mac)
 		case B43_MACFILTER_BSSID:
 			index = B43_AMT_BSSID;
 			flags = B43_AMT_F_BSSID;
+			/*
+			 * BCM43602 (#1542): with the AP known, stock writes
+			 * 0x8006 (0x4: match the transmitter field too), as
+			 * our daily driver does (bcm43602_min
+			 * CI_AMT_F_BSSID_ASSOC). ajob 13003 with 0x8002: 0
+			 * data frames from the AP reached the host.
+			 */
+			if (dev->dev->core_rev == 49 && !is_zero_ether_addr(mac))
+				flags |= 0x0004;
 			break;
 		default:
 			B43_WARN_ON(1);
@@ -994,6 +1003,12 @@ static void b43_write_mac_bssid_templates(struct b43_wldev *dev)
 	mac = dev->wl->mac_addr;
 
 	b43_macfilter_set(dev, B43_MACFILTER_BSSID, bssid);
+	if (dev->dev->core_rev == 49)
+		b43info(dev->wl,
+			"BCM43602 (#1542) bssid row readback: addr_set=%d flags=0x%04x self_flags=0x%04x\n",
+			b43_shm_read32(dev, B43_SHM_RCMTA, B43_AMT_BSSID * 2) != 0,
+			b43_shm_read32(dev, B43_SHM_RCMTA, B43_AMT_BSSID * 2 + 1) >> 16,
+			b43_shm_read32(dev, B43_SHM_RCMTA, B43_AMT_SELF * 2 + 1) >> 16);
 
 	/* On the AC the station address goes to B43_TPL_AC_MACADDR. */
 	if (dev->phy.type == B43_PHYTYPE_AC)
