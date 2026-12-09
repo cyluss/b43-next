@@ -151,12 +151,21 @@ echo "$MARK" > /dev/kmsg
 modprobe mac80211
 modprobe cordic 2>&1 || true
 # PROBE_LEGACY=1 adds bcm43602_legacy=1 (no HT and no VHT announced, #1542).
+# PROBE_PROMISC=1 adds bcm43602_promisc=1 (MACCTL PROMISC on, #1542).
+MODARGS=(fwpostfix=-1539 verbose=3 bcm43602_tx=1)
 if [ "${PROBE_LEGACY:-0}" = 1 ]; then
-  echo "bcm43602_legacy=1" > "$OUT/module_args.txt"
-  insmod "$KO" fwpostfix=-1539 verbose=3 bcm43602_tx=1 bcm43602_legacy=1
-else
-  insmod "$KO" fwpostfix=-1539 verbose=3 bcm43602_tx=1
+  MODARGS+=(bcm43602_legacy=1)
 fi
+if [ "${PROBE_PROMISC:-0}" = 1 ]; then
+  MODARGS+=(bcm43602_promisc=1)
+fi
+echo "${MODARGS[*]}" > "$OUT/module_args.txt"
+insmod "$KO" "${MODARGS[@]}"
+for p in bcm43602_legacy bcm43602_promisc; do
+  if [ -r "/sys/module/b43_next/parameters/$p" ]; then
+    echo "$p=$(cat "/sys/module/b43_next/parameters/$p")" >> "$OUT/module_args.txt"
+  fi
+done
 sleep 3
 echo "card driver after load: $(basename "$(readlink -f /sys/bus/pci/devices/0000:03:00.0/driver 2>&1)" 2>&1)"
 
