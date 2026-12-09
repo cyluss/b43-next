@@ -35,6 +35,8 @@
 #include <linux/slab.h>
 #include <linux/unaligned.h>
 #include <linux/bitfield.h>
+#include <linux/firmware.h>
+#include <crypto/sha2.h>
 
 #include "b43.h"
 #include "main.h"
@@ -104,6 +106,48 @@ module_param_named(txbf, modparam_txbf, int, 0444);
 MODULE_PARM_DESC(txbf, "AC-PHY: beamform to VHT beamformees (default off)");
 
 /*
+ * BCM43602 (#1540): no transmit on core rev 49 by default, as our daily
+ * driver (bcm43602_min: every channel NO_IR, allow_emission=0). Its AC TX
+ * header for ucode 937 is not the 784 one b43_generate_txhdr_ac() builds,
+ * and a header the ucode does not take stops the PSM (bcm43602-driver
+ * #114, #157: PSM PC 0x031f, TIMER0 set, no TX status). With this off the
+ * channels are NO_IR, so mac80211 scans passively, and b43_op_tx() drops
+ * what still comes.
+ *
+ * BCM43602 (#1542): on by default. The TX frame ID of ucode 937 is our
+ * daily driver's (generate_cookie()), its legacy OFDM rate block too
+ * (b43_generate_txhdr_ac()). bcm43602_tx=0 still turns transmit off.
+ */
+static bool modparam_bcm43602_tx = true;
+module_param_named(bcm43602_tx, modparam_bcm43602_tx, bool, 0444);
+MODULE_PARM_DESC(bcm43602_tx, "BCM43602 (core rev 49): allow transmit (default on)");
+
+/*
+ * BCM43602 (#1542) diagnostic: announce no HT and no VHT on core rev 49, so
+ * the AP sends its data frames at legacy rates. In ajob 13009 the chip gave
+ * the host beacons and management frames only, no data frame from the AP.
+ */
+static bool modparam_bcm43602_legacy;
+module_param_named(bcm43602_legacy, modparam_bcm43602_legacy, bool, 0444);
+MODULE_PARM_DESC(bcm43602_legacy, "BCM43602 (core rev 49) diagnostic: announce no HT and no VHT (default off)");
+
+/*
+ * BCM43602 (#1547) diagnostic: announce HT but no VHT on core rev 49. Ajob
+ * 13031: in VHT mode the AP sends A-MSDUs (pieces of up to 3098 bytes, which
+ * b43_rx_amsdu() joins) and RX stops 10-17 s into a download. The daily
+ * driver gets no frame above 1560 bytes. HT without HT_CAP_MAX_AMSDU and
+ * without SUPPORTS_AMSDU_IN_AMPDU asks for no A-MSDU in an A-MPDU.
+ */
+static bool modparam_bcm43602_vht = true;
+module_param_named(bcm43602_vht, modparam_bcm43602_vht, bool, 0444);
+MODULE_PARM_DESC(bcm43602_vht, "BCM43602 (core rev 49) diagnostic: announce VHT (default on)");
+
+static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
+{
+	return dev && dev->dev->core_rev == 49 && !modparam_bcm43602_tx;
+}
+
+/*
  * VHT on 2.4 GHz, Broadcom's TurboQAM: VHT MCS 0-9 at 20 and 40 MHz, which
  * adds 256-QAM (MCS 8 and 9) to HT. 802.11 has no VHT on 2.4 GHz; wl does
  * it as an extension when vht_features bit 0 is set (FreshTomato sets 3
@@ -159,6 +203,8 @@ static const struct bcmn_device_id b43_bcma_tbl[] = {
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x21, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x28, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x2A, BCMN_ANY_CLASS),
+	/* BCM43602 (#1539): AC-PHY rev 18, radio 2069 */
+	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x31, BCMN_ANY_CLASS),
 	{},
 };
 #endif
@@ -917,6 +963,15 @@ void b43_macfilter_set(struct b43_wldev *dev, u16 offset, const u8 *mac)
 		case B43_MACFILTER_BSSID:
 			index = B43_AMT_BSSID;
 			flags = B43_AMT_F_BSSID;
+			/*
+			 * BCM43602 (#1542): with the AP known, stock writes
+			 * 0x8006 (0x4: match the transmitter field too), as
+			 * our daily driver does (bcm43602_min
+			 * CI_AMT_F_BSSID_ASSOC). ajob 13003 with 0x8002: 0
+			 * data frames from the AP reached the host.
+			 */
+			if (dev->dev->core_rev == 49 && !is_zero_ether_addr(mac))
+				flags |= 0x0004;
 			break;
 		default:
 			B43_WARN_ON(1);
@@ -968,6 +1023,12 @@ static void b43_write_mac_bssid_templates(struct b43_wldev *dev)
 	mac = dev->wl->mac_addr;
 
 	b43_macfilter_set(dev, B43_MACFILTER_BSSID, bssid);
+	if (dev->dev->core_rev == 49)
+		wiphy_info(dev->wl->hw->wiphy,
+			"BCM43602 (#1542) bssid row readback: addr_set=%d flags=0x%04x self_flags=0x%04x\n",
+			b43_shm_read32(dev, B43_SHM_RCMTA, B43_AMT_BSSID * 2) != 0,
+			b43_shm_read32(dev, B43_SHM_RCMTA, B43_AMT_BSSID * 2 + 1) >> 16,
+			b43_shm_read32(dev, B43_SHM_RCMTA, B43_AMT_SELF * 2 + 1) >> 16);
 
 	/* On the AC the station address goes to B43_TPL_AC_MACADDR. */
 	if (dev->phy.type == B43_PHYTYPE_AC)
@@ -2717,6 +2778,18 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 		dma_reason[i] = dev->dma_reason[i];
 		merged_dma_reason |= dma_reason[i];
 	}
+	/* BCM43602 (#1540): what the interrupts carried, see b43_rxdiag49_counts() */
+	if (dev->dev->core_rev == 49) {
+		struct b43_rxdiag49 *d = &dev->rxdiag49;
+
+		d->irqs++;
+		d->irq_reason_or |= reason;
+		d->dma0_reason_or |= dma_reason[0];
+		if (dma_reason[0] & B43_DMAIRQ_RDESC_UFLOW)
+			d->uflow++;
+		if (dma_reason[0] & (B43_DMAIRQ_RX_DONE | B43_DMAIRQ_RDESC_UFLOW))
+			d->rx_irqs++;
+	}
 
 	if (unlikely(reason & B43_IRQ_MAC_TXERR))
 		b43err(dev->wl, "MAC transmission error\n");
@@ -2958,6 +3031,12 @@ static void b43_request_firmware(struct work_struct *work)
 
 	/* mac80211 needs four queues for HT */
 	wl->hw->queues = B43_QOS_QUEUE_NUM;
+	/*
+	 * BCM43602 (#1542): core rev 49 keeps four queues. mac80211 refuses
+	 * fewer than four with HT or VHT (WARN in ieee80211_register_hw,
+	 * ajob 12997). select_ring_by_priority() sends every queue to the BE
+	 * ring (TX FIFO 1) on this core instead.
+	 */
 	if (!modparam_qos || dev->fw.opensource)
 		wl->hw->queues = 1;
 
@@ -3595,6 +3674,407 @@ static void b43_aqm_init_rev42(struct b43_wldev *dev)
 }
 
 /*
+ * BCM43602 (#1540): the buffer memory controller (BMC) init of core rev 49,
+ * which sizes the RX queues and the TX FIFOs in place of the rev 42 chain
+ * above. Without it the core receives and classifies frames but none reaches
+ * the host (bcm43602-driver #2; steps 3 and 5 are each required, run
+ * 2026-09-24-bmc-skip-01). This is our daily driver's procedure
+ * (bcm43602-driver c-driver/bcm43602_min/d11_bmc_init.c, ADR-0004) with its
+ * defaults: the corerev 49 table, non-strict waits, 1 ms per wait.
+ *
+ * The 28-byte table is vendor data and not in this tree. The user extracts
+ * it from their own copy of the stock driver; it is checked by size and
+ * SHA-256. Layout, little-endian: enable u8, pad, rxq0 u16, rxq1 u16,
+ * layout u8, mode u8, word u16, nine per-FIFO buffer counts u16.
+ */
+#define B43_BMC49_FW		"bcm43602_min/bmc_params_corerev49.bin"
+#define B43_BMC49_LEN		28
+#define B43_BMC49_NFIFO		9
+#define B43_BMC49_MACHWCAP	0x015c
+#define B43_BMC49_POOL_MASK	0x0ff8
+#define B43_BMC49_POOL_ADDEND	0x01fec000	/* corerev 0x30/0x31 */
+#define B43_BMC49_BASE_BUFS	0x0068
+#define B43_BMC49_RXQ0_START	0x042c
+#define B43_BMC49_RXQ0_END	0x042e
+#define B43_BMC49_RXQ1_START	0x043a
+#define B43_BMC49_RXQ1_END	0x043c
+#define B43_BMC49_BUFS_TO_BOUND	0x0080
+#define B43_BMC49_RCV_FIFO_CTL	0x0406
+#define B43_BMC49_POOL_SIZE	0x0542
+#define B43_BMC49_CONFIG	0x0540
+#define B43_BMC49_PERFIFO_B00	0x0b00
+#define B43_BMC49_PERFIFO_54A	0x054a
+#define B43_BMC49_PERFIFO_54C	0x054c
+#define B43_BMC49_PERFIFO_520	0x0520
+#define B43_BMC49_PERFIFO_54E	0x054e
+#define B43_BMC49_PERFIFO_550	0x0550
+#define B43_BMC49_PERFIFO_COMMIT 0x0548
+#define B43_BMC49_MSDU_START	0x0534
+#define B43_BMC49_MSDU_END	0x0536
+#define B43_BMC49_MSDU_COUNT	0x0532
+#define B43_BMC49_MSDU_COMMIT	0x0530
+#define B43_BMC49_WAIT_US	1000
+
+static const u8 b43_bmc49_sha256[SHA256_DIGEST_SIZE] = {
+	0x49, 0x30, 0x73, 0xad, 0x64, 0xbd, 0x64, 0xc9,
+	0x34, 0xe3, 0x2f, 0xf6, 0x1f, 0xa7, 0x4f, 0x82,
+	0xf3, 0x62, 0xbe, 0x66, 0xf8, 0x1f, 0x73, 0xf5,
+	0x4c, 0x5a, 0x97, 0x5c, 0xb8, 0xe6, 0x57, 0x70,
+};
+
+/* The FIFO order of step 5: an order, not data (ADR-0004, decision 4). */
+static const u8 b43_bmc49_fifo_order[B43_BMC49_NFIFO] = { 7, 0, 1, 2, 3, 4, 5, 6, 8 };
+
+/* Wait for @mask to clear in @off; a timeout is counted, not fatal. */
+static unsigned int b43_bmc49_wait(struct b43_wldev *dev, u16 off, u16 mask)
+{
+	unsigned int us;
+
+	for (us = 0; us < B43_BMC49_WAIT_US; us += 10) {
+		if (!(b43_read16(dev, off) & mask))
+			return 0;
+		udelay(10);
+	}
+	return 1;
+}
+
+static int b43_bmc_init_rev49(struct b43_wldev *dev)
+{
+	const struct firmware *fw = NULL;
+	u8 digest[SHA256_DIGEST_SIZE];
+	u16 rxq0, rxq1, word, fifo[B43_BMC49_NFIFO];
+	u16 pool, base = B43_BMC49_BASE_BUFS;
+	u8 enable, layout, mode;
+	unsigned int k, nfifo, fifo_total, timeouts = 0;
+	int err;
+
+	err = request_firmware(&fw, B43_BMC49_FW, dev->dev->dev);
+	if (err) {
+		b43err(dev->wl, "BMC init: firmware file %s not loaded (%d)\n",
+		       B43_BMC49_FW, err);
+		return err;
+	}
+	if (fw->size != B43_BMC49_LEN) {
+		b43err(dev->wl, "BMC init: %s has %zu bytes, want %u\n",
+		       B43_BMC49_FW, fw->size, B43_BMC49_LEN);
+		err = -EINVAL;
+		goto out;
+	}
+	sha256(fw->data, fw->size, digest);
+	if (memcmp(digest, b43_bmc49_sha256, sizeof(digest))) {
+		b43err(dev->wl, "BMC init: %s SHA-256 mismatch\n", B43_BMC49_FW);
+		err = -EBADMSG;
+		goto out;
+	}
+	enable = fw->data[0];
+	rxq0 = get_unaligned_le16(fw->data + 2);
+	rxq1 = get_unaligned_le16(fw->data + 4);
+	layout = fw->data[6];
+	mode = fw->data[7];
+	word = get_unaligned_le16(fw->data + 8);
+	for (k = 0; k < B43_BMC49_NFIFO; k++)
+		fifo[k] = get_unaligned_le16(fw->data + 10 + 2 * k);
+	if (!enable) {
+		b43err(dev->wl, "BMC init: table not enabled\n");
+		err = -EINVAL;
+		goto out;
+	}
+
+	/* Step 0: the pool in 512-byte buffers, truncated to 16 bits. */
+	pool = (u16)((((b43_read32(dev, B43_BMC49_MACHWCAP) & B43_BMC49_POOL_MASK) << 8) +
+		      B43_BMC49_POOL_ADDEND) >> 9);
+	nfifo = layout ? B43_BMC49_NFIFO : 7;
+	fifo_total = 0;
+	for (k = 0; k < nfifo; k++)
+		fifo_total += fifo[b43_bmc49_fifo_order[k]];
+	if ((u32)rxq0 + rxq1 + base + fifo_total > pool) {
+		b43err(dev->wl, "BMC init: table needs more than the pool of %u buffers\n",
+		       pool);
+		err = -EINVAL;
+		goto out;
+	}
+
+	/* Step 1: the RX queue bounds. */
+	if (layout) {
+		b43_write16(dev, B43_BMC49_RXQ0_START, 0);
+		b43_write16(dev, B43_BMC49_RXQ0_END, rxq0 * B43_BMC49_BUFS_TO_BOUND - 1);
+		b43_write16(dev, B43_BMC49_RXQ1_START, rxq0 * B43_BMC49_BUFS_TO_BOUND);
+		b43_write16(dev, B43_BMC49_RXQ1_END,
+			    (rxq0 + rxq1) * B43_BMC49_BUFS_TO_BOUND - 1);
+	} else {
+		b43_write16(dev, B43_BMC49_RXQ0_START, base * B43_BMC49_BUFS_TO_BOUND);
+		b43_write16(dev, B43_BMC49_RXQ0_END,
+			    (base + rxq0) * B43_BMC49_BUFS_TO_BOUND - 1);
+		b43_write16(dev, B43_BMC49_RXQ1_START,
+			    (base + rxq0) * B43_BMC49_BUFS_TO_BOUND);
+		b43_write16(dev, B43_BMC49_RXQ1_END,
+			    (base + rxq0 + rxq1) * B43_BMC49_BUFS_TO_BOUND - 1);
+		base += rxq0 + rxq1;
+	}
+
+	/* Step 2: the receive FIFO select and strobe. */
+	b43_write16(dev, B43_BMC49_RCV_FIFO_CTL, 0x0101);
+	b43_write16(dev, B43_BMC49_RCV_FIFO_CTL, 0x0001);
+
+	/* Step 3: the pool size. */
+	b43_write16(dev, B43_BMC49_POOL_SIZE, pool);
+
+	/* Step 4: the BMC config and its completion. */
+	b43_write16(dev, B43_BMC49_CONFIG, 0x0005);
+	timeouts += b43_bmc49_wait(dev, B43_BMC49_CONFIG, 0x0001);
+
+	/* Step 5: the per-FIFO allocation, in the order above. */
+	for (k = 0; k < nfifo; k++) {
+		u8 f = b43_bmc49_fifo_order[k];
+		u16 a, c, w520, lo, hi;
+
+		if (k == 0) {
+			a = base;
+			c = base;
+			w520 = base;
+			lo = base;
+			hi = base - 4;
+		} else {
+			if (k >= 7) {
+				b43_write16(dev, B43_BMC49_PERFIFO_B00, fifo[f]);
+				a = fifo[f] + 3;
+				c = fifo[f] + 3;
+			} else {
+				a = pool - base;
+				c = fifo[f];
+			}
+			if (mode == 0) {
+				w520 = word;
+				lo = 2 * word;
+				hi = 2 * word - 4;
+			} else {
+				w520 = 1;
+				lo = 2;
+				hi = 2;
+			}
+		}
+		b43_write16(dev, B43_BMC49_PERFIFO_54A, a);
+		b43_write16(dev, B43_BMC49_PERFIFO_54C, c);
+		b43_write16(dev, B43_BMC49_PERFIFO_520, w520);
+		b43_write16(dev, B43_BMC49_PERFIFO_54E, (u16)(lo | (hi << 8)));
+		b43_write16(dev, B43_BMC49_PERFIFO_550, 0x740c);
+		b43_write16(dev, B43_BMC49_PERFIFO_COMMIT, f | 0x0010);
+	}
+
+	/* Step 6: the PSM MSDU buffers, three at a time. */
+	for (k = 0; k < base; k++) {
+		u16 end = k + 2 >= base ? base - 1 : k + 2;
+
+		b43_write16(dev, B43_BMC49_MSDU_START, k);
+		b43_write16(dev, B43_BMC49_MSDU_END, end);
+		b43_write16(dev, B43_BMC49_MSDU_COUNT, end - k + 1);
+		b43_write16(dev, B43_BMC49_MSDU_COMMIT, (k << 4) | 0x8007);
+		timeouts += b43_bmc49_wait(dev, B43_BMC49_MSDU_COMMIT, 0x8000);
+	}
+
+	b43info(dev->wl, "BMC init: RXQ0=[0x%04x,0x%04x] RXQ1=[0x%04x,0x%04x] config=0x%04x pool=%u timeouts=%u\n",
+		b43_read16(dev, B43_BMC49_RXQ0_START),
+		b43_read16(dev, B43_BMC49_RXQ0_END),
+		b43_read16(dev, B43_BMC49_RXQ1_START),
+		b43_read16(dev, B43_BMC49_RXQ1_END),
+		b43_read16(dev, B43_BMC49_CONFIG), pool, timeouts);
+out:
+	release_firmware(fw);
+	return err;
+}
+
+/*
+ * BCM43602 (#1540): receive diagnostics of core rev 49. Run 12987 scanned
+ * with no TX stall and found no BSS, and its log does not say where the
+ * frames stop. These lines say it: once per second from the periodic work,
+ * and at the interface start and stop. They give the IRQ and DMA counts,
+ * each drop of the DMA path and of b43_rx() by name, the microcode's
+ * receive counters and the RX registers that our daily driver logs
+ * (bcm43602-driver c-driver/bcm43602_min/d11_dma_rx.c, rx_diag_sample()).
+ * wiphy_info(), not b43info(): b43info() is net_ratelimit()ed once the
+ * core runs, and run 12987 lost 58 and 123 lines to it. No line carries a
+ * MAC address.
+ */
+static const char * const b43_rxdiag49_names[B43_RXD49_NR] = {
+	[B43_RXD49_DMA_LEN0]		= "dma_len0",
+	[B43_RXD49_DMA_SHORT]		= "dma_short",
+	[B43_RXD49_DMA_POISON]		= "dma_poison",
+	[B43_RXD49_DMA_TOOLONG]		= "dma_toolong",
+	[B43_RXD49_DMA_NOMEM]		= "dma_nomem",
+	[B43_RXD49_AMSDU_HELD]		= "amsdu_held",
+	[B43_RXD49_HT_STD_N]		= "ht_std_n",
+	[B43_RXD49_DECERR]		= "decerr",
+	[B43_RXD49_AMSDU_PIECE]		= "amsdu_piece",
+	[B43_RXD49_SHORT]		= "short",
+	[B43_RXD49_KEYIDX]		= "keyidx",
+	[B43_RXD49_SHORT3]		= "short3",
+	[B43_RXD49_NO_HT_PLCP]		= "no_ht_plcp",
+	[B43_RXD49_BAD_RATE]		= "bad_rate",
+	[B43_RXD49_BAD_PHYTYPE]		= "bad_phytype",
+};
+
+/*
+ * The microcode's MAC statistics in SHM, base 0xE0 on this core, offsets of
+ * brcmsmac's struct macstat (d11_dma_rx.c, RXDIAG_MACSTAT_BASE_B and
+ * MACSTAT_OFF_*). rxstrt counts the PHY's receive starts: 0 there means
+ * the PHY detects nothing, whatever the MAC and DMA do.
+ */
+#define B43_RXD49_MACSTAT		0x00e0
+#define B43_RXD49_MS_RXBADFCS		0x2a
+#define B43_RXD49_MS_RXBADPLCP		0x2c
+#define B43_RXD49_MS_RXCRSGLITCH	0x2e
+#define B43_RXD49_MS_RXSTRT		0x30
+#define B43_RXD49_MS_RXMFRMOCAST	0x40
+#define B43_RXD49_MS_RXMFRMMCAST	0x4a
+#define B43_RXD49_MS_RXBEACONOBSS	0x52
+#define B43_RXD49_MS_RXF0OVFL		0x5a
+/* The RXE frame count of the FIFO that B43_BMC49_RCV_FIFO_CTL selects */
+#define B43_RXD49_RCV_FRM_CNT		0x040a
+/* B43_PHY_AC_CLASSCTL: 0x0df4 is WAITED only, 0x0df6/0x0df7 receive at 20 MHz */
+#define B43_RXD49_PHY_CLASSCTL		0x0140
+
+static u16 b43_rxdiag49_ms(struct b43_wldev *dev, u16 offset)
+{
+	return b43_shm_read16(dev, B43_SHM_SHARED, B43_RXD49_MACSTAT + offset);
+}
+
+static void b43_rxdiag49_shm(struct b43_wldev *dev, const char *at)
+{
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1540) rxdiag shm at=%s rxstrt=%u crsglitch=%u badplcp=%u badfcs=%u bcnobss=%u mfrm_ocast=%u mfrm_mcast=%u f0ovfl=%u\n",
+		   at,
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXSTRT),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXCRSGLITCH),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXBADPLCP),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXBADFCS),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXBEACONOBSS),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXMFRMOCAST),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXMFRMMCAST),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXF0OVFL));
+}
+
+/*
+ * #1547: the state of each TX ring, to tell a stall with frames waiting for
+ * a TX status (IDs held, A-MPDUs pending) from an empty ring that nobody
+ * fills. job 13030: TX statuses stopped at once 17 s into a download.
+ */
+static void b43_txring49_state(struct b43_wldev *dev, const char *at)
+{
+	struct b43_dmaring *rings[] = {
+		dev->dma.tx_ring_AC_BK, dev->dma.tx_ring_AC_BE,
+		dev->dma.tx_ring_AC_VI, dev->dma.tx_ring_AC_VO,
+	};
+	unsigned int i, c, ids;
+
+	if (!b43_using_pio_transfers(dev) && dev->dma.tx_ring_AC_BE) {
+		for (i = 0; i < ARRAY_SIZE(rings); i++) {
+			struct b43_dmaring *r = rings[i];
+
+			if (!r)
+				continue;
+			ids = 0;
+			for (c = 1; c < B43_TXID49_COUNTERS; c++)
+				ids += !!r->txid49_slot[c];
+			wiphy_info(dev->wl->hw->wiphy,
+				   "BCM43602 (#1547) txring at=%s ring=%d used_slots=%d stopped=%d qstopped=%d ampdu_pending=%u ids_held=%u\n",
+				   at, r->index, r->used_slots, r->stopped,
+				   r->queue_prio < B43_QOS_QUEUE_NUM ?
+				   dev->wl->tx_queue_stopped[r->queue_prio] : -1,
+				   (unsigned int)r->ampdu_pending, ids);
+		}
+	}
+}
+
+/* The counts since the interface start, and the drops by name. */
+static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
+{
+	const struct b43_rxdiag49 *d = &dev->rxdiag49;
+	char buf[384];
+	unsigned int i;
+	int n = 0;
+
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1540) rxdiag count at=%s irqs=%lu rx_irqs=%lu uflow=%lu irq_or=0x%08x dma0_or=0x%08x dma_rx_calls=%lu desc=%lu dma_wait=%lu rx_calls=%lu to_mac80211=%lu legacy_rate_guess=%lu fcs_flagged=%lu plcp_flagged=%lu last_len=%u last_phystat0=0x%04x last_macstat=0x%08x last_chanstat=0x%04x\n",
+		   at, d->irqs, d->rx_irqs, d->uflow, d->irq_reason_or,
+		   d->dma0_reason_or, d->dma_rx_calls, d->desc, d->dma_wait,
+		   d->rx_calls, d->to_mac80211, d->legacy_rate_guess, d->fcs_flagged,
+		   d->plcp_flagged, d->last_len, d->last_phystat0,
+		   d->last_macstat, d->last_chanstat);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1542) txrx count at=%s rx_data=%lu rx_eapol=%lu tx_mgmt_ack=%lu tx_mgmt_nack=%lu tx_data_ack=%lu tx_data_nack=%lu tx_eapol_ack=%lu tx_eapol_nack=%lu\n",
+		   at, d->rx_data, d->rx_eapol, d->tx_mgmt_ack, d->tx_mgmt_nack,
+		   d->tx_data_ack, d->tx_data_nack, d->tx_eapol_ack,
+		   d->tx_eapol_nack);
+	b43_txring49_state(dev, at);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1542) rx to_me at=%s mgmt=%lu mgmt_retry=%lu data=%lu data_retry=%lu\n",
+		   at, d->rx_mgmt_me, d->rx_mgmt_me_retry, d->rx_data_me,
+		   d->rx_data_me_retry);
+	buf[0] = '\0';
+	for (i = 0; i < B43_RXD49_NR; i++)
+		n += scnprintf(buf + n, sizeof(buf) - n, " %s=%lu",
+			       b43_rxdiag49_names[i], d->drop[i]);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1540) rxdiag drop at=%s%s\n", at, buf);
+}
+
+/*
+ * The RX registers. @classctl is the PHY classifier word, read by the
+ * caller with the MAC suspended, or negative where it could not be read.
+ * Nothing is written: the reason registers are read, not acknowledged.
+ */
+static void b43_rxdiag49_regs(struct b43_wldev *dev, const char *at,
+			      int classctl)
+{
+	char dma[160];
+	char cls[8];
+
+	b43_dma_rx_diag49(dev, dma, sizeof(dma));
+	if (classctl < 0)
+		strscpy(cls, "none", sizeof(cls));
+	else
+		scnprintf(cls, sizeof(cls), "0x%04x", classctl);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1540) rxdiag regs at=%s macctl=0x%08x rcv_fifo_ctl=0x%04x rcv_frm_cnt=%u rxq0=[0x%04x,0x%04x] rxq1=[0x%04x,0x%04x] rx_lazy=0x%08x irq_mask=0x%08x irq_reason=0x%08x dma0_mask=0x%08x dma0_reason=0x%08x classctl=%s %s\n",
+		   at,
+		   b43_read32(dev, B43_MMIO_MACCTL),
+		   b43_read16(dev, B43_BMC49_RCV_FIFO_CTL),
+		   b43_read16(dev, B43_RXD49_RCV_FRM_CNT),
+		   b43_read16(dev, B43_BMC49_RXQ0_START),
+		   b43_read16(dev, B43_BMC49_RXQ0_END),
+		   b43_read16(dev, B43_BMC49_RXQ1_START),
+		   b43_read16(dev, B43_BMC49_RXQ1_END),
+		   b43_read32(dev, B43_MMIO_RX_LAZY),
+		   b43_read32(dev, B43_MMIO_GEN_IRQ_MASK),
+		   b43_read32(dev, B43_MMIO_GEN_IRQ_REASON),
+		   b43_read32(dev, B43_MMIO_DMA0_IRQ_MASK),
+		   b43_read32(dev, B43_MMIO_DMA0_REASON),
+		   cls, dma);
+}
+
+/*
+ * One line per tuned channel, with the MAC suspended by b43_op_config().
+ * It comes before channel_calibrate(), which can release the classifier
+ * (phy_ac.c, classctl_write_peeked(dev, false)), so classctl_precal can
+ * be 0x0df4 on a good channel. The value after the release is the one of
+ * the "regs at=stop" line.
+ */
+static void b43_rxdiag49_chan(struct b43_wldev *dev)
+{
+	const struct ieee80211_channel *chan = dev->wl->hw->conf.chandef.chan;
+
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1540) rxdiag chan ch=%u freq=%u classctl_precal=0x%04x rcv_frm_cnt=%u rxstrt=%u crsglitch=%u bcnobss=%u desc=%lu to_mac80211=%lu\n",
+		   chan ? chan->hw_value : 0, chan ? chan->center_freq : 0,
+		   b43_phy_read(dev, B43_RXD49_PHY_CLASSCTL),
+		   b43_read16(dev, B43_RXD49_RCV_FRM_CNT),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXSTRT),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXCRSGLITCH),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXBEACONOBSS),
+		   dev->rxdiag49.desc, dev->rxdiag49.to_mac80211);
+}
+
+/*
  * What the AC cores' stock driver writes after the band initvals, the same
  * on the agcombo (7.14) and on the MacBookAir6,1 (6.30), where it repeats
  * on every band init:
@@ -3826,11 +4306,29 @@ static int b43_chip_init(struct b43_wldev *dev)
 	if (err)
 		goto err_gpio_clean;
 
+	/*
+	 * BCM43602 (#1540): the BMC init right after the band-independent
+	 * initvals, the vendor order our daily driver keeps
+	 * (d11_chip_init.c, bcm43602_min_d11_chip_init_post_ucode()).
+	 */
+	if (dev->dev->core_rev == 49) {
+		b43dbg(dev->wl, "init: BMC\n");
+		err = b43_bmc_init_rev49(dev);
+		if (err)
+			goto err_gpio_clean;
+	}
+
 	b43dbg(dev->wl, "init: band initvals\n");
 	err = b43_bsinit(dev);
 	if (err)
 		goto err_gpio_clean;
 
+	/*
+	 * BCM43602 (#1540): core rev 49 sizes its RX queues and TX FIFOs with
+	 * the BMC, not with the 42-block chain below. The AQM registers are
+	 * left to the initvals, as in our daily driver at its default
+	 * tx_ampdu=0, and b43_mac_switch_freq() has no BCM43602 case.
+	 */
 	if (dev->dev->core_rev == 42) {
 		b43dbg(dev->wl, "init: TX FIFOs\n");
 		err = b43_txfifo_init_rev42(dev);
@@ -4007,6 +4505,14 @@ static void do_periodic_work(struct b43_wldev *dev)
 {
 	unsigned int ticks = b43_periodic_ticks_per_15sec(dev);
 	unsigned int state;
+
+	/* BCM43602 (#1540): at most one set of count lines per second */
+	if (dev->dev->core_rev == 49 &&
+	    time_after_eq(jiffies, dev->rxdiag49.next_print)) {
+		dev->rxdiag49.next_print = jiffies + HZ;
+		b43_rxdiag49_counts(dev, "tick");
+		b43_rxdiag49_shm(dev, "tick");
+	}
 
 	if (dev->phy.ops->pwork_1sec)
 		dev->phy.ops->pwork_1sec(dev);
@@ -4335,6 +4841,12 @@ static void b43_op_tx(struct ieee80211_hw *hw,
 
 	if (unlikely(skb->len < 2 + 2 + 6)) {
 		/* Too short, this can't be a valid frame. */
+		ieee80211_free_txskb(hw, skb);
+		return;
+	}
+	/* BCM43602 (#1540): see modparam_bcm43602_tx. */
+	if (unlikely(b43_bcm43602_tx_blocked(READ_ONCE(wl->current_dev)))) {
+		b43dbg(wl, "BCM43602: TX dropped, bcm43602_tx=0\n");
 		ieee80211_free_txskb(hw, skb);
 		return;
 	}
@@ -4883,6 +5395,9 @@ static void b43_op_wake_tx_queue(struct ieee80211_hw *hw,
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 
+	/* BCM43602 (#1540): the frames stay queued, see modparam_bcm43602_tx. */
+	if (unlikely(b43_bcm43602_tx_blocked(READ_ONCE(wl->current_dev))))
+		return;
 	if (b43_tx_pulls(READ_ONCE(wl->current_dev)))
 		ieee80211_queue_work(hw, &wl->tx_work);
 	else
@@ -5619,6 +6134,9 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 
 		if (ac && dev->cac_pending != cac_was)
 			b43_ac_cac_match_gate(dev, !dev->cac_pending);
+		/* BCM43602 (#1540): the classifier and counters per channel */
+		if (switched && dev->dev->core_rev == 49)
+			b43_rxdiag49_chan(dev);
 	}
 
 	if (changed & IEEE80211_CONF_CHANGE_RETRY_LIMITS)
@@ -5762,6 +6280,14 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 	guard(mutex)(&wl->mutex);
 
 	dev = wl->current_dev;
+	/* #1542: every call on core rev 49, the change mask and whether the
+	 * BSSID is set (no address). */
+	if (dev && dev->dev->core_rev == 49)
+		wiphy_info(hw->wiphy,
+			"BCM43602 (#1542) bss_info_changed changed=0x%llx status=%d bssid_set=%d assoc=%d mbss_slot=%d vif_match=%d\n",
+			(unsigned long long)changed, b43_status(dev),
+			conf->bssid && !is_zero_ether_addr(conf->bssid),
+			vif->cfg.assoc, b43_mbss_slot(wl, vif), wl->vif == vif);
 	if (!dev || b43_status(dev) < B43_STAT_STARTED)
 		return;
 
@@ -5841,8 +6367,11 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	int err;
 	static const u8 bcast_addr[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 
-	if (modparam_nohwcrypt)
+	if (modparam_nohwcrypt) {
+		/* #1547: grid 2 checks this line to see the key stayed in software. */
+		wiphy_info(hw->wiphy, "BCM43602 (#1547) set_key: software crypto (nohwcrypt)\n");
 		return -ENOSPC; /* User disabled HW-crypto */
+	}
 
 	if ((vif->type == NL80211_IFTYPE_ADHOC ||
 	     vif->type == NL80211_IFTYPE_MESH_POINT) &&
@@ -5867,6 +6396,9 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	if (dev->fw.pcm_request_failed || !dev->hwcrypto_enabled) {
 		/* We don't have firmware for the crypto engine.
 		 * Must use software-crypto. */
+		if (dev->dev->core_rev == 49)
+			wiphy_info(hw->wiphy, "BCM43602 (#1547) set_key: software crypto (pcm_failed=%d hwcrypto=%d)\n",
+				   dev->fw.pcm_request_failed, dev->hwcrypto_enabled);
 		return -EOPNOTSUPP;
 	}
 
@@ -5937,6 +6469,11 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 			err = b43_key_write(dev, index, algorithm,
 					    key->key, key->keylen, NULL, key);
 		}
+		/* #1547: which crypto the fork uses on rev 49 (no key bytes). */
+		if (dev->dev->core_rev == 49)
+			wiphy_info(hw->wiphy, "BCM43602 (#1547) set_key: hardware cipher=%#x pairwise=%d keyidx=%u err=%d\n",
+				   key->cipher, !!(key->flags & IEEE80211_KEY_FLAG_PAIRWISE),
+				   index, err);
 		if (err)
 			return err;
 
@@ -6101,6 +6638,13 @@ redo:
 	ieee80211_purge_tx_queue(wl->hw, &wl->txstatus_queue);
 
 	b43_mac_suspend(dev);
+	/* BCM43602 (#1540): the totals of the run, the MAC suspended */
+	if (dev->dev->core_rev == 49) {
+		b43_rxdiag49_counts(dev, "stop");
+		b43_rxdiag49_shm(dev, "stop");
+		b43_rxdiag49_regs(dev, "stop",
+				  b43_phy_read(dev, B43_RXD49_PHY_CLASSCTL));
+	}
 	b43_leds_exit(dev);
 	b43dbg(wl, "Wireless interface stopped\n");
 
@@ -6110,9 +6654,15 @@ redo:
 /* Locking: wl->mutex */
 static int b43_wireless_core_start(struct b43_wldev *dev)
 {
+	int classctl = -1;
 	int err;
 
 	B43_WARN_ON(b43_status(dev) != B43_STAT_INITIALIZED);
+	/* BCM43602 (#1540): the counts start with the interface */
+	if (dev->dev->core_rev == 49) {
+		memset(&dev->rxdiag49, 0, sizeof(dev->rxdiag49));
+		dev->rxdiag49.next_print = jiffies;
+	}
 
 	drain_txstatus_queue(dev);
 	if (b43_bus_host_is_sdio(dev->dev)) {
@@ -6138,9 +6688,17 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 	ieee80211_wake_queues(dev->wl->hw);
 	b43_set_status(dev, B43_STAT_STARTED);
 
+	/* BCM43602 (#1540): the classifier while the MAC is still suspended */
+	if (dev->dev->core_rev == 49 && dev->mac_suspended > 0)
+		classctl = b43_phy_read(dev, B43_RXD49_PHY_CLASSCTL);
+
 	/* Start data flow (TX/RX). */
 	b43_mac_enable(dev);
 	b43_write32(dev, B43_MMIO_GEN_IRQ_MASK, dev->irq_mask);
+	if (dev->dev->core_rev == 49) {
+		b43_rxdiag49_regs(dev, "start", classctl);
+		b43_rxdiag49_shm(dev, "start");
+	}
 
 	/* Start maintenance work */
 	b43_periodic_tasks_setup(dev);
@@ -6270,7 +6828,12 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #endif
 #ifdef CONFIG_B43_NEXT_PHY_AC
 	case B43_PHYTYPE_AC:
-		if (phy_rev > 1)
+		/*
+		 * BCM43602 (#1539, #1540): rev 18 on core rev 49. The PHY
+		 * ops have the rev 18 / radio 2069 rev 7 branches of our
+		 * daily driver (phy_ac.c).
+		 */
+		if (phy_rev > 1 && !(phy_rev == 18 && core_rev == 49))
 			unsupported = 1;
 		break;
 #endif
@@ -7712,6 +8275,17 @@ static void b43_ac_set_ht_vht_cap(struct b43_wldev *dev,
 	 * capabilities 0x0f824832, SU beamformer and two sounding dimensions
 	 * on three chains, against 0x03800032 without).
 	 */
+	/* BCM43602 (#1542) diagnostic, see modparam_bcm43602_legacy. */
+	if (dev->dev->core_rev == 49 && modparam_bcm43602_legacy) {
+		memset(ht, 0, sizeof(*ht));
+		memset(vht, 0, sizeof(*vht));
+		return;
+	}
+	/* BCM43602 (#1547) diagnostic, see modparam_bcm43602_vht. */
+	if (dev->dev->core_rev == 49 && !modparam_bcm43602_vht) {
+		memset(vht, 0, sizeof(*vht));
+		return;
+	}
 	if (modparam_txbf && tx_nss > 1)
 		vht->cap |= IEEE80211_VHT_CAP_SU_BEAMFORMER_CAPABLE |
 			    FIELD_PREP(IEEE80211_VHT_CAP_SOUNDING_DIMENSIONS_MASK,
@@ -7958,6 +8532,45 @@ static int b43_setup_bands(struct b43_wldev *dev,
 
 	dev->phy.supports_2ghz = have_2ghz_phy;
 	dev->phy.supports_5ghz = have_5ghz_phy;
+
+	/*
+	 * BCM43602 (#1540): every channel NO_IR while transmit is off, as in
+	 * our daily driver's channel table (wl_iface_min.c), so mac80211 scans
+	 * passively. The channel arrays are the static ones every b43 device
+	 * shares; set before ieee80211_register_hw(), so cfg80211 keeps the
+	 * flag as the channel's own.
+	 */
+	/*
+	 * BCM43602 (#1542): with transmit on, NO_IR stays on 2.4 GHz (no CCK
+	 * header is verified on ucode 937) and on the 5 GHz radar channels
+	 * (no DFS on this core yet). mac80211 may probe and authenticate on
+	 * the 5 GHz channels without radar duty: 36-48 and 149-165.
+	 */
+	if (dev->dev->core_rev == 49) {
+		bool tx_off = b43_bcm43602_tx_blocked(dev);
+		enum nl80211_band b;
+		int i;
+
+		for (b = 0; b < NUM_NL80211_BANDS; b++) {
+			struct ieee80211_supported_band *sband =
+				hw->wiphy->bands[b];
+
+			if (!sband)
+				continue;
+			for (i = 0; i < sband->n_channels; i++) {
+				struct ieee80211_channel *ch =
+					&sband->channels[i];
+				u16 n = ch->hw_value;
+
+				if (tx_off || b != NL80211_BAND_5GHZ ||
+				    !((n >= 36 && n <= 48) ||
+				      (n >= 149 && n <= 165)))
+					ch->flags |= IEEE80211_CHAN_NO_IR;
+				else
+					ch->flags &= ~IEEE80211_CHAN_NO_IR;
+			}
+		}
+	}
 
 	/*
 	 * The BCM4331 the same, by its SHM base address; its ucode version is

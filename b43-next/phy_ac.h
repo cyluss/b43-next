@@ -630,6 +630,28 @@ struct b43_phy_ac {
 	 * reset.
 	 */
 	bool attach_preamble_done;
+	/*
+	 * BCM43602 (#1540): the board data of chip 0xaa52, loaded once at the
+	 * first op_init. Kept across prepare_structs, freed by op_free.
+	 */
+	struct b43_phy_ac_43602 *bcm43602;
+};
+
+/*
+ * BCM43602 (#1540): board data that is not in this tree. Our daily driver
+ * (bcm43602-driver c-driver/bcm43602_min) loads the same files and reads
+ * the same OTP word.
+ */
+#define B43_AC_43602_TXGAIN_ROWS	128
+#define B43_AC_43602_FEM_LEN		384	/* 256 + 64 + 64, cores 0-2 */
+#define B43_AC_43602_ROW3_TXIDX		0x40
+struct b43_phy_ac_43602 {
+	/* The 5 GHz TX gain table of radio 2069 rev 7. */
+	u16 txgain_5g[B43_AC_43602_TXGAIN_ROWS][3];
+	/* The femctrl 2 FEM control table, per core one after the other. */
+	u8 femtable[B43_AC_43602_FEM_LEN];
+	/* OTP word 0x10: it selects the PMU regctl 0 field at op_init. */
+	u16 otp_word16;
 };
 
 /*

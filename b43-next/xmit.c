@@ -46,6 +46,7 @@
 #include "pio.h"
 #include <linux/bitfield.h>
 #include <linux/ktime.h>
+#include <linux/moduleparam.h>
 #include <linux/unaligned.h>
 
 /*
@@ -841,6 +842,28 @@ static void b43_txhdr_ac_legacy(const struct b43_phy_ac *ac,
 }
 
 /*
+ * BCM43602 (#1542): the legacy OFDM block of core rev 49 (ucode 937) as our
+ * daily driver fills it (bcm43602_min d11_txhdr.c, bcm43602_min_txhdr_ac_fill()):
+ * cores 0 and 1 (txhdr_ac_txant 0xC0; with 0 no frame went on air, tx-23 to
+ * tx-28), TX power 24 (txhdr_ac_pwr, the first probe round trip, 2edef278)
+ * and 3 in the fallback bandwidth word.
+ */
+#define B43_TXH_AC49_CORES	0x3
+#define B43_TXH_AC49_TXPWR	(24 * 8)
+#define B43_TXH_AC49_FBW_INFO	3
+
+static void b43_txhdr_ac_legacy49(struct b43_txhdr_ac_rate *r)
+{
+	u16 phy0 = le16_to_cpu(r->phy_ctl[0]) & ~B43_TXH_AC_PHY0_CORES;
+	u16 phy1 = le16_to_cpu(r->phy_ctl[1]) & ~B43_TXH_AC_PHY1_TXPWR_OFFSET;
+
+	r->phy_ctl[0] = cpu_to_le16(phy0 | FIELD_PREP(B43_TXH_AC_PHY0_CORES,
+						      B43_TXH_AC49_CORES));
+	r->phy_ctl[1] = cpu_to_le16(phy1 | B43_TXH_AC49_TXPWR);
+	r->fbw_info = cpu_to_le16(B43_TXH_AC49_FBW_INFO);
+}
+
+/*
  * One HT rate, as the DSL-3580L's 6.30 lays it out (wlc_acphy_txctl0/1/2_calc(),
  * wlc_compute_plcp()) and as gonsolo's port sends it under 832.127 on MCS
  * 0-15 at 20 MHz: frame type 2 and the cores of the stream count's class in
@@ -1137,6 +1160,7 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	unsigned int len = skb->len + FCS_LEN;
 	u16 mac_lo = 0, mac_hi = 0, rts = 0;
 	unsigned int n, i;
+	bool c49 = dev->dev->core_rev == 49;	/* BCM43602 (#1542) */
 
 	BUILD_BUG_ON(sizeof(struct b43_txhdr_ac) != 128);
 	BUILD_BUG_ON(B43_TXH_AC_RATES > IEEE80211_TX_MAX_RATES);
@@ -1156,25 +1180,41 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 		    (t[0].enc == B43_TX_VHT && t[n].enc != B43_TX_VHT))
 			break;
 	}
+	/*
+	 * BCM43602 (#1542): one rate block on core rev 49, as our daily
+	 * driver, and CCK goes out as OFDM 6 Mbit/s (bcm43602_min
+	 * bcm43602_min_txhdr_ratecode()): no CCK block is verified on ucode 937.
+	 */
+	if (c49) {
+		if (t[0].enc == B43_TX_CCK)
+			b43_tx_rate_legacy(&t[0], B43_OFDM_RATE_6MB, false);
+		n = 1;
+	}
 	for (i = n; i < IEEE80211_TX_MAX_RATES; i++)
 		rates[i].idx = -1;
 
 	memset(txhdr, 0, sizeof(*txhdr));
 	txhdr->toe[0] = 0x02;
-	txhdr->toe[2] = 0x02;
+	/* BCM43602 (#1542): TOE 02 00 00 00 on core rev 49, no epoch bit */
+	txhdr->toe[2] = c49 ? 0 : 0x02;
 
+	/*
+	 * BCM43602 (#1542): MAC TX control on core rev 49 as our daily driver:
+	 * low 0x4800 (STMSDU, ASEQ) and IACK on unicast, no LFRM; high
+	 * FIX_RATE on group frames only.
+	 */
 	if (c->ack)
 		mac_lo |= B43_TXH_AC_MAC_IACK;
-	if (c->hwseq)
+	if (c->hwseq || c49)
 		mac_lo |= B43_TXH_AC_MAC_ASEQ;
-	if (c->first_frag)
+	if (c->first_frag || c49)
 		mac_lo |= B43_TXH_AC_MAC_STMSDU;
-	if (c->long_frame)
+	if (c->long_frame && !c49)
 		mac_lo |= B43_TXH_AC_MAC_LFRM;
-	if (n == 1)
+	if (n == 1 && (!c49 || is_multicast_ether_addr(wlhdr->addr1)))
 		mac_hi |= B43_TXH_AC_MAC_FIX_RATE;
 	/* IEEE80211_TX_CTL_AMPDU stays only on an MPDU sent as one. */
-	if ((info->flags & IEEE80211_TX_CTL_AMPDU) &&
+	if ((info->flags & IEEE80211_TX_CTL_AMPDU) && !c49 &&
 	    b43_txhdr_ac_ampdu(txhdr, info, (struct ieee80211_hdr *)skb->data))
 		mac_lo |= B43_TXH_AC_MAC_AMPDU;
 	else
@@ -1199,6 +1239,8 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 
 	for (i = 0; i < n; i++)
 		b43_txhdr_ac_block(ac, &txhdr->rate[i], &t[i], len);
+	if (c49 && t[0].enc == B43_TX_OFDM)
+		b43_txhdr_ac_legacy49(&txhdr->rate[0]);	/* BCM43602 (#1542) */
 	if (t[0].enc == B43_TX_HT || t[0].enc == B43_TX_VHT)
 		b43_txhdr_ac_mcs_duration(dev, skb, info,
 					  b43_tx_ref_rate(&t[n - 1]));
@@ -1935,6 +1977,18 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 		*rxhdr = first;
 		if (type == B43_RX_AGG_SINGLE)
 			return skb;
+		/* #1547: on core rev 49 (ucode 937) each piece ends in a
+		 * 2-byte trailer, which the join must leave out (daily
+		 * driver #564, b43c_rx_amsdu_trim_span(): job 9315 matched
+		 * the FCS in 4793 of 4793 joins with it left out, 0 with
+		 * it kept). A later piece starts at byte 0, PADDING or not. */
+		if (dev->dev->core_rev == 49) {
+			if (skb->len < 2) {
+				dev_kfree_skb_any(skb);
+				return NULL;
+			}
+			skb_trim(skb, skb->len - 2);
+		}
 		dev->rx_amsdu = skb;
 		dev->rx_amsdu_err = 0;
 		return NULL;
@@ -1952,6 +2006,12 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 		}
 		if (head->len + skb->len > b43_rx_amsdu_len(head, first))
 			goto drop;
+	}
+	if (dev->dev->core_rev == 49) {
+		/* #1547: the piece's trailer, as for the first piece. */
+		if (skb->len < 2)
+			goto drop;
+		skb_trim(skb, skb->len - 2);
 	}
 	dev->rx_amsdu_err |= macstat & err;
 	need = skb->len - skb_tailroom(head);
@@ -2002,6 +2062,17 @@ void b43_rx_amsdu_free(struct b43_wldev *dev)
 	dev->rx_amsdu = NULL;
 }
 
+/*
+ * BCM43602 (#1547): cut the 2-byte trailer from every whole frame on core
+ * rev 49, as the daily driver does (823742d1). b43_rx_amsdu() cuts it from
+ * A-MSDU pieces. Ajob 13040: with the trailer kept, RX stopped 3 of 3 within
+ * a 25 s download; cut, the fork finished 3 of 3 at 12.0-12.5 MB/s (daily
+ * driver 11.7-11.8 MB/s in the same job). bcm43602_rx_trailer=0 keeps it.
+ */
+static bool modparam_bcm43602_rx_trailer = true;
+module_param_named(bcm43602_rx_trailer, modparam_bcm43602_rx_trailer, bool, 0444);
+MODULE_PARM_DESC(bcm43602_rx_trailer, "BCM43602 (core rev 49): cut the 2-byte RX trailer from whole frames (default on)");
+
 void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 {
 	struct ieee80211_rx_status status = {};
@@ -2019,15 +2090,32 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	bool rx_5ghz;
 	bool ht = b43_ht_enabled(dev);
 	int padding, rate_idx;
+	/* BCM43602 (#1540): the reason of a drop, counted at drop: */
+	enum b43_rxdiag49_drop why = B43_RXD49_BAD_PHYTYPE;
+	bool diag49 = dev->dev->core_rev == 49;
 
+	if (diag49)
+		dev->rxdiag49.rx_calls++;
+	/* #1547: a whole frame's trailer, see modparam_bcm43602_rx_trailer. */
+	if (diag49 && modparam_bcm43602_rx_trailer &&
+	    !(get_unaligned_le32(b43_rxhdr_at(rxhdr, fh->rx_mac_status)) &
+	      B43_RX_MAC_AMSDU)) {
+		if (skb->len < 2) {
+			dev_kfree_skb_any(skb);
+			return;
+		}
+		skb_trim(skb, skb->len - 2);
+	}
 	if (fh->rx_amsdu &&
 	    (b43_nphy_ht_enabled(dev) || dev->phy.type == B43_PHYTYPE_HT ||
 	     !fh->rx_amsdu_ht_only) &&
 	    (get_unaligned_le32(b43_rxhdr_at(rxhdr, fh->rx_mac_status)) &
 	     B43_RX_MAC_AMSDU)) {
 		skb = b43_rx_amsdu(dev, skb, &_rxhdr);
-		if (!skb)
+		if (!skb) {
+			b43_rxdiag49_drop(dev, B43_RXD49_AMSDU_HELD);
 			return;
+		}
 		rxhdr = _rxhdr;
 	}
 
@@ -2037,6 +2125,13 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	macstat = get_unaligned_le32(b43_rxhdr_at(rxhdr, fh->rx_mac_status));
 	mactime = get_unaligned_le16(b43_rxhdr_at(rxhdr, fh->rx_mac_time));
 	chanstat = get_unaligned_le16(b43_rxhdr_at(rxhdr, fh->rx_channel));
+	if (diag49) {
+		/* Status words and the length only: no address of the frame */
+		dev->rxdiag49.last_len = skb->len;
+		dev->rxdiag49.last_phystat0 = phystat0;
+		dev->rxdiag49.last_macstat = macstat;
+		dev->rxdiag49.last_chanstat = chanstat;
+	}
 
 	/* The channel field of the older microcode is (cookie << 3) | phytype,
 	 * phytype the low three bits of the PHY type it reads from PHY
@@ -2057,8 +2152,10 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	 * not seen to report it.
 	 */
 	if (b43_ht_core(dev) &&
-	    (phystat0 & B43_RX_PHYST0_FTYPE) == B43_RX_PHYST0_STD_N)
+	    (phystat0 & B43_RX_PHYST0_FTYPE) == B43_RX_PHYST0_STD_N) {
+		why = B43_RXD49_HT_STD_N;
 		goto drop;
+	}
 	if (ht && !(phystat0 & B43_RX_PHYST0_PRE_N))
 		dev->rx_ht_valid = false;
 
@@ -2076,6 +2173,9 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		if (!(macstat & B43_RX_MAC_RXST_VALID))
 			status.flag &= ~RX_FLAG_FAILED_PLCP_CRC;
 		padding = (macstat & B43_RX_MAC_PADDING) ? 2 : 0;
+		/* BCM43602 (#1542): the PLCP position, see below. */
+		if (diag49)
+			padding = (macstat & B43_RX_MAC_PADDING) ? 0 : -2;
 		if (fh->rx_ht_plcp &&
 		    !(status.flag & RX_FLAG_FAILED_PLCP_CRC) &&
 		    skb->len >= sizeof(struct b43_plcp_hdr6) + padding)
@@ -2093,8 +2193,10 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	 * notes/50). Those go up, for mac80211 to decrypt or take as they are.
 	 */
 	if ((macstat & B43_RX_MAC_DECERR) &&
-	    (dev->phy.type != B43_PHYTYPE_AC || (macstat & B43_RX_MAC_DEC)))
+	    (dev->phy.type != B43_PHYTYPE_AC || (macstat & B43_RX_MAC_DEC))) {
+		why = B43_RXD49_DECERR;
 		goto drop;
+	}
 	/*
 	 * A piece of an A-MSDU on another core is not a complete MPDU: the one
 	 * seen had an intact 802.11 header and unrelated data from the QoS
@@ -2102,13 +2204,25 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	 * every later frame of that TID as a replay. Drop it, as brcmsmac
 	 * does; the AC's and the BCM43227's are put together above.
 	 */
-	if (unlikely(macstat & B43_RX_MAC_AMSDU))
+	if (unlikely(macstat & B43_RX_MAC_AMSDU)) {
+		why = B43_RXD49_AMSDU_PIECE;
 		goto drop;
+	}
 
 	/* Skip PLCP and padding */
 	padding = (macstat & B43_RX_MAC_PADDING) ? 2 : 0;
+	/* BCM43602 (#1540, #1542): after frame offset 38 the 802.11 header
+	 * starts at byte 4, or at byte 6 when PADDING is set, as our daily
+	 * driver reads it (b43c_rx_frame_bounds(), bcm43602-driver #165:
+	 * management frames come padded, the AP's QoS data frames not). The
+	 * 6-byte PLCP ends right before the header, so without PADDING it
+	 * starts 2 bytes before the payload. ajob 12993 saw beacons only,
+	 * all padded; ajob 13011 lost every EAPOL frame to the 2-byte shift. */
+	if (diag49)
+		padding = (macstat & B43_RX_MAC_PADDING) ? 0 : -2;
 	if (unlikely(skb->len < B43_DMA_RX_MIN_FRAME_LEN + padding)) {
 		b43dbg(dev->wl, "RX: Packet size underrun\n");
+		why = B43_RXD49_SHORT;
 		goto drop;
 	}
 	plcp = (struct b43_plcp_hdr6 *)(skb->data + padding);
@@ -2132,14 +2246,17 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		 * header in the clear. Elsewhere such an index stays an error.
 		 */
 		if (B43_WARN_ON(keyidx >= ARRAY_SIZE(dev->key) &&
-				!dev->phy.nphy_ht))
+				!dev->phy.nphy_ht)) {
+			why = B43_RXD49_KEYIDX;
 			goto drop;
+		}
 		if (keyidx >= ARRAY_SIZE(dev->key) ||
 		    dev->key[keyidx].algorithm != B43_SEC_ALGO_NONE) {
 			wlhdr_len = ieee80211_hdrlen(fctl);
 			if (unlikely(skb->len < (wlhdr_len + 3))) {
 				b43dbg(dev->wl,
 				       "RX: Packet size underrun (3)\n");
+				why = B43_RXD49_SHORT3;
 				goto drop;
 			}
 			status.flag |= RX_FLAG_DECRYPTED;
@@ -2224,8 +2341,10 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	} else if (ht && (phystat0 & B43_RX_PHYST0_PRE_N)) {
 		/* Type 2 is HT, not a legacy CCK rate code. A
 		 * failed HT-SIG cannot provide trustworthy MCS metadata. */
-		if (!ht_plcp)
+		if (!ht_plcp) {
+			why = B43_RXD49_NO_HT_PLCP;
 			goto drop;
+		}
 		if (!(macstat & B43_RX_MAC_RXST_VALID))
 			status.flag |= RX_FLAG_NO_SIGNAL_VAL;
 		status.enc_flags &= ~RX_ENC_FLAG_SHORTPRE;
@@ -2235,12 +2354,27 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	} else {
 		rate_idx = b43_plcp_get_bitrate_idx_cck(plcp);
 	}
+	/* BCM43602 (#1540): on core rev 49 (ucode 937) the legacy PLCP bytes do not
+	 * match the rate code tables (ajob 12991: 31 of 31 frames). Our daily
+	 * driver does not decode the legacy rate either: it reports the lowest
+	 * rate of the band (b43c_rx.c, status.rate_idx = 0). Do the same here,
+	 * and keep the frame. HT and VHT keep their decoders. */
+	if (unlikely(rate_idx == -1) && diag49 &&
+	    (phystat0 & B43_RX_PHYST0_FTYPE) <= B43_RX_PHYST0_OFDM) {
+		dev->rxdiag49.legacy_rate_guess++;
+		if ((phystat0 & B43_RX_PHYST0_FTYPE) == B43_RX_PHYST0_OFDM && !rx_5ghz)
+			rate_idx = ARRAY_SIZE(b43_cck_rates);
+		else
+			rate_idx = 0;
+	}
 	if (unlikely(rate_idx == -1)) {
 		/* PLCP seems to be corrupted.
 		 * Drop the frame, if we are not interested in corrupted frames. */
 		if (!(dev->wl->filter_flags & FIF_PLCPFAIL) ||
-		    !(status.flag & RX_FLAG_FAILED_PLCP_CRC))
+		    !(status.flag & RX_FLAG_FAILED_PLCP_CRC)) {
+			why = B43_RXD49_BAD_RATE;
 			goto drop;
+		}
 	}
 	status.rate_idx = rate_idx;
 	status.antenna = !!(phystat0 & B43_RX_PHYST0_ANT);
@@ -2303,18 +2437,61 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		break;
 	default:
 		B43_WARN_ON(1);
+		why = B43_RXD49_BAD_PHYTYPE;
 		goto drop;
 	}
 
 	memcpy(IEEE80211_SKB_RXCB(skb), &status, sizeof(status));
 	/* Delivered by b43_rx_deliver(), outside wl->mutex. */
 	skb_queue_tail(&dev->wl->rx_queue, skb);
+	if (diag49) {
+		/* BCM43602 (#1540): the first frames as mac80211 gets them.
+		 * Frame control, length, PLCP bytes, band and frequency only:
+		 * no address of the frame. */
+		if (dev->rxdiag49.to_mac80211 < 8)
+			b43info(dev->wl,
+				"BCM43602 (#1540) rxframe n=%lu fc=0x%04x len=%u pad=%d plcp=%6phN band=%d freq=%u signal=%d flag=0x%08x\n",
+				dev->rxdiag49.to_mac80211,
+				le16_to_cpu(fctl), skb->len, padding,
+				plcp->raw, status.band, status.freq,
+				status.signal, status.flag);
+		dev->rxdiag49.to_mac80211++;
+		/* #1542: unicast to our address; the retry bit tells
+		 * whether the sender got our ACK for an earlier copy. */
+		if (skb->len >= 10 &&
+		    ether_addr_equal(wlhdr->addr1, dev->wl->mac_addr)) {
+			bool retry = ieee80211_has_retry(fctl);
+
+			if (ieee80211_is_mgmt(fctl)) {
+				dev->rxdiag49.rx_mgmt_me++;
+				dev->rxdiag49.rx_mgmt_me_retry += retry;
+			} else if (ieee80211_is_data(fctl)) {
+				dev->rxdiag49.rx_data_me++;
+				dev->rxdiag49.rx_data_me_retry += retry;
+			}
+		}
+		if (ieee80211_is_data(fctl)) {
+			dev->rxdiag49.rx_data++;
+			if (b43_skb_is_eapol49(skb)) {
+				dev->rxdiag49.rx_eapol++;
+				wiphy_info(dev->wl->hw->wiphy,
+					"BCM43602 (#1542) rx eapol n=%lu len=%u fc=0x%04x flag=0x%08x\n",
+					dev->rxdiag49.rx_eapol, skb->len,
+					le16_to_cpu(fctl), status.flag);
+			}
+		}
+		if (status.flag & RX_FLAG_FAILED_FCS_CRC)
+			dev->rxdiag49.fcs_flagged++;
+		if (status.flag & RX_FLAG_FAILED_PLCP_CRC)
+			dev->rxdiag49.plcp_flagged++;
+	}
 
 #if B43_DEBUG
 	dev->rx_count++;
 #endif
 	return;
 drop:
+	b43_rxdiag49_drop(dev, why);
 	if (!ht_plcp)
 		dev->rx_ht_valid = false;
 	dev_kfree_skb_any(skb);
@@ -2594,6 +2771,32 @@ const struct b43_fw_hdr b43_ac_hdr_784 = {
 	.tx_len		= sizeof(struct b43_txhdr_ac),
 	.rx_frame_offset = B43_DMA0_RX_AC_FO,
 	.rx_buffersize	= B43_DMA0_RX_AC_BUFSIZE,
+	.rx_mac_status	= offsetof(struct b43_rxhdr_fw4, format_598.mac_status),
+	.rx_mac_time	= offsetof(struct b43_rxhdr_fw4, format_598.mac_time),
+	.rx_channel	= offsetof(struct b43_rxhdr_fw4, format_598.channel),
+	.rx_amsdu	= true,
+};
+
+/*
+ * BCM43602 (#1540): ucode 937 on core rev 49, the 784 header with the RX
+ * frame offset of the 598 header. Our daily driver receives beacons with
+ * this ucode on this card at offset 38 (bcm43602_min d11_rx_layout.h,
+ * B43_DMA0_RX_FW598_FO); offset 40 is what 784 to 928 use on core rev 42.
+ */
+const struct b43_fw_hdr b43_ac_hdr_937 = {
+	/* BCM43602 (#1542): our daily driver's TOE has no epoch bit. */
+	.tx_epoch	= false,
+	.tx_ldpc	= true,
+	.gen_txhdr	= b43_generate_txhdr_ac,
+	.tx_rates_cut	= true,
+	.rx_rate	= b43_rx_rate_ac,
+	.txstatus_poll	= b43_txstatus_poll_ac,
+	.txstatus_drain	= b43_txstatus_drain_ac,
+	.txstatus_rates	= b43_fill_txstatus_rates_ac,
+	.txstatus_raw	= true,
+	.tx_len		= sizeof(struct b43_txhdr_ac),
+	.rx_frame_offset = B43_DMA0_RX_FW598_FO,
+	.rx_buffersize	= B43_DMA0_RX_AC937_BUFSIZE,
 	.rx_mac_status	= offsetof(struct b43_rxhdr_fw4, format_598.mac_status),
 	.rx_mac_time	= offsetof(struct b43_rxhdr_fw4, format_598.mac_time),
 	.rx_channel	= offsetof(struct b43_rxhdr_fw4, format_598.channel),

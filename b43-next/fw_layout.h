@@ -98,6 +98,7 @@ extern const struct b43_fw_hdr b43_hdr_351;
 extern const struct b43_fw_hdr b43_hdr_410;
 extern const struct b43_fw_hdr b43_hdr_598;
 extern const struct b43_fw_hdr b43_ac_hdr_784;
+extern const struct b43_fw_hdr b43_ac_hdr_937;
 
 /* Everything b43 decides from the microcode it runs. */
 struct b43_fw_layout {

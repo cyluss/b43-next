@@ -38,8 +38,11 @@
  */
 
 #include <linux/bitfield.h>
+#include <linux/delay.h>
+#include <linux/firmware.h>
 #include <linux/iopoll.h>
 #include <linux/slab.h>
+#include <crypto/sha2.h>
 #include "b43.h"
 #include "phy_ac.h"
 #include "phy_common.h"
@@ -90,6 +93,192 @@ static void b43_phy_ac_radar_work(struct work_struct *work);
 
 /* Basic PHY ops */
 
+/*
+ * BCM43602 (#1540): chip 0xaa52, AC-PHY rev 18, radio 2069 rev 7. Its board
+ * data is not in this tree. Our daily driver (bcm43602-driver
+ * c-driver/bcm43602_min, d11_channel.c and otp_diag.c) gets it the same way:
+ * - two firmware files from the user's own copy of the stock driver, with
+ *   the same names, sizes and SHA-256 values;
+ * - OTP word 0x10, read bit by bit through otpprog when the SROM is
+ *   present (sromcontrol bit 0), else from the OTP shadow at CC+0x820.
+ */
+#define B43_AC_43602_FW_TXGAIN		"bcm43602_min/txgain_epa_5g_2069rev7.bin"
+#define B43_AC_43602_FW_FEMTABLE	"bcm43602_min/femtable_femctrl2_2069rev7.bin"
+
+static const u8 b43_ac_43602_txgain_sha256[SHA256_DIGEST_SIZE] = {
+	0x75, 0x46, 0x4d, 0xeb, 0xba, 0x6a, 0x3d, 0x6b,
+	0x69, 0x92, 0x32, 0x41, 0x50, 0xb8, 0x9d, 0xab,
+	0x2d, 0xc6, 0xe4, 0x65, 0x9d, 0xa9, 0xb0, 0x51,
+	0x51, 0x03, 0xd1, 0x15, 0xa9, 0x7c, 0xa4, 0x73,
+};
+
+static const u8 b43_ac_43602_femtable_sha256[SHA256_DIGEST_SIZE] = {
+	0xd1, 0x98, 0x04, 0xb2, 0x20, 0x51, 0x17, 0x1a,
+	0xb7, 0x00, 0xe1, 0xec, 0x95, 0x56, 0x02, 0xbf,
+	0xf5, 0x95, 0x0a, 0x93, 0x93, 0xaa, 0x25, 0x7e,
+	0xd2, 0xc5, 0xd7, 0x0a, 0x6e, 0xbe, 0x00, 0xa3,
+};
+
+/* Copy one board file into @buf when its size and SHA-256 match. */
+static int b43_phy_ac_43602_fw_get(struct b43_wldev *dev, const char *name,
+				   void *buf, size_t len, const u8 *want)
+{
+	const struct firmware *fw = NULL;
+	u8 got[SHA256_DIGEST_SIZE];
+	int err;
+
+	err = request_firmware(&fw, name, dev->dev->dev);
+	if (err) {
+		b43err(dev->wl, "BCM43602: firmware file %s not loaded (%d)\n",
+		       name, err);
+		return err;
+	}
+	if (fw->size != len) {
+		b43err(dev->wl, "BCM43602: %s has %zu bytes, want %zu\n",
+		       name, fw->size, len);
+		err = -EINVAL;
+		goto out;
+	}
+	sha256(fw->data, fw->size, got);
+	if (memcmp(got, want, sizeof(got))) {
+		b43err(dev->wl, "BCM43602: %s SHA-256 mismatch\n", name);
+		err = -EBADMSG;
+		goto out;
+	}
+	memcpy(buf, fw->data, len);
+out:
+	release_firmware(fw);
+	return err;
+}
+
+/* ChipCommon OTP registers of the bit-serial read (bcm43602-driver otp_diag.c). */
+#define B43_AC_43602_CC_OTPCONTROL1	0x00f4
+#define B43_AC_43602_CC_OTP_SHADOW16	0x0820	/* 0x800 + 2 * 0x10 */
+#define B43_AC_43602_OTP_WORD16_BIT0	0x100	/* word 0x10 * 16 */
+#define B43_AC_43602_OTP_COLS		0x20
+#define B43_AC_43602_OTP_POLL_MAX	1000
+
+/*
+ * OTP word 0x10 bit by bit, as the stock driver reads it when the SROM is
+ * present: per bit, zero OTP control and control1, read the layout, and
+ * start an otpprog READ. Only the geometry of this card is supported: wrap
+ * type 1 with OTP size code 5, 0x20 columns. The saved control registers
+ * are restored only on success, as in our daily driver.
+ */
+static int b43_phy_ac_43602_otp_raw16(struct b43_wldev *dev)
+{
+	struct bcmn_drv_cc *cc = &dev->dev->bdev->bus->drv_cc;
+	u32 caps = bcmn_cc_read32(cc, BCMN_CC_CAP);
+	u32 layout = bcmn_cc_read32(cc, BCMN_CC_OTPL);
+	u32 sv_ctl, sv_ctl1;
+	unsigned int i, polls;
+	u16 word = 0;
+
+	if (((layout >> 16) & 7) != 1 || ((caps >> 19) & 7) != 5) {
+		b43err(dev->wl, "BCM43602: OTP geometry not supported (layout 0x%08x, caps 0x%08x)\n",
+		       layout, caps);
+		return -ENODATA;
+	}
+	sv_ctl = bcmn_cc_read32(cc, BCMN_CC_OTPC);
+	sv_ctl1 = bcmn_cc_read32(cc, B43_AC_43602_CC_OTPCONTROL1);
+	if (bcmn_cc_read32(cc, BCMN_CC_OTPP) & BCMN_CC_OTPP_BUSY) {
+		b43err(dev->wl, "BCM43602: otpprog busy before the OTP read\n");
+		return -EBUSY;
+	}
+
+	for (i = 0; i < 16; i++) {
+		u32 bit = B43_AC_43602_OTP_WORD16_BIT0 + i;
+		u32 cmd = BCMN_CC_OTPP_START |
+			  ((bit / B43_AC_43602_OTP_COLS) << BCMN_CC_OTPP_ROW_SHIFT) |
+			  (bit % B43_AC_43602_OTP_COLS);
+		u32 st = 0;
+
+		bcmn_cc_write32(cc, BCMN_CC_OTPC, 0);
+		bcmn_cc_write32(cc, B43_AC_43602_CC_OTPCONTROL1, 0);
+		bcmn_cc_read32(cc, BCMN_CC_OTPL);
+		bcmn_cc_write32(cc, BCMN_CC_OTPP, cmd);
+		for (polls = 0; polls < B43_AC_43602_OTP_POLL_MAX; polls++) {
+			st = bcmn_cc_read32(cc, BCMN_CC_OTPP);
+			if (!(st & BCMN_CC_OTPP_BUSY))
+				break;
+			usleep_range(10, 20);
+		}
+		if (st & BCMN_CC_OTPP_BUSY) {
+			b43err(dev->wl, "BCM43602: OTP read timed out at bit %u\n", i);
+			return -ETIMEDOUT;
+		}
+		if (st & BCMN_CC_OTPP_READERR) {
+			b43err(dev->wl, "BCM43602: OTP read error at bit %u\n", i);
+			return -EIO;
+		}
+		if (st & BCMN_CC_OTPP_VALUE)
+			word |= BIT(i);
+	}
+
+	bcmn_cc_write32(cc, BCMN_CC_OTPC, sv_ctl);
+	bcmn_cc_write32(cc, B43_AC_43602_CC_OTPCONTROL1, sv_ctl1);
+	return word;
+}
+
+/* OTP word 0x10 by the path the stock driver takes for this sromcontrol. */
+static int b43_phy_ac_43602_otp_word16(struct b43_wldev *dev)
+{
+	struct bcmn_drv_cc *cc = &dev->dev->bdev->bus->drv_cc;
+	u32 srom = bcmn_cc_read32(cc, BCMN_CC_SROM_CONTROL);
+	u16 w;
+
+	if (srom & BIT(0))
+		return b43_phy_ac_43602_otp_raw16(dev);
+	if (srom & BCMN_CC_SROM_CONTROL_OTPSEL)
+		return bcmn_read16(cc->core, B43_AC_43602_CC_OTP_SHADOW16);
+	bcmn_cc_write32(cc, BCMN_CC_SROM_CONTROL, srom | BCMN_CC_SROM_CONTROL_OTPSEL);
+	w = bcmn_read16(cc->core, B43_AC_43602_CC_OTP_SHADOW16);
+	bcmn_cc_write32(cc, BCMN_CC_SROM_CONTROL, srom);
+	return w;
+}
+
+/* Load the board data of chip 0xaa52 once; op_init refuses without it. */
+static int b43_phy_ac_43602_attach(struct b43_wldev *dev)
+{
+	struct b43_phy_ac_43602 *t;
+	u8 raw[B43_AC_43602_TXGAIN_ROWS * 3 * 2];
+	unsigned int i;
+	int err, w;
+
+	if (dev->phy.ac->bcm43602)
+		return 0;
+	t = kzalloc(sizeof(*t), GFP_KERNEL);
+	if (!t)
+		return -ENOMEM;
+
+	err = b43_phy_ac_43602_fw_get(dev, B43_AC_43602_FW_TXGAIN, raw,
+				      sizeof(raw), b43_ac_43602_txgain_sha256);
+	if (err)
+		goto fail;
+	for (i = 0; i < B43_AC_43602_TXGAIN_ROWS * 3; i++)
+		t->txgain_5g[i / 3][i % 3] = raw[2 * i] | (raw[2 * i + 1] << 8);
+
+	err = b43_phy_ac_43602_fw_get(dev, B43_AC_43602_FW_FEMTABLE,
+				      t->femtable, sizeof(t->femtable),
+				      b43_ac_43602_femtable_sha256);
+	if (err)
+		goto fail;
+
+	w = b43_phy_ac_43602_otp_word16(dev);
+	if (w < 0) {
+		err = w;
+		b43err(dev->wl, "BCM43602: OTP word 0x10 unavailable (%d)\n", err);
+		goto fail;
+	}
+	t->otp_word16 = w;
+	b43dbg(dev->wl, "BCM43602: board data loaded, OTP word 0x10 = 0x%04x\n", w);
+	dev->phy.ac->bcm43602 = t;
+	return 0;
+fail:
+	kfree(t);
+	return err;
+}
+
 static int b43_phy_ac_op_allocate(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *phy_ac;
@@ -119,6 +308,8 @@ static void b43_phy_ac_op_free(struct b43_wldev *dev)
 	if (phy_ac && phy_ac->chipctl_set)
 		bcmn_cc_mask32(&dev->dev->bdev->bus->drv_cc, BCMN_CC_CHIPCTL,
 			       ~phy_ac->chipctl_set);
+	if (phy_ac)
+		kfree(phy_ac->bcm43602);	/* BCM43602 (#1540) */
 	kfree(phy_ac);
 	phy->ac = NULL;
 }
@@ -220,6 +411,7 @@ static void b43_phy_ac_op_adjust_txpower(struct b43_wldev *dev)
 static void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *phy_ac = dev->phy.ac;
+	struct b43_phy_ac_43602 *bcm43602;
 	bool attached;
 	u16 pmu_req;
 
@@ -235,11 +427,14 @@ static void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev)
 	 */
 	attached = phy_ac->attach_preamble_done;
 	pmu_req = phy_ac->status_mask & B43_PHY_AC_STATE_PMU_REQ;
+	/* BCM43602 (#1540): the board data is loaded once per probe. */
+	bcm43602 = phy_ac->bcm43602;
 
 	memset(phy_ac, 0, sizeof(*phy_ac));
 
 	phy_ac->attach_preamble_done = attached;
 	phy_ac->status_mask = pmu_req;
+	phy_ac->bcm43602 = bcm43602;
 }
 
 /*
@@ -501,7 +696,12 @@ static void b43_radio_2069_channel_setup(struct b43_wldev *dev,
 	 */
 	if (dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80) {
 		b43_radio_write(dev, 0x0145, 0x0188);
-		b43_radio_write(dev, 0x0146, 0x010c);
+		/*
+		 * BCM43602 (#1540): radio 2069 rev 7 writes 0x0108 at 80 MHz,
+		 * not rev 4's 0x010c (rule 0001c-radio-rev7/02).
+		 */
+		b43_radio_write(dev, 0x0146,
+				dev->phy.radio_rev == 7 ? 0x0108 : 0x010c);
 	} else {
 		b43_radio_write(dev, 0x0145, 0x0185);
 		b43_radio_write(dev, 0x0146, 0x00ac);
@@ -510,6 +710,19 @@ static void b43_radio_2069_channel_setup(struct b43_wldev *dev,
 	/* 0x0723 = 0x03e0, channel-invariant across every d6220 and agcombo
 	 * capture, immediately before the 0x0645 maskset. */
 	b43_radio_write(dev, 0x0723, 0x03e0);
+
+	/*
+	 * BCM43602 (#1540, bcm43602-driver local-0001c): 2.4 GHz channel-4
+	 * quirk of the stock driver on this board's radio. Right after the
+	 * writes above and before the 0x0645 maskset, two extra values,
+	 * gated only on the channel byte being 4. Our daily driver writes
+	 * them on every chip; here only on radio rev 7.
+	 */
+	if (dev->phy.radio_rev == 7 &&
+	    b43_current_band(dev->wl) == NL80211_BAND_2GHZ && e->channel == 4) {
+		b43_radio_write(dev, 0x08d6, 0x0ce4);
+		b43_radio_maskset(dev, 0x08ec, (u16)~0x0070, 0x0050);
+	}
 
 	b43_radio_maskset(dev, 0x0645, (u16)~0x7000, 0x7000);
 
@@ -688,7 +901,8 @@ static void b43_radio_2069_rccal(struct b43_wldev *dev)
 
 	u16 chipnum = dev->dev->chip_id;
 
-	if (chipnum != 0x4352 && chipnum != 0x4360) {
+	/* BCM43602 (#1540): RC-cal runs on 0xaa52 too (rule 0001-chip-id/03) */
+	if (chipnum != 0x4352 && chipnum != 0x4360 && chipnum != 0xaa52) {
 		b43warn(dev->wl, "radio 2069: rccal skipped, chipnum 0x%04x not supported\n",
 		       chipnum);
 		return;
@@ -3256,6 +3470,62 @@ static void b43_phy_ac_set_regtbl_on_femctrl(struct b43_wldev *dev)
 	u8 core;
 	u16 saved;
 
+	/*
+	 * BCM43602 (#1540, bcm43602-driver local-0004c): femctrl 2 on AC-PHY
+	 * rev 18 (radio 2069 rev 7). The table is the board's own: the vendor
+	 * attach picks it for femctrl 2 with boardflags3[2:0] = 4, and op_init
+	 * loads it from a firmware file (it is never in this tree). Per core
+	 * it goes to table 10 at 0x000/0x100/0x200 with 0x100/0x40/0x40 8-bit
+	 * entries. The vendor's femctrl-2 channel-set arm, sub-mode 4, then
+	 * does the board steps below.
+	 */
+	if (sprom->femctrl == 2 && dev->phy.rev == 18) {
+		static const u16 fem2_off[3] = { 0x000, 0x100, 0x200 };
+		static const u16 fem2_len[3] = { 0x100, 0x40, 0x40 };
+		struct bcmn_drv_cc *cc = &dev->dev->bdev->bus->drv_cc;
+		const u8 *tbl;
+
+		if (!dev->phy.ac->bcm43602 ||
+		    dev->phy.ac->num_cores != ARRAY_SIZE(fem2_off)) {
+			b43warn(dev->wl,
+				"AC-PHY: femctrl=2 FEM control table not loaded "
+				"(or %u cores): table 10 and the femctrl-2 board "
+				"steps are skipped\n", dev->phy.ac->num_cores);
+			return;
+		}
+		/* The board gate of our daily driver: [2:0] = 4 and bit 8 clear. */
+		if ((sprom->boardflags3 & 7) != 4 || (sprom->boardflags3 & BIT(8))) {
+			b43warn(dev->wl,
+				"AC-PHY: femctrl=2 board gate failed (boardflags3 "
+				"0x%08x): table 10 is not written\n",
+				sprom->boardflags3);
+			return;
+		}
+
+		tbl = dev->phy.ac->bcm43602->femtable;
+		saved = b43_phy_ac_tbl_write_lock(dev);
+		for (core = 0; core < ARRAY_SIZE(fem2_off); core++) {
+			b43_actab_write_bulk(dev, B43_ACTAB_FEMCTRL, fem2_off[core],
+					     8, fem2_len[core], tbl);
+			tbl += fem2_len[core];
+		}
+		b43_phy_ac_tbl_write_unlock(dev, saved);
+
+		/* Sub-mode 4 arm. */
+		b43_phy_mask(dev, 0x0417, (u16)~0x3ff0);
+		b43_phy_ac_chipctl_set(dev, 0x0100000c);
+		/* Board helper, arguments (2, 0x60). */
+		b43_phy_set(dev, 0x040a, 0x0100);
+		b43_phy_write(dev, 0x0414, 0x0555);
+		b43_phy_ac_chipctl_set(dev, 0x00000008);
+		b43_phy_maskset(dev, 0x0418, (u16)~0x003c, 2 << 2);
+		b43_phy_set(dev, 0x040a, 0x0200);
+		bcmn_chipco_gpio_out(cc, 0x60, 0);
+		bcmn_chipco_gpio_outen(cc, 0x60, 0x60);
+		bcmn_chipco_gpio_control(cc, 0x60, 0);
+		return;
+	}
+
 	if (!fem) {
 		b43warn(dev->wl,
 			"AC-PHY: femctrl=%u femctrl_sub=%u not supported: no "
@@ -3537,9 +3807,19 @@ static u16 b43_phy_ac_post_rfseq_misc_setup(struct b43_wldev *dev)
 		b43_phy_ac_rxcore_setstate(dev, dev->phy.ac->coremask);
 
 	gate = b43_phy_ac_tbl_write_lock(dev);
-	b43_phy_write(dev, 0x01ec,
-		      b43_current_band(dev->wl) == NL80211_BAND_2GHZ ?
-		      0x0002 : 0x9c40);
+	if (dev->dev->chip_id == 0xaa52) {
+		/*
+		 * BCM43602 (#1540): the stock driver's radar config off pair,
+		 * written together. Station on a non-DFS channel: the stock
+		 * driver never switches it on (bcm43602-driver local-0001b).
+		 */
+		b43_phy_maskset(dev, 0x02e4, (u16)~0x3f00, 0x0f00);
+		b43_phy_write(dev, 0x01ec, 0x0002);
+	} else {
+		b43_phy_write(dev, 0x01ec,
+			      b43_current_band(dev->wl) == NL80211_BAND_2GHZ ?
+			      0x0002 : 0x9c40);
+	}
 	return gate;
 }
 
@@ -3805,18 +4085,30 @@ static void b43_phy_ac_set_pdet_on_reset(struct b43_wldev *dev, bool full)
 	 * The stock driver reads 0x0550 before overwriting it, at both call
 	 * sites (op_init and set_channel); where the value goes is not known.
 	 */
-	b43_phy_read_log(dev, 0x0550);
-	b43_phy_write(dev, 0x0550, 0x0ffd);
-	b43_phy_maskset(dev, 0x0551, (u16)~0x000f, 0x000f);
-	b43_phy_maskset(dev, 0x0551, (u16)~0x00f0, 0x00f0);
-	b43_phy_write(dev, 0x0552, 0x0001);
-	b43_phy_write(dev, 0x0553, 0x0001);
-	b43_phy_write(dev, 0x0554, 0x03e8);
-	b43_phy_write(dev, 0x0555, 0x03e8);
-	b43_phy_write(dev, 0x0556, 0x01f4);
-	b43_phy_write(dev, 0x0557, 0x01f4);
-	b43_phy_write(dev, 0x0558, 0xb8d8);
-	b43_phy_write(dev, 0x0559, 0x0005);
+	/*
+	 * BCM43602 (#1540): these twelve ops are the vendor's ACI-detector
+	 * block in its AC-PHY rev 0/1 register layout. At rev 2/3 and >= 5
+	 * the vendor uses 0x05a0 and up instead, and at rev 4 it skips the
+	 * block, so the 0x0550 layout runs only on rev <= 1
+	 * (bcm43602-driver local-0004d).
+	 */
+	if (dev->phy.rev <= 1) {
+		b43_phy_read_log(dev, 0x0550);
+		b43_phy_write(dev, 0x0550, 0x0ffd);
+		b43_phy_maskset(dev, 0x0551, (u16)~0x000f, 0x000f);
+		b43_phy_maskset(dev, 0x0551, (u16)~0x00f0, 0x00f0);
+		b43_phy_write(dev, 0x0552, 0x0001);
+		b43_phy_write(dev, 0x0553, 0x0001);
+		b43_phy_write(dev, 0x0554, 0x03e8);
+		b43_phy_write(dev, 0x0555, 0x03e8);
+		b43_phy_write(dev, 0x0556, 0x01f4);
+		b43_phy_write(dev, 0x0557, 0x01f4);
+		b43_phy_write(dev, 0x0558, 0xb8d8);
+		b43_phy_write(dev, 0x0559, 0x0005);
+	} else {
+		b43dbg(dev->wl, "AC-PHY rev %u: 0x0550 ACI-detector block skipped\n",
+		       dev->phy.rev);
+	}
 	if (!full)
 		return;
 	b43_phy_write(dev, 0x0358, 0xc07f);
@@ -4696,8 +4988,14 @@ static void b43_phy_ac_chan_tables(struct b43_wldev *dev)
 	{
 		const struct ssbn_sprom *sp = dev->dev->bus_sprom;
 
+		/*
+		 * BCM43602 (#1540): loaded on 0xaa52 too. The rev 12 SROM
+		 * parse does not fill the rpcal words, and our daily driver
+		 * loads the table there (bcm43602-driver rule 0001-chip-id/02).
+		 */
 		if (!sp->rpcal2g && !sp->rpcal5gb[0] && !sp->rpcal5gb[1] &&
-		    !sp->rpcal5gb[2] && !sp->rpcal5gb[3])
+		    !sp->rpcal5gb[2] && !sp->rpcal5gb[3] &&
+		    dev->dev->chip_id != 0xaa52)
 			return;
 	}
 
@@ -5006,15 +5304,37 @@ b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
 		      g[0].lna2 << 3 | g[0].lna1;
 	u16 w[10];
 	unsigned int i;
+	/*
+	 * BCM43602 (#1540): our daily driver keeps the d6220 words here
+	 * (bcm43602-driver local-0009, agc_from_sprom=0): 0x06dc written
+	 * back as read, 0x06dd 0x0604 with no biq0-to-biq1 move, table 7
+	 * 0xc0b5, 0x06de/0x06e0 0x014a on 2.4 GHz and 0x015a/0x016a on
+	 * 5 GHz. This board's 5 GHz rx gains (2, 6, 1) are outside the
+	 * combinations the SROM computation was fitted on.
+	 */
+	bool d6220 = dev->dev->chip_id == 0xaa52;
+	u16 cur;
 
 	for (i = 0; i < 5; i++) {
 		w[2 * i] = 0x0100 | g[i].lna2 << 4 | g[i].lna1 << 1;
 		w[2 * i + 1] = g[i].biq1 << 8 | g[i].biq0 << 4 |
 			       (i < 2 ? 0x4 : 0x8);
 	}
+	if (d6220) {
+		static const u16 w_d6220[10] = {
+			0x0000, 0x0604, 0x015a, 0x0004, 0x016a,
+			0x0018, 0x013a, 0x0008, 0x013a, 0x0008,
+		};
 
-	b43_phy_read_log(dev, 0x06dc + stride);
-	b43_phy_write(dev, 0x06dc + stride, w[0]);
+		for (i = 0; i < 10; i++)
+			w[i] = w_d6220[i];
+		if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
+			w[2] = w[4] = 0x014a;
+		tbl_val = 0xc0b5;
+	}
+
+	cur = b43_phy_read_log(dev, 0x06dc + stride);
+	b43_phy_write(dev, 0x06dc + stride, d6220 ? cur : w[0]);
 	b43_phy_write(dev, 0x06dd + stride, w[1]);
 
 	b43_actab_write_bulk_scoped(dev, B43_ACTAB_RFSEQ, tbl_off, 16, 1, &tbl_val);
@@ -5044,7 +5364,7 @@ b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
 	b43_phy_read_log(dev, 0x06dd + stride);
 	b43_phy_read_log(dev, 0x06dd + stride);
 
-	if (b->move && g[0].biq0) {
+	if (!d6220 && b->move && g[0].biq0) {
 		b43_phy_maskset(dev, 0x06dd + stride, (u16)~0x00f0,
 				(g[0].biq0 - 1) << 4);
 		b43_phy_maskset(dev, 0x06dd + stride, (u16)~0x0f00,
@@ -5321,8 +5641,24 @@ static void b43_phy_ac_adc_reset(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	u8 c, num_cores = dev->phy.ac->num_cores;
+	/*
+	 * BCM43602 (#1540, bcm43602-driver local-0004e): on 0xaa52 the four
+	 * per-core values come from TX gain table entry 0x40 of the radio's
+	 * own 5 GHz table, not from the table 0x20 read-back below. A missing
+	 * table writes nothing.
+	 */
+	bool row3 = dev->dev->chip_id == 0xaa52;
+	const u16 (*txgain)[3] = NULL;
 
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
+
+	if (row3) {
+		if (!dev->phy.ac->bcm43602) {
+			b43err(dev->wl, "BCM43602: adc_reset: no 5 GHz TX gain table\n");
+			return;
+		}
+		txgain = (const u16 (*)[3])dev->phy.ac->bcm43602->txgain_5g;
+	}
 
 	/*
 	 * The RX-chain arm/restore on 0x0739/0x0725/0x073a is not part of this:
@@ -5347,6 +5683,16 @@ static void b43_phy_ac_adc_reset(struct b43_wldev *dev)
 		 */
 		b43_phy_ac_read_gaincurve(dev, 0x40, &gc);
 		bbmult = gc.bbmult;
+
+		if (row3) {
+			/* BCM43602 (#1540): the decoding of b43_phy_ac_txpwr_by_index(). */
+			const u16 *e = txgain[B43_AC_43602_ROW3_TXIDX];
+
+			bbmult = e[0] & 0x00ff;
+			gc.coeff[0] = (e[0] >> 8) | ((e[1] & 0x00ff) << 8);
+			gc.coeff[1] = (e[1] >> 8) | ((e[2] & 0x00ff) << 8);
+			gc.coeff[2] = e[2] >> 8;
+		}
 
 		b43_actab_write_bulk(dev, B43_ACTAB_RFSEQ, 0x100 + c, 16, 1, &gc.coeff[0]);
 		b43_actab_write_bulk(dev, B43_ACTAB_RFSEQ, 0x103 + c, 16, 1, &gc.coeff[1]);
@@ -6622,11 +6968,21 @@ static int b43_phy_ac_op_init(struct b43_wldev *dev)
 		return -EOPNOTSUPP;
 	}
 
-	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360) {
+	/* BCM43602 (#1540): 0xaa52 is in the dispatch (rule 0001-chip-id/01) */
+	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360 &&
+	    dev->dev->chip_id != 0xaa52) {
 		b43err(dev->wl,
-		       "AC-PHY: chip 0x%04x not in the implemented acphychipid dispatch {0x4352,0x4360}\n",
+		       "AC-PHY: chip 0x%04x not in the implemented acphychipid dispatch {0x4352,0x4360,0xaa52}\n",
 		       dev->dev->chip_id);
 		return -EOPNOTSUPP;
+	}
+
+	/* BCM43602 (#1540): its board data, before any PHY write */
+	if (dev->dev->chip_id == 0xaa52) {
+		int err = b43_phy_ac_43602_attach(dev);
+
+		if (err)
+			return err;
 	}
 
 	/*
@@ -6659,7 +7015,28 @@ static int b43_phy_ac_op_init(struct b43_wldev *dev)
 	 * this window are in bcmn_pmu_{pll,resources}_init.
 	 */
 	B43_AC_BLOCK(dev, "pmu_regctl_gpio");
-	if (dev->dev->chip_id == 0x4360)
+	if (dev->dev->chip_id == 0xaa52) {
+		/*
+		 * BCM43602 (#1540, bcm43602-driver local-0001b): regctl 0
+		 * field [21:17]. N comes from OTP word 0x10 [12:8] and PHY
+		 * reg 0x000 [3:0], read after setting PHY 0x1b0 bit 15. No
+		 * fallback to the [24:20] form: that mask clobbers other bits.
+		 */
+		u16 v = (dev->phy.ac->bcm43602->otp_word16 >> 8) & 0x1f;
+		u16 reg0;
+		u32 n;
+
+		b43_phy_set(dev, 0x1b0, 0x8000);
+		reg0 = b43_phy_read(dev, 0x000);
+		if ((reg0 & 0xf) == 0)
+			n = v ? v : 5;
+		else
+			n = v >= 4 ? v - 3 : 0;
+		bcmn_chipco_regctl_maskset(&dev->dev->bdev->bus->drv_cc, 0,
+					   ~0x003e0000u, n << 17);
+		b43dbg(dev->wl, "BCM43602 regctl0: otp=0x%04x reg0=0x%04x N=%u\n",
+		       dev->phy.ac->bcm43602->otp_word16, reg0, n);
+	} else if (dev->dev->chip_id == 0x4360)
 		bcmn_chipco_regctl_maskset(&dev->dev->bdev->bus->drv_cc, 0, ~0x01f00000, 0x200000);
 	else
 		bcmn_chipco_regctl_maskset(&dev->dev->bdev->bus->drv_cc, 0, ~0x01f00000, 0x100000);
@@ -6958,8 +7335,10 @@ static void b43_phy_ac_op_switch_analog(struct b43_wldev *dev, bool on)
 static void b43_phy_ac_op_software_rfkill(struct b43_wldev *dev, bool blocked)
 {
 	B43_AC_FN();
-	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360) {
-		b43err(dev->wl,	"AC-PHY: chip 0x%04x not in the implemented {0x4352,0x4360}\n",
+	/* BCM43602 (#1540): 0xaa52 is accepted (rule 0001-chip-id/01) */
+	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360 &&
+	    dev->dev->chip_id != 0xaa52) {
+		b43err(dev->wl,	"AC-PHY: chip 0x%04x not in the implemented {0x4352,0x4360,0xaa52}\n",
 			dev->dev->chip_id);
 		return;
 	}
@@ -10560,7 +10939,8 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 	if (phy->radio_ver != 0x2069)
 		return -ESRCH;
 
-	if (phy->radio_rev != 4)
+	/* BCM43602 (#1540): radio 2069 rev 7 next to rev 4 (rule 0001c-radio-rev7/01) */
+	if (phy->radio_rev != 4 && phy->radio_rev != 7)
 		return -ESRCH;
 
 	/*
@@ -10576,10 +10956,12 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 	if (!e2069)
 		return -ESRCH;
 
-	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360) {
+	/* BCM43602 (#1540): 0xaa52 is accepted (rule 0001-chip-id/01) */
+	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360 &&
+	    dev->dev->chip_id != 0xaa52) {
 		b43warn(dev->wl,
 			"AC-PHY: chip 0x%04x not validated: the transcribed "
-			"values are those of the 4352/4360\n",
+			"values are those of the 4352/4360/43602\n",
 			dev->dev->chip_id);
 		return -EOPNOTSUPP;
 	}
@@ -10684,12 +11066,37 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 		 * [capture-ref: router-data/rt-ac66u-b1/mmio-cold-2g6.zip]
 		 * [capture-ref: router-data/r7000/mmio-cold-5g36-80.zip]
 		 */
-		for (core = 0; core < dev->phy.ac->num_cores; core++)
-			b43_actab_write_bulk(dev, 0x15, t->nvar_off[core], 16, 5, t->nvar);
+		/*
+		 * BCM43602 (#1540): 0xaa52 skips table 0x15
+		 * (bcm43602-driver local-0001b).
+		 */
+		if (dev->dev->chip_id != 0xaa52)
+			for (core = 0; core < dev->phy.ac->num_cores; core++)
+				b43_actab_write_bulk(dev, 0x15, t->nvar_off[core], 16, 5, t->nvar);
 
-		/* Gain limit, two writes to table 0x0b. */
-		b43_actab_write_bulk(dev, 0x0b, 0x0008, 16, 6, b43_actab_glim_a);
-		b43_actab_write_bulk(dev, 0x0b, 0x0010, 16, 7, b43_actab_glim_b);
+		/*
+		 * BCM43602 (#1540): AC-PHY rev 9/18 write the gain limit to
+		 * the per-core tables 0x5e/0x7e/0x9e at 0x08+0x48 (lna1) and
+		 * 0x10+0x50 (lna2) instead of table 0x0b, as the stock driver
+		 * does (bcm43602-driver local-0001b).
+		 */
+		if (dev->phy.rev == 9 || dev->phy.rev == 18) {
+			static const u16 glim_tbl[3] = { 0x5e, 0x7e, 0x9e };
+			unsigned int k;
+
+			for (k = 0; k < ARRAY_SIZE(glim_tbl); k++)
+				b43_actab_write_bulk(dev, glim_tbl[k], 0x0008, 16, 6, b43_actab_glim_a);
+			for (k = 0; k < ARRAY_SIZE(glim_tbl); k++)
+				b43_actab_write_bulk(dev, glim_tbl[k], 0x0048, 16, 6, b43_actab_glim_a);
+			for (k = 0; k < ARRAY_SIZE(glim_tbl); k++)
+				b43_actab_write_bulk(dev, glim_tbl[k], 0x0010, 16, 7, b43_actab_glim_b);
+			for (k = 0; k < ARRAY_SIZE(glim_tbl); k++)
+				b43_actab_write_bulk(dev, glim_tbl[k], 0x0050, 16, 7, b43_actab_glim_b);
+		} else {
+			/* Gain limit, two writes to table 0x0b. */
+			b43_actab_write_bulk(dev, 0x0b, 0x0008, 16, 6, b43_actab_glim_a);
+			b43_actab_write_bulk(dev, 0x0b, 0x0010, 16, 7, b43_actab_glim_b);
+		}
 
 		/* Phases 2 and 2b: each a lock nested in phase 1's. */
 		inner = b43_phy_ac_tbl_write_lock(dev);
@@ -10698,7 +11105,9 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 			u16 ta = 0x44 + core * 0x20;	/* core 0=0x44, 1=0x64, 2=0x84 */
 			u16 tb = 0x45 + core * 0x20;
 
-			b43_actab_read_log(dev, 0x15, t->nvar_off[core], 6);
+			/* BCM43602 (#1540): no table 0x15 on 0xaa52, no read-back */
+			if (dev->dev->chip_id != 0xaa52)
+				b43_actab_read_log(dev, 0x15, t->nvar_off[core], 6);
 			b43_actab_write_bulk(dev, ta, 0x0008, 16, 6, t->a8);
 			b43_actab_write_bulk(dev, tb, 0x0008, 16, 6, t->b8);
 		}

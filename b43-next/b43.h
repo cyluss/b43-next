@@ -932,6 +932,74 @@ struct b43_qos_params {
 
 struct b43_wl;
 
+/*
+ * BCM43602 (#1540): where received frames stop on core rev 49. The DMA
+ * drops are dma.c's, the others b43_rx()'s; b43_rxdiag49_names[] in main.c
+ * names each one in the log.
+ */
+enum b43_rxdiag49_drop {
+	B43_RXD49_DMA_LEN0,		/* frame_len stayed 0 */
+	B43_RXD49_DMA_SHORT,		/* shorter than B43_DMA_RX_MIN_FRAME_LEN */
+	B43_RXD49_DMA_POISON,		/* the buffer kept its poison */
+	B43_RXD49_DMA_TOOLONG,		/* longer than B43_DMA_RX_MAX_FRAME_LEN */
+	B43_RXD49_DMA_NOMEM,		/* no skb or no new RX buffer */
+	B43_RXD49_AMSDU_HELD,		/* an A-MSDU piece, kept or dropped */
+	B43_RXD49_HT_STD_N,		/* frame type 3 on a pre-AC HT core */
+	B43_RXD49_DECERR,		/* decryption error */
+	B43_RXD49_AMSDU_PIECE,		/* A-MSDU bit still set */
+	B43_RXD49_SHORT,		/* shorter than the PLCP and padding */
+	B43_RXD49_KEYIDX,		/* key index past the key table */
+	B43_RXD49_SHORT3,		/* shorter than the 802.11 header + 3 */
+	B43_RXD49_NO_HT_PLCP,		/* HT frame without a valid HT-SIG */
+	B43_RXD49_BAD_RATE,		/* rate index -1 */
+	B43_RXD49_BAD_PHYTYPE,		/* no band for the PHY type */
+	B43_RXD49_NR,
+};
+
+/* #1542: an unencrypted EAPOL data frame (LLC/SNAP ethertype 0x888e). */
+static inline bool b43_skb_is_eapol49(const struct sk_buff *skb)
+{
+	const struct ieee80211_hdr *h = (const void *)skb->data;
+	unsigned int hl;
+
+	if (skb->len < 24 || !ieee80211_is_data(h->frame_control))
+		return false;
+	hl = ieee80211_hdrlen(h->frame_control);
+	if (skb->len < hl + 8)
+		return false;
+	return skb->data[hl + 6] == 0x88 && skb->data[hl + 7] == 0x8e;
+}
+
+struct b43_rxdiag49 {
+	unsigned long irqs;		/* runs of the IRQ thread */
+	unsigned long rx_irqs;		/* ... with RX_DONE or RDESC_UFLOW in DMA0 */
+	unsigned long uflow;		/* ... with RDESC_UFLOW in DMA0 */
+	u32 irq_reason_or;		/* GEN_IRQ_REASON bits seen */
+	u32 dma0_reason_or;		/* DMA0 reason bits seen */
+	unsigned long dma_rx_calls;	/* b43_dma_rx() runs */
+	unsigned long desc;		/* frames dma_rx() took off the ring */
+	unsigned long dma_wait;		/* frames whose later buffers were not back */
+	unsigned long rx_calls;		/* b43_rx() calls */
+	unsigned long drop[B43_RXD49_NR];
+	unsigned long fcs_flagged;	/* passed up with RX_FLAG_FAILED_FCS_CRC */
+	unsigned long plcp_flagged;	/* passed up with RX_FLAG_FAILED_PLCP_CRC */
+	unsigned long to_mac80211;	/* queued for ieee80211_rx_list() */
+	unsigned long legacy_rate_guess; /* legacy frames given the lowest rate (#1540) */
+	/* #1542: data and EAPOL frames, RX given to mac80211 and TX status */
+	unsigned long rx_data, rx_eapol;
+	/* #1542: unicast frames to our address, and those with the retry bit */
+	unsigned long rx_mgmt_me, rx_mgmt_me_retry, rx_data_me, rx_data_me_retry;
+	unsigned long tx_mgmt_ack, tx_mgmt_nack;
+	unsigned long tx_data_ack, tx_data_nack;
+	unsigned long tx_eapol_ack, tx_eapol_nack;
+	/* The last frame b43_rx() saw: length and status words, no address */
+	u16 last_len;
+	u16 last_phystat0;
+	u16 last_chanstat;
+	u32 last_macstat;
+	unsigned long next_print;	/* jiffies of the next count line */
+};
+
 /* The type of the firmware file. */
 enum b43_firmware_file_type {
 	B43_FWTYPE_PROPRIETARY,
@@ -1150,6 +1218,8 @@ struct b43_wldev {
 	 */
 	u16 dirmap_ofdm[16];
 	u16 dirmap_cck[16];
+	/* BCM43602 (#1540): RX counters of core rev 49, under wl->mutex */
+	struct b43_rxdiag49 rxdiag49;
 };
 
 /* Data structure for the WLAN parts (802.11 cores) of the b43 chip. */
@@ -1418,7 +1488,17 @@ static inline void b43_write32(struct b43_wldev *dev, u16 offset, u32 value)
  */
 static inline bool b43_is_ac_core(struct b43_wldev *dev)
 {
-	return dev->dev->core_rev == 40 || dev->dev->core_rev == 42;
+	/* BCM43602 (#1539): core rev 49 is an AC core too */
+	return dev->dev->core_rev == 40 || dev->dev->core_rev == 42 ||
+	       dev->dev->core_rev == 49;
+}
+
+/* BCM43602 (#1540): count an RX drop, on core rev 49 only. */
+static inline void b43_rxdiag49_drop(struct b43_wldev *dev,
+				     enum b43_rxdiag49_drop why)
+{
+	if (dev->dev->core_rev == 49)
+		dev->rxdiag49.drop[why]++;
 }
 
 static inline void b43_maskset32(struct b43_wldev *dev, u16 offset, u32 mask,
