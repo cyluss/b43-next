@@ -35,6 +35,8 @@ mkdir -p "$OUT"
 PROFILE_UUID=""
 IFACE=""
 NM_UP=no
+TEST_UUID=""
+TEST_NAME=b43next-1542-test
 
 # Run nmcli, drop its output (it can name the profile), return its exit code.
 nm_quiet() {
@@ -57,8 +59,13 @@ nm_dev_uuid() {
 # defaults again, then give the card back. Safe to run more than once.
 step3_cleanup() {
   if [ "$NM_UP" = yes ]; then
-    nm_quiet --wait 15 connection down "$PROFILE_UUID" || echo "cleanup: connection down failed"
+    nm_quiet --wait 15 connection down "$TEST_UUID" || echo "cleanup: connection down failed"
     NM_UP=no
+  fi
+  # The in-memory test copy of the profile (#1542): never on disk, delete it.
+  if [ -n "$TEST_UUID" ]; then
+    nm_quiet connection delete "$TEST_UUID" || echo "cleanup: test copy delete failed"
+    TEST_UUID=""
   fi
   if [ -n "$IFACE" ] && [ -e "/sys/class/net/$IFACE" ]; then
     nm_quiet device set "$IFACE" managed no || true
@@ -115,6 +122,8 @@ if [ -n "$PROFILE_UUID" ]; then
   unset PTYPE
 fi
 echo "profile: $PROFILE"
+# A test copy left by an earlier run that did not finish (#1542).
+nm_quiet connection delete id "$TEST_NAME" || true
 
 # 4. Daily driver out. Its ExecStopPost gives the card to brcmfmac.
 systemctl stop "$DAILY"
@@ -171,9 +180,23 @@ if [ -n "$IFACE" ]; then
   if [ -n "$PROFILE_UUID" ]; then
     nm_quiet device set "$IFACE" managed yes || true
     sleep 2
-    NM_UP=yes
+    # ajob 12999: the home profile binds to the daily interface name, so
+    # NetworkManager refuses it on another interface. Use an in-memory copy
+    # (--temporary: never written to disk) bound to the b43-next interface,
+    # and delete it after the test. The home profile itself is not changed.
     NM_RC=0
-    nm_quiet --wait 30 connection up "$PROFILE_UUID" ifname "$IFACE" || NM_RC=$?
+    if nm_quiet connection clone --temporary "$PROFILE_UUID" "$TEST_NAME"; then
+      TEST_UUID="$(nmcli -g connection.uuid connection show "$TEST_NAME" 2>&1 | head -n 1 || true)"
+    fi
+    echo "profile channel: $(nmcli -g 802-11-wireless.channel connection show "$PROFILE_UUID" 2>&1 | head -n 1)"
+    if [ -n "$TEST_UUID" ] && nm_quiet connection modify --temporary "$TEST_UUID" \
+         connection.interface-name "$IFACE" connection.autoconnect no; then
+      NM_UP=yes
+      nm_quiet --wait 30 connection up "$TEST_UUID" ifname "$IFACE" || NM_RC=$?
+    else
+      echo "test copy of the profile: failed"
+      NM_RC=clone-failed
+    fi
     echo "nmcli connection up exit: $NM_RC"
     LINK="$(iw dev "$IFACE" link 2>&1 || true)"
     if printf '%s\n' "$LINK" | grep -q '^Connected to'; then ASSOC=yes; fi
@@ -198,8 +221,14 @@ if [ -n "$IFACE" ]; then
     echo "ping transmitted: $PING_TX, received: $PING_RX"
 
     # 9. Back to the defaults before the cleanup: profile down, unmanaged.
-    nm_quiet --wait 15 connection down "$PROFILE_UUID" || echo "connection down failed"
+    if [ "$NM_UP" = yes ]; then
+      nm_quiet --wait 15 connection down "$TEST_UUID" || echo "connection down failed"
+    fi
     NM_UP=no
+    if [ -n "$TEST_UUID" ]; then
+      nm_quiet connection delete "$TEST_UUID" || echo "test copy delete failed"
+      TEST_UUID=""
+    fi
     nm_quiet device set "$IFACE" managed no || true
   fi
   ip link set "$IFACE" down 2>&1 || true
