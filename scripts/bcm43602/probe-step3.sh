@@ -63,8 +63,17 @@ sta_join() {
   nm_quiet device set "$dev" managed no || true
   ip link set "$dev" up 2>&1 || echo "ip link up $dev failed"
   rm -f "$WPA_PID"
-  wpa_supplicant -B -q -i "$dev" -c "$STA_CONF" -P "$WPA_PID" > /dev/null 2>&1 || {
-    echo "wpa_supplicant start on $dev failed"; return 1; }
+  # NetworkManager's supplicant may still hold the control socket of $dev
+  # for a moment after "managed no". A second instance then fails to start.
+  for i in $(seq 1 10); do
+    [ -e "/run/wpa_supplicant/$dev" ] || break
+    sleep 0.5
+  done
+  [ -e "/run/wpa_supplicant/$dev" ] && echo "control socket of $dev still present"
+  # Startup errors go to a file. They name paths and options, not keys.
+  wpa_supplicant -B -q -i "$dev" -c "$STA_CONF" -P "$WPA_PID" \
+      > /dev/null 2> "$OUT/wpa-start-$dev.err" || {
+    echo "wpa_supplicant start on $dev failed (see wpa-start-$dev.err)"; return 1; }
   STA_DEV="$dev"
   for i in $(seq 1 30); do
     if iw dev "$dev" link 2>&1 | grep -q '^Connected to'; then break; fi
