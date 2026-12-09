@@ -2456,8 +2456,24 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 		 * malfunction, memory leaks and/or stall of DMA functionality.
 		 */
 		int n = tx_frame_slots(ring, firstused);
+		int ahead = b43_dma_slot_ahead(firstused, slot, ring->nr_slots,
+					       ring->used_slots);
 
-		if (n && slot == (firstused + n) % ring->nr_slots) {
+		if (b43_bcm43602_ampdu_mpdu_count(dev) && dma_txid49(ring) &&
+		    ahead) {
+			/*
+			 * BCM43602 (#16): a lost status of an A-MPDU leaves
+			 * up to all its MPDUs before this frame, not one. They
+			 * are completed as not sent, their IDs freed, or the
+			 * ring keeps them until no ID is left.
+			 */
+			slot = firstused;
+			skip = ahead;
+			if (dev->rxdiag49.tx_status_skip_frame_count < 8)
+				b43warn(dev->wl,
+					"Skip %d slots on DMA ring %d from slot %d\n",
+					ahead, ring->index, firstused);
+		} else if (n && slot == (firstused + n) % ring->nr_slots) {
 			/* If a single frame was missed, skip over its
 			 * slots in an attempt to recover.
 			 */
@@ -2527,10 +2543,18 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 			 */
 			if (unlikely(skip)) {
 				txstat = &fake;
+				if (dev->dev->core_rev == 49)	/* #16 */
+					dev->rxdiag49.tx_status_skip_frame_count++;
 			} else if (info->flags & IEEE80211_TX_CTL_AMPDU) {
 				mpdu = *status;
 				mpdu.acked = b43_txstatus_mpdu_acked(status,
 								     meta->skb);
+				if (dev->dev->core_rev == 49) {	/* #16 */
+					if (mpdu.acked)
+						dev->rxdiag49.tx_ampdu_mpdu_acked_count++;
+					else
+						dev->rxdiag49.tx_ampdu_mpdu_nacked_count++;
+				}
 				if (!mpdu.acked &&
 				    b43_dma_ampdu_resend(dev, meta->skb)) {
 					meta->skb = B43_DMA_PTR_POISON;
@@ -2643,19 +2667,44 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 {
 	struct b43_txstatus mpdu = *status;
 	struct b43_dmaring *ring;
+	bool ampdu49 = b43_bcm43602_ampdu_mpdu_count(dev);
+	u8 c0 = (status->cookie & B43_TXID49_COUNTER) >> 9;
+
+	/* BCM43602 (#16): the A-MPDUs the statuses report */
+	if (dev->dev->core_rev == 49 && status->mpdus >= 2) {
+		struct b43_rxdiag49 *d = &dev->rxdiag49;
+
+		d->tx_ampdu_status_count++;
+		d->tx_ampdu_status_mpdu_count += status->mpdus;
+		d->tx_ampdu_status_mpdu_max_count =
+			max_t(unsigned int, d->tx_ampdu_status_mpdu_max_count,
+			      status->mpdus);
+	}
 
 	mpdu.mpdus_lost = 0;
 	for (mpdu.mpdu_index = 0; ; mpdu.mpdu_index++) {
 		ring = dma_handle_txstatus_one(dev, &mpdu);
 		/*
-		 * BCM43602 (#1542): one frame per status on core rev 49. No
-		 * A-MPDU is sent there yet, and the MPDU count of ucode 937's
-		 * status is not verified.
+		 * BCM43602 (#1542): one frame per status on core rev 49, unless
+		 * it sends A-MPDUs (#16).
 		 */
 		if (!ring || mpdu.mpdu_index + 1 >= status->mpdus ||
-		    !ring->used_slots || dma_txid49(ring))
+		    !ring->used_slots || (dma_txid49(ring) && !ampdu49))
 			break;
 		mpdu.cookie = dma_slot_cookie(ring, first_used_slot(ring));
+		/*
+		 * BCM43602 (#16): the MPDUs of an A-MPDU have the frame IDs
+		 * that follow the first one's, as the reference driver checks.
+		 * The status's MPDU count can be above the header's cap, so
+		 * the IDs decide: a frame with another ID waits for its own
+		 * status.
+		 */
+		if (dma_txid49(ring) &&
+		    mpdu.cookie != dma_txid49_make(ring,
+				b43_txid49_counter_add(c0, mpdu.mpdu_index + 1))) {
+			dev->rxdiag49.tx_ampdu_chain_mismatch_count++;
+			break;
+		}
 	}
 }
 

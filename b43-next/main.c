@@ -143,6 +143,18 @@ static bool modparam_bcm43602_vht = true;
 module_param_named(bcm43602_vht, modparam_bcm43602_vht, bool, 0444);
 MODULE_PARM_DESC(bcm43602_vht, "BCM43602 (core rev 49) diagnostic: announce VHT (default on)");
 
+/*
+ * BCM43602 (#16): TX A-MPDU on core rev 49, off by default. With 0 an MPDU
+ * of a block ack session goes out as one frame, as before. With 1-32 it is
+ * marked AMPDU, and the microcode puts up to this many in one A-MPDU
+ * (b43_generate_txhdr_ac()); one TX status then covers them
+ * (b43_dma_handle_txstatus()). The reference driver runs 16.
+ */
+static int modparam_bcm43602_tx_ampdu_mpdu_count;
+module_param_named(bcm43602_tx_ampdu_mpdu_count,
+		   modparam_bcm43602_tx_ampdu_mpdu_count, int, 0444);
+MODULE_PARM_DESC(bcm43602_tx_ampdu_mpdu_count, "BCM43602 (core rev 49): MPDUs per TX A-MPDU, 1-32; 0 sends none (default 0)");
+
 static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
 {
 	return dev && dev->dev->core_rev == 49 && !modparam_bcm43602_tx;
@@ -2144,6 +2156,18 @@ static bool b43_txstatus_read_ac(struct b43_wldev *dev,
 	stat->mpdus = FIELD_GET(B43_TXST_AC_MPDUS, w[0]);
 	stat->ba_ssn = w[1] & IEEE80211_MAX_SN;
 	stat->ba_bitmap = stat->raw[5] | ((u64)stat->raw[6] << 32);
+	/*
+	 * BCM43602 (#16): a second package without its valid bit holds no
+	 * bitmap, as the reference driver reads it: no MPDU is acknowledged.
+	 */
+	if (dev->dev->core_rev == 49 && !(stat->raw[4] & 0x00000001)) {
+		struct b43_rxdiag49 *d = &dev->rxdiag49;
+
+		stat->ba_bitmap = 0;
+		if (d->tx_status_pkg2_missing_count++ < 8 &&
+		    b43_bcm43602_ampdu_mpdu_count(dev))
+			b43_txstatus_dump(dev, stat);
+	}
 	return true;
 }
 
@@ -4006,6 +4030,17 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   at, d->rx_data, d->rx_eapol, d->tx_mgmt_ack, d->tx_mgmt_nack,
 		   d->tx_data_ack, d->tx_data_nack, d->tx_eapol_ack,
 		   d->tx_eapol_nack);
+	/* #16: TX A-MPDU, the values of struct b43_rxdiag49 by their names */
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#16) tx ampdu at=%s bcm43602_tx_ampdu_mpdu_count=%u tx_ampdu_hdr_count=%lu tx_ampdu_hdr_miss_count=%lu tx_ampdu_status_count=%lu tx_ampdu_status_mpdu_count=%lu tx_ampdu_status_mpdu_max_count=%u tx_ampdu_mpdu_acked_count=%lu tx_ampdu_mpdu_nacked_count=%lu tx_status_pkg2_missing_count=%lu tx_ampdu_chain_mismatch_count=%lu tx_status_skip_frame_count=%lu\n",
+		   at, dev->bcm43602_tx_ampdu_mpdu_count, d->tx_ampdu_hdr_count,
+		   d->tx_ampdu_hdr_miss_count, d->tx_ampdu_status_count,
+		   d->tx_ampdu_status_mpdu_count,
+		   d->tx_ampdu_status_mpdu_max_count,
+		   d->tx_ampdu_mpdu_acked_count, d->tx_ampdu_mpdu_nacked_count,
+		   d->tx_status_pkg2_missing_count,
+		   d->tx_ampdu_chain_mismatch_count,
+		   d->tx_status_skip_frame_count);
 	b43_txring49_state(dev, at);
 	wiphy_info(dev->wl->hw->wiphy,
 		   "BCM43602 (#1542) rx to_me at=%s mgmt=%lu mgmt_retry=%lu data=%lu data_retry=%lu\n",
@@ -6672,8 +6707,17 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 	B43_WARN_ON(b43_status(dev) != B43_STAT_INITIALIZED);
 	/* BCM43602 (#1540): the counts start with the interface */
 	if (dev->dev->core_rev == 49) {
+		int n = modparam_bcm43602_tx_ampdu_mpdu_count;
+
 		memset(&dev->rxdiag49, 0, sizeof(dev->rxdiag49));
 		dev->rxdiag49.next_print = jiffies;
+		/* #16: out of range sends no A-MPDU */
+		if (n < 0 || n > 32) {
+			b43warn(dev->wl, "bcm43602_tx_ampdu_mpdu_count=%d is not 0-32, no TX A-MPDU\n",
+				n);
+			n = 0;
+		}
+		dev->bcm43602_tx_ampdu_mpdu_count = n;
 	}
 
 	drain_txstatus_queue(dev);

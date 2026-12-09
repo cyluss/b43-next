@@ -8,6 +8,7 @@
 #include "xmit.h"
 #include "phy_ac.h"
 #include "phy_ht.h"
+#include "dma.h"
 
 void txhdr_emit(const char *name, int ret, const u8 *hdr, unsigned int len,
 		const u8 *tail, unsigned int tail_len);
@@ -25,6 +26,8 @@ struct dev_spec {
 	enum nl80211_chan_width width;
 	u8 txchain, rxchain;
 	bool ht, vht;
+	u8 core_rev;		/* 0: not checked by xmit.c */
+	u8 ampdu49;		/* bcm43602_tx_ampdu_mpdu_count (#16) */
 };
 
 static const struct dev_spec devs[] = {
@@ -50,6 +53,12 @@ static const struct dev_spec devs[] = {
 	  2437, 2437, NL80211_CHAN_WIDTH_20, 3, 3, true },
 	{ "ac-5g80", B43_PHYTYPE_AC, false, &b43_ac_hdr_784, NL80211_BAND_5GHZ,
 	  5180, 5210, NL80211_CHAN_WIDTH_80, 3, 3, true, true },
+	/* BCM43602, core rev 49 with ucode 937 (#16) */
+	{ "ac49", B43_PHYTYPE_AC, false, &b43_ac_hdr_937, NL80211_BAND_5GHZ,
+	  5180, 5210, NL80211_CHAN_WIDTH_80, 7, 7, true, true, 49 },
+	{ "ac49-ampdu16", B43_PHYTYPE_AC, false, &b43_ac_hdr_937,
+	  NL80211_BAND_5GHZ, 5180, 5210, NL80211_CHAN_WIDTH_80, 7, 7, true,
+	  true, 49, 16 },
 };
 
 #define RATE(_hw, _f) { .bitrate = B43_RATE_TO_BASE100KBPS(_hw), \
@@ -119,12 +128,14 @@ static void setup(const struct dev_spec *d)
 		wl.qos_params[i].p.txop = i == 1 ? 94 : 0;
 
 	busdev.bus_sprom = &sprom;
+	busdev.core_rev = d->core_rev;
 	sprom.txchain = d->txchain;
 	dev.dev = &busdev;
 	dev.wl = &wl;
 	dev.txchain = d->txchain;
 	dev.rxchain = d->rxchain;
 	dev.fw.layout.hdr = d->hdr;
+	dev.bcm43602_tx_ampdu_mpdu_count = d->ampdu49;
 	dev.fw.layout.new_kidx_api = d->hdr == &b43_ac_hdr_784;
 	dev.fw.layout.sec_algo_d11 = d->hdr == &b43_ac_hdr_784;
 
@@ -565,6 +576,187 @@ static void rates_ok(void)
 	}
 }
 
+/*
+ * #16: TX A-MPDU on core rev 49 with bcm43602_tx_ampdu_mpdu_count. Each
+ * failed check prints a FAIL line, and the last line counts them, so that
+ * expected.txt holds "ampdu49 failed: 0".
+ */
+static unsigned int ampdu49_failed;
+
+static void ampdu49_expect(const char *what, bool ok)
+{
+	if (ok)
+		return;
+	ampdu49_failed++;
+	txhdr_text("ampdu49 FAIL", what);
+}
+
+static const struct dev_spec *dev_find(const char *name)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(devs); i++)
+		if (!strcmp(devs[i].name, name))
+			return &devs[i];
+	return NULL;
+}
+
+/* An MPDU of a block ack session at VHT MCS 7, window @win, cap @cap. */
+static const struct b43_txhdr_ac *ampdu49_frame(const struct dev_spec *d,
+						 u8 cap, u8 win)
+{
+	static struct dev_spec s;
+	char name[48];
+	struct tx_case c = {
+		.name = name,
+		.r = { { 7, VHT | W80 }, { 6, VHT | W80 } },
+		.info_flags = IEEE80211_TX_CTL_AMPDU,
+		.ampdu_win = win,
+	};
+
+	s = *d;
+	s.ampdu49 = cap;
+	setup(&s);
+	snprintf(name, sizeof(name), "ampdu49 cap %u win %u", cap, win);
+	run(&c);
+	return (const void *)txhdr;
+}
+
+static bool bytes_zero(const u8 *p, unsigned int len)
+{
+	while (len--)
+		if (*p++)
+			return false;
+	return true;
+}
+
+/* Whether @a and @b differ only in MAC TX control and bytes 106-111. */
+static bool only_ampdu_bytes_differ(const u8 *a, const u8 *b)
+{
+	unsigned int i;
+
+	for (i = 0; i < sizeof(struct b43_txhdr_ac); i++) {
+		if ((i >= 6 && i < 10) || (i >= 106 && i < 112))
+			continue;
+		if (a[i] != b[i])
+			return false;
+	}
+	return true;
+}
+
+static void ampdu49_header_checks(void)
+{
+	const struct dev_spec *d49 = dev_find("ac49");
+	const struct dev_spec *d42 = dev_find("ac-5g80");
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(&skb);
+	const struct b43_txhdr_ac *h;
+	u8 off[sizeof(struct b43_txhdr_ac)];
+	u16 lo, hi;
+
+	BUILD_BUG_ON(offsetof(struct b43_txhdr_ac, mpdu_max) != 106);
+	BUILD_BUG_ON(offsetof(struct b43_txhdr_ac, max_agg_len) != 111);
+
+	/* Off: no AMPDU, the microcode numbers the frame, as before #16 */
+	h = ampdu49_frame(d49, 0, 64);
+	lo = le16_to_cpu(h->mac_ctl_lo);
+	hi = le16_to_cpu(h->mac_ctl_hi);
+	ampdu49_expect("off: AMPDU clear", !(lo & B43_TXH_AC_MAC_AMPDU));
+	ampdu49_expect("off: ASEQ set", lo & B43_TXH_AC_MAC_ASEQ);
+	ampdu49_expect("off: SVHT set", hi & B43_TXH_AC_MAC_SVHT);
+	ampdu49_expect("off: bytes 106-111 zero", bytes_zero(txhdr + 106, 6));
+	ampdu49_expect("off: TX_CTL_AMPDU cleared",
+		       !(info->flags & IEEE80211_TX_CTL_AMPDU));
+	memcpy(off, txhdr, sizeof(off));
+
+	/* On, 16 MPDUs at most, window 64 */
+	h = ampdu49_frame(d49, 16, 64);
+	lo = le16_to_cpu(h->mac_ctl_lo);
+	hi = le16_to_cpu(h->mac_ctl_hi);
+	ampdu49_expect("on: AMPDU set", lo & B43_TXH_AC_MAC_AMPDU);
+	ampdu49_expect("on: ASEQ clear", !(lo & B43_TXH_AC_MAC_ASEQ));
+	ampdu49_expect("on: IACK set", lo & B43_TXH_AC_MAC_IACK);
+	ampdu49_expect("on: SVHT clear", !(hi & B43_TXH_AC_MAC_SVHT));
+	ampdu49_expect("on: mpdu_max 16", txhdr[106] == 16 && txhdr[107] == 16);
+	ampdu49_expect("on: ampdu_dur 0x1526",
+		       txhdr[108] == 0x26 && txhdr[109] == 0x15);
+	ampdu49_expect("on: ba_win 63", txhdr[110] == 63);
+	ampdu49_expect("on: max_agg_len",
+		       txhdr[111] >= IEEE80211_HT_MAX_AMPDU_FACTOR);
+	ampdu49_expect("on: TX_CTL_AMPDU kept",
+		       info->flags & IEEE80211_TX_CTL_AMPDU);
+	ampdu49_expect("on: other bytes as off",
+		       only_ampdu_bytes_differ(off, txhdr));
+	ampdu49_expect("on: MAC TX control low as off but AMPDU, ASEQ",
+		       (lo | B43_TXH_AC_MAC_ASEQ) ==
+		       ((le16_to_cpu(((struct b43_txhdr_ac *)off)->mac_ctl_lo) |
+			 B43_TXH_AC_MAC_AMPDU)));
+
+	/* The window is below the cap: the window */
+	ampdu49_frame(d49, 16, 8);
+	ampdu49_expect("win 8: mpdu_max 8",
+		       txhdr[106] == 8 && txhdr[107] == 8 && txhdr[110] == 7);
+	/* The cap at its ends */
+	ampdu49_frame(d49, 32, 64);
+	ampdu49_expect("cap 32: mpdu_max 32", txhdr[106] == 32);
+	ampdu49_frame(d49, 1, 64);
+	ampdu49_expect("cap 1: mpdu_max 1",
+		       txhdr[106] == 1 && (txhdr[6] & B43_TXH_AC_MAC_AMPDU));
+
+	/* No session (window 0): the header of the off case */
+	ampdu49_frame(d49, 16, 0);
+	ampdu49_expect("no session: header as off",
+		       !memcmp(off, txhdr, sizeof(off)));
+	ampdu49_expect("no session: TX_CTL_AMPDU cleared",
+		       !(info->flags & IEEE80211_TX_CTL_AMPDU));
+
+	/* Another core ignores the value */
+	ampdu49_frame(d42, 0, 64);
+	memcpy(off, txhdr, sizeof(off));
+	ampdu49_frame(d42, 16, 64);
+	ampdu49_expect("core rev 42: value ignored",
+		       !memcmp(off, txhdr, sizeof(off)));
+}
+
+/*
+ * The frame ID counters of a ring run 1-63 and wrap to 1 (dma.c,
+ * dma_txid49_take()): MPDU k of an A-MPDU whose first MPDU has counter c0
+ * has counter b43_txid49_counter_add(c0, k).
+ */
+static void ampdu49_counter_checks(void)
+{
+	unsigned int c0, k, next;
+	bool ok = true;
+
+	for (c0 = 1; c0 < B43_TXID49_COUNTERS; c0++) {
+		next = c0 - 1;
+		for (k = 0; k < 128; k++) {
+			if (b43_txid49_counter_add(c0, k) != next + 1)
+				ok = false;
+			next = (next + 1) % (B43_TXID49_COUNTERS - 1);
+		}
+	}
+	ampdu49_expect("counter_add follows dma_txid49_take()", ok);
+	ampdu49_expect("counter_add 62+2 = 1", b43_txid49_counter_add(62, 2) == 1);
+	ampdu49_expect("counter_add 63+1 = 1", b43_txid49_counter_add(63, 1) == 1);
+	ampdu49_expect("counter_add 1+31 = 32",
+		       b43_txid49_counter_add(1, 31) == 32);
+	ampdu49_expect("counter_add 1+62 = 63",
+		       b43_txid49_counter_add(1, 62) == 63);
+	ampdu49_expect("counter_add 5+63 = 5", b43_txid49_counter_add(5, 63) == 5);
+
+	/* A status that names a frame past the first used slot (#16, C8) */
+	ampdu49_expect("ahead: same slot", !b43_dma_slot_ahead(10, 10, 256, 4));
+	ampdu49_expect("ahead: next frame",
+		       b43_dma_slot_ahead(10, 12, 256, 4) == 2);
+	ampdu49_expect("ahead: past the used slots",
+		       !b43_dma_slot_ahead(10, 14, 256, 4));
+	ampdu49_expect("ahead: across the ring end",
+		       b43_dma_slot_ahead(254, 2, 256, 40) == 4);
+	ampdu49_expect("ahead: behind", !b43_dma_slot_ahead(254, 253, 256, 40));
+	ampdu49_expect("ahead: 31 frames",
+		       b43_dma_slot_ahead(0, 62, 256, 64) == 62);
+}
+
 void txhdr_run(void)
 {
 	unsigned int i;
@@ -582,4 +774,7 @@ void txhdr_run(void)
 			ampdu_limits();
 		rates_ok();
 	}
+	ampdu49_header_checks();
+	ampdu49_counter_checks();
+	txhdr_value("ampdu49 failed", ampdu49_failed);
 }

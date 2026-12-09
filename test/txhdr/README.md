@@ -4,8 +4,13 @@ Compiles `b43-next/xmit.c` as it is against the kernel headers (6.18 or
 later, as `../integration`), with `kstubs.c` in place of what it calls in
 mac80211, cfg80211 and the rest of b43, and runs `b43_generate_txhdr()` and
 the A-MPDU limits on the devices, rates and frames of `cases.c`: legacy,
-N-PHY with and without HT, HT-PHY, AC at 2.4 GHz and at 80 MHz, every
-legacy rate, HT MCS 0-31, VHT, protection, keys, A-MPDU members.
+N-PHY with and without HT, HT-PHY, AC at 2.4 GHz and at 80 MHz, the
+BCM43602 (core rev 49) with TX A-MPDU off and on, every legacy rate, HT
+MCS 0-31, VHT, protection, keys, A-MPDU members.
+
+For the BCM43602 it also checks the A-MPDU header bytes and the frame ID
+arithmetic of the TX status (#16): a failed check prints an
+`ampdu49 FAIL` line, and the last line counts them.
 
 ```sh
 make check          # against expected.txt

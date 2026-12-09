@@ -202,6 +202,29 @@ struct b43_dmadesc_generic {
 #define B43_TXID49_COUNTER		0x7e00
 #define B43_TXID49_COUNTERS		64
 
+/*
+ * BCM43602 (#16): the counter of MPDU @k of an A-MPDU whose first MPDU has
+ * counter @c0. The counters of a ring are taken in turn and run 1-63, then
+ * 1 again (dma.c, dma_txid49_take()): 0 is never one.
+ */
+static inline u8 b43_txid49_counter_add(u8 c0, unsigned int k)
+{
+	return (c0 - 1 + k) % (B43_TXID49_COUNTERS - 1) + 1;
+}
+
+/*
+ * BCM43602 (#16): how far @slot lies past @firstused, inside the
+ * @used_slots slots from @firstused on of a ring of @nr_slots; 0 when it
+ * is @firstused or outside them.
+ */
+static inline int b43_dma_slot_ahead(int firstused, int slot, int nr_slots,
+				     int used_slots)
+{
+	int d = (slot - firstused + nr_slots) % nr_slots;
+
+	return d < used_slots ? d : 0;
+}
+
 /* MPDUs per A-MPDU on the BCM4331 after TX FIFO underflows: at least
  * B43_AMPDU_TX_MIN_MPDUS, one more after each B43_AMPDU_TX_RECOVER clean
  * A-MPDUs (b43_ampdu_tx_mpdus_adjust()), up to B43_AMPDU_TX_MAX_MPDUS. */
