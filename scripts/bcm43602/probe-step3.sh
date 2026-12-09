@@ -211,6 +211,36 @@ journalctl -k --since "@$EPOCH" --no-pager 2>&1 | \
   sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g' > "$OUT/kernel.log" || true
 echo "kernel.log lines: $(wc -l < "$OUT/kernel.log")"
 
+# 10b. Where the join stops (#1542, ajob 12998: nmcli exit 4, no mac80211
+#      auth line). Counts only: NetworkManager and wpa_supplicant lines can
+#      name the SSID and the profile, so no line is kept.
+JOURNAL_NM="$(journalctl -u NetworkManager -u wpa_supplicant -u iwd --since "@$EPOCH" --no-pager 2>&1 || true)"
+JOIN_COUNTS="$OUT/join_counts.txt"
+: > "$JOIN_COUNTS"
+for p in 'CTRL-EVENT-SCAN-STARTED' 'CTRL-EVENT-SCAN-RESULTS' 'CTRL-EVENT-SCAN-FAILED' \
+         'Trying to associate' 'SME: Trying to authenticate' 'timed out' \
+         'CTRL-EVENT-ASSOC-REJECT' 'CTRL-EVENT-AUTH-REJECT' 'CTRL-EVENT-CONNECTED' \
+         'CTRL-EVENT-DISCONNECTED' 'CTRL-EVENT-SSID-TEMP-DISABLED' '4-Way Handshake failed' \
+         'ssid-not-found' 'no-secrets' 'supplicant-timeout' 'supplicant-disconnect' \
+         'supplicant-failed' 'state change' 'not available' 'Activation: failed' \
+         'interface-name' 'mac-address' 'not compatible'; do
+  printf '%-32s %s\n' "$p" "$(printf '%s\n' "$JOURNAL_NM" | grep -c -e "$p" || true)" >> "$JOIN_COUNTS"
+done
+unset JOURNAL_NM
+for p in 'authenticate with' 'send auth to' 'direct probe to' 'aborting authentication' \
+         'authenticated' 'associate with' 'associated' 'deauthenticating' 'RX AssocResp'; do
+  printf '%-32s %s\n' "kernel: $p" "$(grep -c -e "$p" "$OUT/kernel.log" || true)" >> "$JOIN_COUNTS"
+done
+# The profile binds to an interface name or a MAC? Say only set or empty.
+for f in connection.interface-name 802-11-wireless.mac-address 802-11-wireless.band 802-11-wireless.channel; do
+  v="$(nmcli -g "$f" connection show "$PROFILE_UUID" 2>&1 || true)"
+  if [ -n "$v" ]; then s=set; else s=empty; fi
+  printf '%-32s %s\n' "profile $f" "$s" >> "$JOIN_COUNTS"
+  unset v
+done
+printf '%-32s %s\n' "nm wifi backend" "$(systemctl is-active iwd 2>&1 | head -n 1)/iwd $(systemctl is-active wpa_supplicant 2>&1 | head -n 1)/wpa" >> "$JOIN_COUNTS"
+cat "$JOIN_COUNTS"
+
 # 11. Summary of the Done when lines (#1542).
 {
   echo "profile                      $PROFILE"
