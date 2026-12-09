@@ -9,7 +9,8 @@
 # K: a Linux tree after `make modules_prepare` with CONFIG_B43=m, for txhdr
 # and integration (tests.yml clones v6.18). Unset: those two steps SKIP.
 set -uo pipefail
-cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 1
+# The script lives in scripts/bcm43602/. The tree may be an export without .git.
+cd "$(dirname "$0")/../.." || exit 1
 
 KSRC="${KSRC:-/lib/modules/$(uname -r)/build}"
 J="-j$(nproc)"
