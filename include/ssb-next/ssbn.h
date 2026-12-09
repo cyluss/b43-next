@@ -44,7 +44,22 @@ struct ssbn_sprom_core_pwr_info {
 	u8 maxp5ga[4];
 	u16 pa2ga[3];
 	u16 pa5ga[12];
+
+	/*
+	 * BCM43602 (#1541): SROM rev 12. pa5ga[] stays 0 on rev 12. Five
+	 * 5 GHz groups of four est_pwr coefficients (A, B, C, D), and the
+	 * A, B, C, D of the two 80 MHz blocks: row 0 at ch36/80, row 1 the
+	 * upper block. maxp5ga[] holds the rev 12 bands mapped onto the four
+	 * rev 11 slots.
+	 */
+	u16 pa5ga_r12[20];
+	u16 pa5ga_r12_bw80[2][4];
 };
+
+/* BCM43602 (#1541): values of struct ssbn_sprom.est_pwr_bw80 */
+#define SSBN_EST_PWR_G20	0	/* the 20 MHz group of the slot */
+#define SSBN_EST_PWR_BW80_36	1	/* pa5ga_r12_bw80[0] */
+#define SSBN_EST_PWR_BW80_HI	2	/* pa5ga_r12_bw80[1] */
 
 /* Per-band rx gain context, one value per RF chain. SROM rev 11. */
 struct ssbn_sprom_rxgains {
@@ -55,6 +70,12 @@ struct ssbn_sprom_rxgains {
 
 struct ssbn_sprom {
 	u8 revision;
+	/*
+	 * BCM43602 (#1541): which pa5ga_r12 block the rev 12 est_pwr table
+	 * takes, an SSBN_EST_PWR_* value. Not an SROM field: the channel code
+	 * sets it per tune. The SPROM extractor leaves it 0.
+	 */
+	u8 est_pwr_bw80;
 	u8 il0mac[6] __aligned(sizeof(u16));	/* MAC address for 802.11b/g */
 	u8 et0mac[6] __aligned(sizeof(u16));	/* MAC address for Ethernet */
 	u8 et1mac[6] __aligned(sizeof(u16));	/* MAC address for 802.11a */
