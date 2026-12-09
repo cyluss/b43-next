@@ -29,5 +29,17 @@
 #ifndef ESRCH
 #define ESRCH 3
 #endif
+#ifndef EIO
+#define EIO 5
+#endif
+#ifndef EBUSY
+#define EBUSY 16
+#endif
+#ifndef ENODATA
+#define ENODATA 61
+#endif
+#ifndef EBADMSG
+#define EBADMSG 74
+#endif
 
 #endif
