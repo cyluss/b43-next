@@ -1,0 +1,103 @@
+#!/bin/bash
+# The pull request test gate of this fork: the same steps as
+# .github/workflows/tests.yml, run on one Linux build host instead of
+# GitHub Actions. Keep the two in step: when tests.yml changes, change this.
+# One PASS/FAIL/SKIP line per step at the end. Exit 1 when a step failed.
+#
+# Needs: gcc, make, git, the headers of the running kernel, network access to
+# the linked public repositories (test/linked.sh).
+# K: a Linux tree after `make modules_prepare` with CONFIG_B43=m, for txhdr,
+# phy_ht, phy_n, phy_lcn and integration (tests.yml clones v6.18 and sets K
+# for the whole job). Unset: those steps SKIP.
+set -uo pipefail
+# The script lives in scripts/bcm43602/. The tree may be an export without .git.
+cd "$(dirname "$0")/../.." || exit 1
+
+KSRC="${KSRC:-/lib/modules/$(uname -r)/build}"
+J="-j$(nproc)"
+
+# Steps of tests.yml that this gate does not run, and why.
+declare -A SKIP=(
+  [unit]='make check does not compile: the stubs lag the BCM43602 OTP and firmware code (#6)'
+)
+
+results=()
+fail=0
+
+step() {
+  local name="$1"
+  shift
+  if [ -n "${SKIP[$name]:-}" ]; then
+    results+=("SKIP $name: ${SKIP[$name]}")
+    return
+  fi
+  echo "=== $name"
+  if "$@"; then
+    results+=("PASS $name")
+  else
+    results+=("FAIL $name")
+    fail=1
+  fi
+}
+
+# job "module"
+module_all() {
+  make $J KSRC="$KSRC" KCFLAGS=-Werror &&
+    make $J KSRC="$KSRC" KCFLAGS=-Werror B43_NEXT_DEBUG=y B43_NEXT_CALSTAT=y &&
+    make $J KSRC="$KSRC" KCFLAGS=-Werror BUILD=build-ssb B43_NEXT_PHYS=g,lp &&
+    make $J KSRC="$KSRC" KCFLAGS=-Werror BUILD=build-bcma B43_NEXT_PHYS=lcn,lcn40,ac
+}
+
+# job "tests"
+sprom() {
+  make $J -C test/sprom check-bcm4360usb test_nvram &&
+    test/sprom/test_nvram test/sprom/vectors/bcm4360usb.nvram &&
+    test/sprom/test_nvram test/sprom/vectors/sromrev9-rxgainerr.nvram
+}
+phy_ht() {
+  test/linked.sh TRACES bcm4331-rev2/r6400v1 &&
+    test/linked.sh TRACE_TOOLS src &&
+    make $J -C test/phy_ht ht-trace &&
+    test/phy_ht/check.sh &&
+    test/phy_ht/gates.sh --min-block 8 --gap-tol 2
+}
+phy_n() {
+  test/linked.sh TRACES bcm43217-rev0/rt-ac56u &&
+    test/linked.sh TRACE_TOOLS src &&
+    make $J -C test/phy_n n-trace &&
+    test/phy_n/gates.sh --min-block 8 --gap-tol 2
+}
+phy_lcn() {
+  test/linked.sh TRACES bcm4313-rev1/compaq-cq57 &&
+    test/linked.sh TRACE_TOOLS src &&
+    make $J -C test/phy_lcn lcn-trace &&
+    test/phy_lcn/gates.sh --min-block 8 --gap-tol 2
+}
+
+step module module_all
+step unit make $J -C test/unit trace check
+step sprom sprom
+step radar make -C test/radar check-synth
+if [ -n "${K:-}" ]; then
+  export K KG="${KG:-$K}"
+  step txhdr make $J -C test/txhdr check
+else
+  results+=("SKIP txhdr: K is not set (a prepared Linux tree)")
+fi
+# phy_* and integration build kernel sources (lib/math/cordic.c) from K too.
+for part in phy_ht phy_n phy_lcn; do
+  if [ -n "${K:-}" ]; then
+    step "$part" "$part"
+  else
+    results+=("SKIP $part: K is not set (a prepared Linux tree)")
+  fi
+done
+if [ -n "${K:-}" ]; then
+  step integration make $J -C test/integration b43-trace
+else
+  results+=("SKIP integration: K is not set (a prepared Linux tree)")
+fi
+
+echo "=== results"
+printf '%s\n' "${results[@]}"
+exit "$fail"
