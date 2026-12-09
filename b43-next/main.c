@@ -1004,7 +1004,7 @@ static void b43_write_mac_bssid_templates(struct b43_wldev *dev)
 
 	b43_macfilter_set(dev, B43_MACFILTER_BSSID, bssid);
 	if (dev->dev->core_rev == 49)
-		b43info(dev->wl,
+		wiphy_info(dev->wl->hw->wiphy,
 			"BCM43602 (#1542) bssid row readback: addr_set=%d flags=0x%04x self_flags=0x%04x\n",
 			b43_shm_read32(dev, B43_SHM_RCMTA, B43_AMT_BSSID * 2) != 0,
 			b43_shm_read32(dev, B43_SHM_RCMTA, B43_AMT_BSSID * 2 + 1) >> 16,
@@ -6226,7 +6226,7 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 	/* #1542: every call on core rev 49, the change mask and whether the
 	 * BSSID is set (no address). */
 	if (dev && dev->dev->core_rev == 49)
-		b43info(wl,
+		wiphy_info(hw->wiphy,
 			"BCM43602 (#1542) bss_info_changed changed=0x%llx status=%d bssid_set=%d assoc=%d mbss_slot=%d vif_match=%d\n",
 			(unsigned long long)changed, b43_status(dev),
 			conf->bssid && !is_zero_ether_addr(conf->bssid),

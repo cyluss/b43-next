@@ -2414,7 +2414,7 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 			dev->rxdiag49.rx_data++;
 			if (b43_skb_is_eapol49(skb)) {
 				dev->rxdiag49.rx_eapol++;
-				b43info(dev->wl,
+				wiphy_info(dev->wl->hw->wiphy,
 					"BCM43602 (#1542) rx eapol n=%lu len=%u fc=0x%04x flag=0x%08x\n",
 					dev->rxdiag49.rx_eapol, skb->len,
 					le16_to_cpu(fctl), status.flag);

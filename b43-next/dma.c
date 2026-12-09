@@ -2574,7 +2574,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 						d->tx_eapol_ack++;
 					else
 						d->tx_eapol_nack++;
-					b43info(dev->wl,
+					wiphy_info(dev->wl->hw->wiphy,
 						"BCM43602 (#1542) tx eapol ack=%d len=%u fc=0x%04x tries=%u rate0_idx=%d rate0_flags=0x%x cookie=0x%04x\n",
 						ack, meta->skb->len,
 						le16_to_cpu(h->frame_control),
