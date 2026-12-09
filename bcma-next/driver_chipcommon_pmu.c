@@ -269,17 +269,20 @@ static void bcmn_pmu_resources_init(struct bcmn_drv_cc *cc)
 			   bus->chipinfo.id);
 	}
 
-	bcmn_info(bus,
-		  "PMU res mask pre-write: min=0x%08x max=0x%08x (writing min=0x%08x max=0x%08x)\n",
+	bcmn_info(bus, "PMU res mask: min=0x%08x max=0x%08x%s\n",
 		  bcmn_pmu_read32(cc, BCMN_CC_PMU_MINRES_MSK),
 		  bcmn_pmu_read32(cc, BCMN_CC_PMU_MAXRES_MSK),
-		  min_msk, max_msk);
+		  (min_msk || max_msk) ? "" : " (kept, no write)");
 
-	/* Set the resource masks. */
-	if (min_msk)
+	/* Set the resource masks. A mask of 0 means: keep the chip value. */
+	if (min_msk) {
+		bcmn_info(bus, "PMU res mask: writing min=0x%08x\n", min_msk);
 		bcmn_pmu_write32(cc, BCMN_CC_PMU_MINRES_MSK, min_msk);
-	if (max_msk)
+	}
+	if (max_msk) {
+		bcmn_info(bus, "PMU res mask: writing max=0x%08x\n", max_msk);
 		bcmn_pmu_write32(cc, BCMN_CC_PMU_MAXRES_MSK, max_msk);
+	}
 
 	/*
 	 * Add some delay; allow resources to come up and settle.
