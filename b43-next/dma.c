@@ -2565,16 +2565,20 @@ static bool dma_rx_uncached(struct b43_dmaring *ring, int *slot,
 	}
 	/* The frame is read after its length, also one the retries found */
 	dma_rmb();
-	if (unlikely(len == 0))
+	if (unlikely(len == 0)) {
+		b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_LEN0);
 		goto recycle;
+	}
 	if (unlikely(len < B43_DMA_RX_MIN_FRAME_LEN)) {
 		/* No PLCP of its own: the A-MPDU run's stays valid. */
 		b43dbg(ring->dev->wl, "DMA RX: Dropping %u-byte frame\n", len);
+		b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_SHORT);
 		b43_poison_rx_buf(ring, buf);
 		return true;
 	}
 	if (unlikely(b43_rx_buf_is_poisoned(ring, buf))) {
 		b43warn(ring->dev->wl, "DMA RX: Dropping poisoned buffer.\n");
+		b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_POISON);
 		goto recycle;
 	}
 	if (unlikely(len + ring->frameoffset > ring->rx_buffersize)) {
@@ -2582,6 +2586,7 @@ static bool dma_rx_uncached(struct b43_dmaring *ring, int *slot,
 		if (unlikely(len > 2 + B43_DMA_RX_MAX_FRAME_LEN)) {
 			b43dbg(ring->dev->wl,
 			       "DMA RX: Dropping %u-byte frame\n", len);
+			b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_TOOLONG);
 			goto recycle;
 		}
 		if (!dma_rx_frame_complete(ring, *slot, current_slot, len))
@@ -2591,8 +2596,10 @@ static bool dma_rx_uncached(struct b43_dmaring *ring, int *slot,
 	}
 
 	skb = dev_alloc_skb(len + ring->frameoffset);
-	if (unlikely(!skb))
+	if (unlikely(!skb)) {
+		b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_NOMEM);
 		goto recycle;
+	}
 	memcpy(skb_put(skb, len + ring->frameoffset), buf,
 	       len + ring->frameoffset);
 	b43_poison_rx_buf(ring, buf);
@@ -2682,6 +2689,7 @@ static bool dma_rx(struct b43_dmaring *ring, int *slot, int current_slot)
 			len = le16_to_cpu(rxhdr->frame_len);
 		} while (len == 0 && i++ < 5);
 		if (unlikely(len == 0)) {
+			b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_LEN0);
 			dmaaddr = meta->dmaaddr;
 			goto drop_recycle_buffer;
 		}
@@ -2689,6 +2697,7 @@ static bool dma_rx(struct b43_dmaring *ring, int *slot, int current_slot)
 	if (unlikely(len < B43_DMA_RX_MIN_FRAME_LEN)) {
 		/* No PLCP of its own: the A-MPDU run's stays valid. */
 		b43dbg(ring->dev->wl, "DMA RX: Dropping %u-byte frame\n", len);
+		b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_SHORT);
 		b43_poison_rx_buffer(ring, skb);
 		sync_descbuffer_for_device(ring, meta->dmaaddr,
 					   ring->rx_buffersize);
@@ -2698,6 +2707,7 @@ static bool dma_rx(struct b43_dmaring *ring, int *slot, int current_slot)
 		/* Something went wrong with the DMA.
 		 * The device did not touch the buffer and did not overwrite the poison. */
 		b43warn(ring->dev->wl, "DMA RX: Dropping poisoned buffer.\n");
+		b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_POISON);
 		dmaaddr = meta->dmaaddr;
 		goto drop_recycle_buffer;
 	}
@@ -2711,6 +2721,7 @@ static bool dma_rx(struct b43_dmaring *ring, int *slot, int current_slot)
 			return true;
 		}
 		b43dbg(ring->dev->wl, "DMA RX: Dropping %u-byte frame\n", len);
+		b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_TOOLONG);
 		dmaaddr = meta->dmaaddr;
 		goto drop_recycle_buffer;
 	}
@@ -2719,6 +2730,7 @@ static bool dma_rx(struct b43_dmaring *ring, int *slot, int current_slot)
 	err = setup_rx_descbuffer(ring, desc, meta, GFP_ATOMIC);
 	if (unlikely(err)) {
 		b43warn(ring->dev->wl, "DMA RX: setup_rx_descbuffer() failed\n");
+		b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_NOMEM);
 		goto drop_recycle_buffer;
 	}
 
@@ -2751,9 +2763,17 @@ void b43_dma_rx(struct b43_dmaring *ring)
 	B43_WARN_ON(!(current_slot >= 0 && current_slot < ring->nr_slots));
 
 	slot = ring->current_slot;
+	/* BCM43602 (#1540): the runs and frames of the RX ring */
+	if (ring->dev->dev->core_rev == 49)
+		ring->dev->rxdiag49.dma_rx_calls++;
 	for (; slot != current_slot; slot = next_slot(ring, slot)) {
-		if (!dma_rx(ring, &slot, current_slot))
+		if (!dma_rx(ring, &slot, current_slot)) {
+			if (ring->dev->dev->core_rev == 49)
+				ring->dev->rxdiag49.dma_wait++;
 			break;
+		}
+		if (ring->dev->dev->core_rev == 49)
+			ring->dev->rxdiag49.desc++;
 		update_max_used_slots(ring, ++used_slots);
 	}
 	wmb();
@@ -2771,6 +2791,35 @@ void b43_dma_rx_repost(struct b43_wldev *dev)
 
 	if (!b43_using_pio_transfers(dev) && ring)
 		b43_dma_rx_give(ring, ring->current_slot);
+}
+
+/*
+ * BCM43602 (#1540): the RX ring's engine state in @buf, for the core rev 49
+ * register line: RXCTL, the state and error nibbles of RXSTATUS and
+ * RXERROR, and the slots. hw is the descriptor the engine fills next, give
+ * the last one it may fill (RXINDEX), sw the next one b43_dma_rx() reads.
+ * The slots are relative to the ring: no bus address is printed.
+ */
+int b43_dma_rx_diag49(struct b43_wldev *dev, char *buf, size_t len)
+{
+	struct b43_dmaring *ring = dev->dma.rx_ring;
+	u32 status, error, index;
+
+	if (b43_using_pio_transfers(dev) || !ring ||
+	    ring->type != B43_DMA_64BIT)
+		return scnprintf(buf, len, "rxdma=n/a");
+	status = b43_dma_read(ring, B43_DMA64_RXSTATUS);
+	error = b43_dma_read(ring, B43_DMA64_RXERROR);
+	index = b43_dma_read(ring, B43_DMA64_RXINDEX);
+	return scnprintf(buf, len,
+			 "rxctl=0x%08x rxstate=%u rxerr=%u hw_slot=%d give_slot=%u sw_slot=%d slots=%d",
+			 b43_dma_read(ring, B43_DMA64_RXCTL),
+			 (status & B43_DMA64_RXSTAT) >> 28,
+			 (error & B43_DMA64_RXERR) >> 28,
+			 ring->ops->get_current_rxslot(ring),
+			 (u32)(((index - ring->index_base) & B43_DMA64_RXSTATDPTR) /
+			       sizeof(struct b43_dmadesc64)),
+			 ring->current_slot, ring->nr_slots);
 }
 
 static void b43_dma_tx_suspend_ring(struct b43_dmaring *ring)

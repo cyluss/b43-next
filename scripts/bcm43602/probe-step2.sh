@@ -108,4 +108,15 @@ echo "kernel.log lines: $(wc -l < "$OUT/kernel.log")"
            'Oops' 'BUG' 'WARNING'; do
     printf '%-28s %s\n' "$p" "$(grep -c -e "$p" "$OUT/kernel.log" || true)"
   done
+  # BCM43602 (#1540): the RX diagnostic lines of core rev 49. The count of
+  # each kind, then the last line of each kind (status words, no address).
+  for k in 'rxdiag count' 'rxdiag drop' 'rxdiag shm' 'rxdiag regs at=start' \
+           'rxdiag regs at=stop' 'rxdiag chan'; do
+    printf '%-28s %s\n' "$k" "$(grep -c -e "BCM43602 (#1540) $k" "$OUT/kernel.log" || true)"
+  done
+  for k in 'rxdiag count' 'rxdiag drop' 'rxdiag shm' 'rxdiag regs at=start' \
+           'rxdiag regs at=stop' 'rxdiag chan'; do
+    last="$(grep -e "BCM43602 (#1540) $k" "$OUT/kernel.log" | tail -n 1 || true)"
+    echo "last ${k}: ${last#*"BCM43602 (#1540) "}"
+  done
 } | tee "$OUT/summary.txt"

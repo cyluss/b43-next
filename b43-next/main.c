@@ -2739,6 +2739,18 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 		dma_reason[i] = dev->dma_reason[i];
 		merged_dma_reason |= dma_reason[i];
 	}
+	/* BCM43602 (#1540): what the interrupts carried, see b43_rxdiag49_counts() */
+	if (dev->dev->core_rev == 49) {
+		struct b43_rxdiag49 *d = &dev->rxdiag49;
+
+		d->irqs++;
+		d->irq_reason_or |= reason;
+		d->dma0_reason_or |= dma_reason[0];
+		if (dma_reason[0] & B43_DMAIRQ_RDESC_UFLOW)
+			d->uflow++;
+		if (dma_reason[0] & (B43_DMAIRQ_RX_DONE | B43_DMAIRQ_RDESC_UFLOW))
+			d->rx_irqs++;
+	}
 
 	if (unlikely(reason & B43_IRQ_MAC_TXERR))
 		b43err(dev->wl, "MAC transmission error\n");
@@ -3827,6 +3839,155 @@ out:
 }
 
 /*
+ * BCM43602 (#1540): receive diagnostics of core rev 49. Run 12987 scanned
+ * with no TX stall and found no BSS, and its log does not say where the
+ * frames stop. These lines say it: once per second from the periodic work,
+ * and at the interface start and stop. They give the IRQ and DMA counts,
+ * each drop of the DMA path and of b43_rx() by name, the microcode's
+ * receive counters and the RX registers that our daily driver logs
+ * (bcm43602-driver c-driver/bcm43602_min/d11_dma_rx.c, rx_diag_sample()).
+ * wiphy_info(), not b43info(): b43info() is net_ratelimit()ed once the
+ * core runs, and run 12987 lost 58 and 123 lines to it. No line carries a
+ * MAC address.
+ */
+static const char * const b43_rxdiag49_names[B43_RXD49_NR] = {
+	[B43_RXD49_DMA_LEN0]		= "dma_len0",
+	[B43_RXD49_DMA_SHORT]		= "dma_short",
+	[B43_RXD49_DMA_POISON]		= "dma_poison",
+	[B43_RXD49_DMA_TOOLONG]		= "dma_toolong",
+	[B43_RXD49_DMA_NOMEM]		= "dma_nomem",
+	[B43_RXD49_AMSDU_HELD]		= "amsdu_held",
+	[B43_RXD49_HT_STD_N]		= "ht_std_n",
+	[B43_RXD49_DECERR]		= "decerr",
+	[B43_RXD49_AMSDU_PIECE]		= "amsdu_piece",
+	[B43_RXD49_SHORT]		= "short",
+	[B43_RXD49_KEYIDX]		= "keyidx",
+	[B43_RXD49_SHORT3]		= "short3",
+	[B43_RXD49_NO_HT_PLCP]		= "no_ht_plcp",
+	[B43_RXD49_BAD_RATE]		= "bad_rate",
+	[B43_RXD49_BAD_PHYTYPE]		= "bad_phytype",
+};
+
+/*
+ * The microcode's MAC statistics in SHM, base 0xE0 on this core, offsets of
+ * brcmsmac's struct macstat (d11_dma_rx.c, RXDIAG_MACSTAT_BASE_B and
+ * MACSTAT_OFF_*). rxstrt counts the PHY's receive starts: 0 there means
+ * the PHY detects nothing, whatever the MAC and DMA do.
+ */
+#define B43_RXD49_MACSTAT		0x00e0
+#define B43_RXD49_MS_RXBADFCS		0x2a
+#define B43_RXD49_MS_RXBADPLCP		0x2c
+#define B43_RXD49_MS_RXCRSGLITCH	0x2e
+#define B43_RXD49_MS_RXSTRT		0x30
+#define B43_RXD49_MS_RXMFRMOCAST	0x40
+#define B43_RXD49_MS_RXMFRMMCAST	0x4a
+#define B43_RXD49_MS_RXBEACONOBSS	0x52
+#define B43_RXD49_MS_RXF0OVFL		0x5a
+/* The RXE frame count of the FIFO that B43_BMC49_RCV_FIFO_CTL selects */
+#define B43_RXD49_RCV_FRM_CNT		0x040a
+/* B43_PHY_AC_CLASSCTL: 0x0df4 is WAITED only, 0x0df6/0x0df7 receive at 20 MHz */
+#define B43_RXD49_PHY_CLASSCTL		0x0140
+
+static u16 b43_rxdiag49_ms(struct b43_wldev *dev, u16 offset)
+{
+	return b43_shm_read16(dev, B43_SHM_SHARED, B43_RXD49_MACSTAT + offset);
+}
+
+static void b43_rxdiag49_shm(struct b43_wldev *dev, const char *at)
+{
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1540) rxdiag shm at=%s rxstrt=%u crsglitch=%u badplcp=%u badfcs=%u bcnobss=%u mfrm_ocast=%u mfrm_mcast=%u f0ovfl=%u\n",
+		   at,
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXSTRT),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXCRSGLITCH),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXBADPLCP),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXBADFCS),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXBEACONOBSS),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXMFRMOCAST),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXMFRMMCAST),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXF0OVFL));
+}
+
+/* The counts since the interface start, and the drops by name. */
+static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
+{
+	const struct b43_rxdiag49 *d = &dev->rxdiag49;
+	char buf[384];
+	unsigned int i;
+	int n = 0;
+
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1540) rxdiag count at=%s irqs=%lu rx_irqs=%lu uflow=%lu irq_or=0x%08x dma0_or=0x%08x dma_rx_calls=%lu desc=%lu dma_wait=%lu rx_calls=%lu to_mac80211=%lu fcs_flagged=%lu plcp_flagged=%lu last_len=%u last_phystat0=0x%04x last_macstat=0x%08x last_chanstat=0x%04x\n",
+		   at, d->irqs, d->rx_irqs, d->uflow, d->irq_reason_or,
+		   d->dma0_reason_or, d->dma_rx_calls, d->desc, d->dma_wait,
+		   d->rx_calls, d->to_mac80211, d->fcs_flagged,
+		   d->plcp_flagged, d->last_len, d->last_phystat0,
+		   d->last_macstat, d->last_chanstat);
+	buf[0] = '\0';
+	for (i = 0; i < B43_RXD49_NR; i++)
+		n += scnprintf(buf + n, sizeof(buf) - n, " %s=%lu",
+			       b43_rxdiag49_names[i], d->drop[i]);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1540) rxdiag drop at=%s%s\n", at, buf);
+}
+
+/*
+ * The RX registers. @classctl is the PHY classifier word, read by the
+ * caller with the MAC suspended, or negative where it could not be read.
+ * Nothing is written: the reason registers are read, not acknowledged.
+ */
+static void b43_rxdiag49_regs(struct b43_wldev *dev, const char *at,
+			      int classctl)
+{
+	char dma[160];
+	char cls[8];
+
+	b43_dma_rx_diag49(dev, dma, sizeof(dma));
+	if (classctl < 0)
+		strscpy(cls, "none", sizeof(cls));
+	else
+		scnprintf(cls, sizeof(cls), "0x%04x", classctl);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1540) rxdiag regs at=%s macctl=0x%08x rcv_fifo_ctl=0x%04x rcv_frm_cnt=%u rxq0=[0x%04x,0x%04x] rxq1=[0x%04x,0x%04x] rx_lazy=0x%08x irq_mask=0x%08x irq_reason=0x%08x dma0_mask=0x%08x dma0_reason=0x%08x classctl=%s %s\n",
+		   at,
+		   b43_read32(dev, B43_MMIO_MACCTL),
+		   b43_read16(dev, B43_BMC49_RCV_FIFO_CTL),
+		   b43_read16(dev, B43_RXD49_RCV_FRM_CNT),
+		   b43_read16(dev, B43_BMC49_RXQ0_START),
+		   b43_read16(dev, B43_BMC49_RXQ0_END),
+		   b43_read16(dev, B43_BMC49_RXQ1_START),
+		   b43_read16(dev, B43_BMC49_RXQ1_END),
+		   b43_read32(dev, B43_MMIO_RX_LAZY),
+		   b43_read32(dev, B43_MMIO_GEN_IRQ_MASK),
+		   b43_read32(dev, B43_MMIO_GEN_IRQ_REASON),
+		   b43_read32(dev, B43_MMIO_DMA0_IRQ_MASK),
+		   b43_read32(dev, B43_MMIO_DMA0_REASON),
+		   cls, dma);
+}
+
+/*
+ * One line per tuned channel, with the MAC suspended by b43_op_config().
+ * It comes before channel_calibrate(), which can release the classifier
+ * (phy_ac.c, classctl_write_peeked(dev, false)), so classctl_precal can
+ * be 0x0df4 on a good channel. The value after the release is the one of
+ * the "regs at=stop" line.
+ */
+static void b43_rxdiag49_chan(struct b43_wldev *dev)
+{
+	const struct ieee80211_channel *chan = dev->wl->hw->conf.chandef.chan;
+
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1540) rxdiag chan ch=%u freq=%u classctl_precal=0x%04x rcv_frm_cnt=%u rxstrt=%u crsglitch=%u bcnobss=%u desc=%lu to_mac80211=%lu\n",
+		   chan ? chan->hw_value : 0, chan ? chan->center_freq : 0,
+		   b43_phy_read(dev, B43_RXD49_PHY_CLASSCTL),
+		   b43_read16(dev, B43_RXD49_RCV_FRM_CNT),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXSTRT),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXCRSGLITCH),
+		   b43_rxdiag49_ms(dev, B43_RXD49_MS_RXBEACONOBSS),
+		   dev->rxdiag49.desc, dev->rxdiag49.to_mac80211);
+}
+
+/*
  * What the AC cores' stock driver writes after the band initvals, the same
  * on the agcombo (7.14) and on the MacBookAir6,1 (6.30), where it repeats
  * on every band init:
@@ -4257,6 +4418,14 @@ static void do_periodic_work(struct b43_wldev *dev)
 {
 	unsigned int ticks = b43_periodic_ticks_per_15sec(dev);
 	unsigned int state;
+
+	/* BCM43602 (#1540): at most one set of count lines per second */
+	if (dev->dev->core_rev == 49 &&
+	    time_after_eq(jiffies, dev->rxdiag49.next_print)) {
+		dev->rxdiag49.next_print = jiffies + HZ;
+		b43_rxdiag49_counts(dev, "tick");
+		b43_rxdiag49_shm(dev, "tick");
+	}
 
 	if (dev->phy.ops->pwork_1sec)
 		dev->phy.ops->pwork_1sec(dev);
@@ -5878,6 +6047,9 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 
 		if (ac && dev->cac_pending != cac_was)
 			b43_ac_cac_match_gate(dev, !dev->cac_pending);
+		/* BCM43602 (#1540): the classifier and counters per channel */
+		if (switched && dev->dev->core_rev == 49)
+			b43_rxdiag49_chan(dev);
 	}
 
 	if (changed & IEEE80211_CONF_CHANGE_RETRY_LIMITS)
@@ -6360,6 +6532,13 @@ redo:
 	ieee80211_purge_tx_queue(wl->hw, &wl->txstatus_queue);
 
 	b43_mac_suspend(dev);
+	/* BCM43602 (#1540): the totals of the run, the MAC suspended */
+	if (dev->dev->core_rev == 49) {
+		b43_rxdiag49_counts(dev, "stop");
+		b43_rxdiag49_shm(dev, "stop");
+		b43_rxdiag49_regs(dev, "stop",
+				  b43_phy_read(dev, B43_RXD49_PHY_CLASSCTL));
+	}
 	b43_leds_exit(dev);
 	b43dbg(wl, "Wireless interface stopped\n");
 
@@ -6369,9 +6548,15 @@ redo:
 /* Locking: wl->mutex */
 static int b43_wireless_core_start(struct b43_wldev *dev)
 {
+	int classctl = -1;
 	int err;
 
 	B43_WARN_ON(b43_status(dev) != B43_STAT_INITIALIZED);
+	/* BCM43602 (#1540): the counts start with the interface */
+	if (dev->dev->core_rev == 49) {
+		memset(&dev->rxdiag49, 0, sizeof(dev->rxdiag49));
+		dev->rxdiag49.next_print = jiffies;
+	}
 
 	drain_txstatus_queue(dev);
 	if (b43_bus_host_is_sdio(dev->dev)) {
@@ -6397,9 +6582,17 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 	ieee80211_wake_queues(dev->wl->hw);
 	b43_set_status(dev, B43_STAT_STARTED);
 
+	/* BCM43602 (#1540): the classifier while the MAC is still suspended */
+	if (dev->dev->core_rev == 49 && dev->mac_suspended > 0)
+		classctl = b43_phy_read(dev, B43_RXD49_PHY_CLASSCTL);
+
 	/* Start data flow (TX/RX). */
 	b43_mac_enable(dev);
 	b43_write32(dev, B43_MMIO_GEN_IRQ_MASK, dev->irq_mask);
+	if (dev->dev->core_rev == 49) {
+		b43_rxdiag49_regs(dev, "start", classctl);
+		b43_rxdiag49_shm(dev, "start");
+	}
 
 	/* Start maintenance work */
 	b43_periodic_tasks_setup(dev);

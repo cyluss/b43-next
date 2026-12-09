@@ -413,6 +413,8 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 
 void b43_dma_rx(struct b43_dmaring *ring);
 void b43_dma_rx_repost(struct b43_wldev *dev);
+/* BCM43602 (#1540): the RX ring state for the core rev 49 diagnostics */
+int b43_dma_rx_diag49(struct b43_wldev *dev, char *buf, size_t len);
 
 void b43_dma_direct_fifo_rx(struct b43_wldev *dev,
 			    unsigned int engine_index, bool enable);

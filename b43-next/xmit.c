@@ -2019,15 +2019,22 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	bool rx_5ghz;
 	bool ht = b43_ht_enabled(dev);
 	int padding, rate_idx;
+	/* BCM43602 (#1540): the reason of a drop, counted at drop: */
+	enum b43_rxdiag49_drop why = B43_RXD49_BAD_PHYTYPE;
+	bool diag49 = dev->dev->core_rev == 49;
 
+	if (diag49)
+		dev->rxdiag49.rx_calls++;
 	if (fh->rx_amsdu &&
 	    (b43_nphy_ht_enabled(dev) || dev->phy.type == B43_PHYTYPE_HT ||
 	     !fh->rx_amsdu_ht_only) &&
 	    (get_unaligned_le32(b43_rxhdr_at(rxhdr, fh->rx_mac_status)) &
 	     B43_RX_MAC_AMSDU)) {
 		skb = b43_rx_amsdu(dev, skb, &_rxhdr);
-		if (!skb)
+		if (!skb) {
+			b43_rxdiag49_drop(dev, B43_RXD49_AMSDU_HELD);
 			return;
+		}
 		rxhdr = _rxhdr;
 	}
 
@@ -2037,6 +2044,13 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	macstat = get_unaligned_le32(b43_rxhdr_at(rxhdr, fh->rx_mac_status));
 	mactime = get_unaligned_le16(b43_rxhdr_at(rxhdr, fh->rx_mac_time));
 	chanstat = get_unaligned_le16(b43_rxhdr_at(rxhdr, fh->rx_channel));
+	if (diag49) {
+		/* Status words and the length only: no address of the frame */
+		dev->rxdiag49.last_len = skb->len;
+		dev->rxdiag49.last_phystat0 = phystat0;
+		dev->rxdiag49.last_macstat = macstat;
+		dev->rxdiag49.last_chanstat = chanstat;
+	}
 
 	/* The channel field of the older microcode is (cookie << 3) | phytype,
 	 * phytype the low three bits of the PHY type it reads from PHY
@@ -2057,8 +2071,10 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	 * not seen to report it.
 	 */
 	if (b43_ht_core(dev) &&
-	    (phystat0 & B43_RX_PHYST0_FTYPE) == B43_RX_PHYST0_STD_N)
+	    (phystat0 & B43_RX_PHYST0_FTYPE) == B43_RX_PHYST0_STD_N) {
+		why = B43_RXD49_HT_STD_N;
 		goto drop;
+	}
 	if (ht && !(phystat0 & B43_RX_PHYST0_PRE_N))
 		dev->rx_ht_valid = false;
 
@@ -2093,8 +2109,10 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	 * notes/50). Those go up, for mac80211 to decrypt or take as they are.
 	 */
 	if ((macstat & B43_RX_MAC_DECERR) &&
-	    (dev->phy.type != B43_PHYTYPE_AC || (macstat & B43_RX_MAC_DEC)))
+	    (dev->phy.type != B43_PHYTYPE_AC || (macstat & B43_RX_MAC_DEC))) {
+		why = B43_RXD49_DECERR;
 		goto drop;
+	}
 	/*
 	 * A piece of an A-MSDU on another core is not a complete MPDU: the one
 	 * seen had an intact 802.11 header and unrelated data from the QoS
@@ -2102,13 +2120,16 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	 * every later frame of that TID as a replay. Drop it, as brcmsmac
 	 * does; the AC's and the BCM43227's are put together above.
 	 */
-	if (unlikely(macstat & B43_RX_MAC_AMSDU))
+	if (unlikely(macstat & B43_RX_MAC_AMSDU)) {
+		why = B43_RXD49_AMSDU_PIECE;
 		goto drop;
+	}
 
 	/* Skip PLCP and padding */
 	padding = (macstat & B43_RX_MAC_PADDING) ? 2 : 0;
 	if (unlikely(skb->len < B43_DMA_RX_MIN_FRAME_LEN + padding)) {
 		b43dbg(dev->wl, "RX: Packet size underrun\n");
+		why = B43_RXD49_SHORT;
 		goto drop;
 	}
 	plcp = (struct b43_plcp_hdr6 *)(skb->data + padding);
@@ -2132,14 +2153,17 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		 * header in the clear. Elsewhere such an index stays an error.
 		 */
 		if (B43_WARN_ON(keyidx >= ARRAY_SIZE(dev->key) &&
-				!dev->phy.nphy_ht))
+				!dev->phy.nphy_ht)) {
+			why = B43_RXD49_KEYIDX;
 			goto drop;
+		}
 		if (keyidx >= ARRAY_SIZE(dev->key) ||
 		    dev->key[keyidx].algorithm != B43_SEC_ALGO_NONE) {
 			wlhdr_len = ieee80211_hdrlen(fctl);
 			if (unlikely(skb->len < (wlhdr_len + 3))) {
 				b43dbg(dev->wl,
 				       "RX: Packet size underrun (3)\n");
+				why = B43_RXD49_SHORT3;
 				goto drop;
 			}
 			status.flag |= RX_FLAG_DECRYPTED;
@@ -2224,8 +2248,10 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	} else if (ht && (phystat0 & B43_RX_PHYST0_PRE_N)) {
 		/* Type 2 is HT, not a legacy CCK rate code. A
 		 * failed HT-SIG cannot provide trustworthy MCS metadata. */
-		if (!ht_plcp)
+		if (!ht_plcp) {
+			why = B43_RXD49_NO_HT_PLCP;
 			goto drop;
+		}
 		if (!(macstat & B43_RX_MAC_RXST_VALID))
 			status.flag |= RX_FLAG_NO_SIGNAL_VAL;
 		status.enc_flags &= ~RX_ENC_FLAG_SHORTPRE;
@@ -2239,8 +2265,10 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		/* PLCP seems to be corrupted.
 		 * Drop the frame, if we are not interested in corrupted frames. */
 		if (!(dev->wl->filter_flags & FIF_PLCPFAIL) ||
-		    !(status.flag & RX_FLAG_FAILED_PLCP_CRC))
+		    !(status.flag & RX_FLAG_FAILED_PLCP_CRC)) {
+			why = B43_RXD49_BAD_RATE;
 			goto drop;
+		}
 	}
 	status.rate_idx = rate_idx;
 	status.antenna = !!(phystat0 & B43_RX_PHYST0_ANT);
@@ -2303,18 +2331,27 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		break;
 	default:
 		B43_WARN_ON(1);
+		why = B43_RXD49_BAD_PHYTYPE;
 		goto drop;
 	}
 
 	memcpy(IEEE80211_SKB_RXCB(skb), &status, sizeof(status));
 	/* Delivered by b43_rx_deliver(), outside wl->mutex. */
 	skb_queue_tail(&dev->wl->rx_queue, skb);
+	if (diag49) {
+		dev->rxdiag49.to_mac80211++;
+		if (status.flag & RX_FLAG_FAILED_FCS_CRC)
+			dev->rxdiag49.fcs_flagged++;
+		if (status.flag & RX_FLAG_FAILED_PLCP_CRC)
+			dev->rxdiag49.plcp_flagged++;
+	}
 
 #if B43_DEBUG
 	dev->rx_count++;
 #endif
 	return;
 drop:
+	b43_rxdiag49_drop(dev, why);
 	if (!ht_plcp)
 		dev->rx_ht_valid = false;
 	dev_kfree_skb_any(skb);
