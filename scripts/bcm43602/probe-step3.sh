@@ -1,23 +1,20 @@
 #!/bin/bash
 # BCM43602 (#1542) step 3: load b43-next.ko on the MacBook card with TX on, scan
-# once, associate with the home AP the way the daily driver's host does, ping
-# the gateway, keep the kernel log, and give the card back to the daily driver.
+# once, associate with the z83-arch test AP, ping the AP, keep the kernel log,
+# and give the card back to the daily driver.
 #
 # Usage (root, on the MacBook, from the top of the fork):
 #   scripts/bcm43602/probe-step3.sh KO_PATH
 # Writes kernel.log, summary.txt and cleanup.log into $AJOB_OUT (or ./probe-out).
 #
-# The home AP: the daily driver's host has no named profile in its tools.
-# NetworkManager connects the daily interface (wlp3s0, bcm43602-driver
-# tools/daily_driver.py IFACE) with an autoconnect profile, and
-# tools/lib_dut_daily_recovery.py reads it as GENERAL.CON-UUID of that device.
-# This script reads the same UUID before the daily driver stops and brings that
-# profile up on the b43-next interface. The secrets stay in NetworkManager.
+# The test AP (#1547, user 2026-12-09): z83-arch, started by bcm43602-driver
+# tools/set_lab_testap.py with a new passphrase at each start. The station file
+# is written from the running AP at each probe (see AP_HOST below), and
+# wpa_supplicant joins with it. The MacBook Wi-Fi does not join the home AP.
 #
-# Written out: counts, the association state, the frequency in MHz and the
-# ping counts only. No password, SSID, BSSID, MAC address or profile name is
-# printed or written (the profile is "home" in summary.txt). nmcli output is
-# dropped, as it can name the profile. MAC addresses in kernel.log are masked.
+# Written out: counts, the association state, the frequency in MHz, the ping
+# counts and the iperf3 rates only. No password, SSID, BSSID or MAC address is
+# printed or written. MAC addresses in kernel.log are masked.
 # Needs in /lib/firmware/bcm43602_min the files of our daily driver:
 # bmc_params_corerev49.bin, txgain_epa_5g_2069rev7.bin, femtable_femctrl2_2069rev7.bin.
 # Pass: see summary.txt. The script exit code is the cleanup result, not the probe result.
@@ -32,15 +29,26 @@ DAILY_IFACE=wlp3s0
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$OUT"
 
-PROFILE_UUID=""
 IFACE=""
-NM_UP=no
-TEST_UUID=""
-TEST_NAME=b43next-1542-test
-IFNAME_CHANGED=no
-ORIG_IFNAME=""
+# #1547: the test AP (user 2026-12-09: the DUT test AP is z83-arch; the MacBook
+# Wi-Fi is off the home AP). bcm43602-driver tools/set_lab_testap.py runs it:
+# a new random passphrase at each `up`, AP 192.168.77.1/24, iperf3 on 8000.
+# tools/new_lab_testap_station_conf.py writes the station file (mode 600) from
+# the running AP over ssh. The passphrase is never printed.
+BCM_REPO=/home/kang/repos/bcm43602-driver
+AP_HOST=root@z83-arch
+AP_TOOL=/root/set_lab_testap.py
+AP_ADDR=192.168.77.1
+IPERF_PORT=8000
+# bcm43602-driver run_tx.py #1274/#1439: a fixed address in place of DHCP,
+# the last host of the AP net. No default route is added: the wired link
+# keeps the MacBook's internet.
+STA_ADDR=192.168.77.254/24
+STA_CONF=/dev/shm/testap-dut.conf
+WPA_PID=/run/b43next-1547-wpa.pid
+STA_DEV=""
 
-# Run nmcli, drop its output (it can name the profile), return its exit code.
+# Run nmcli, drop its output, return its exit code.
 nm_quiet() {
   local out rc=0
   out="$(nmcli "$@" 2>&1)" || rc=$?
@@ -48,28 +56,39 @@ nm_quiet() {
   return "$rc"
 }
 
-# The UUID of the connection on device $1, empty when none.
-nm_dev_uuid() {
-  local u
-  u="$(nmcli -g GENERAL.CON-UUID device show "$1" 2>&1 || true)"
-  if printf '%s\n' "$u" | grep -q -x -E '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'; then
-    printf '%s\n' "$u"
-  fi
+# Join the test AP on interface $1 with wpa_supplicant and the station file,
+# set STA_ADDR. Returns 0 when associated. Output: counts and states only.
+sta_join() {
+  local dev="$1" i
+  nm_quiet device set "$dev" managed no || true
+  ip link set "$dev" up 2>&1 || echo "ip link up $dev failed"
+  rm -f "$WPA_PID"
+  wpa_supplicant -B -q -i "$dev" -c "$STA_CONF" -P "$WPA_PID" > /dev/null 2>&1 || {
+    echo "wpa_supplicant start on $dev failed"; return 1; }
+  STA_DEV="$dev"
+  for i in $(seq 1 30); do
+    if iw dev "$dev" link 2>&1 | grep -q '^Connected to'; then break; fi
+    sleep 1
+  done
+  ip addr add "$STA_ADDR" dev "$dev" 2>&1 || true
+  iw dev "$dev" link 2>&1 | grep -q '^Connected to'
 }
 
-# Leave the home profile and the b43-next interface to NetworkManager's
-# defaults again, then give the card back. Safe to run more than once.
+# Leave the test AP on the interface STA_DEV. Safe to run more than once.
+sta_leave() {
+  if [ -n "$STA_DEV" ]; then
+    if [ -s "$WPA_PID" ]; then kill "$(cat "$WPA_PID")" 2>&1 || true; fi
+    sleep 1
+    ip addr flush dev "$STA_DEV" 2>&1 || true
+    ip link set "$STA_DEV" down 2>&1 || true
+    STA_DEV=""
+  fi
+  rm -f "$WPA_PID"
+}
+
+# Leave the test AP, then give the card back. Safe to run more than once.
 step3_cleanup() {
-  if [ "$NM_UP" = yes ]; then
-    nm_quiet --wait 15 connection down "$TEST_UUID" || echo "cleanup: connection down failed"
-    NM_UP=no
-  fi
-  # The in-memory interface binding of the profile (#1542): put it back.
-  if [ "$IFNAME_CHANGED" = yes ]; then
-    nm_quiet connection modify --temporary "$PROFILE_UUID" connection.interface-name "$ORIG_IFNAME" \
-      || echo "cleanup: interface binding restore failed"
-    IFNAME_CHANGED=no
-  fi
+  sta_leave
   if [ -n "$IFACE" ] && [ -e "/sys/class/net/$IFACE" ]; then
     nm_quiet device set "$IFACE" managed no || true
   fi
@@ -110,42 +129,54 @@ for f in bmc_params_corerev49.bin txgain_epa_5g_2069rev7.bin femtable_femctrl2_2
   fi
 done
 
-# 3. The home profile: the Wi-Fi connection the daily interface has now (UUID only).
-PROFILE_UUID="$(nm_dev_uuid "$DAILY_IFACE")"
+# 3. The station file from the running test AP (the passphrase changes at
+#    each AP start, so it is read at each probe).
 PROFILE=none
-if [ -n "$PROFILE_UUID" ]; then
-  PTYPE="$(nmcli -g connection.type connection show "$PROFILE_UUID" 2>&1 || true)"
-  if [ "$PTYPE" = 802-11-wireless ]; then PROFILE=home; else PROFILE_UUID=""; fi
-  unset PTYPE
+STA_MSG="$(python3 "$BCM_REPO/tools/new_lab_testap_station_conf.py" --host "$AP_HOST" \
+  --setup-tool "$AP_TOOL" --out "$STA_CONF" 2>&1)" && PROFILE=testap
+echo "station file: $PROFILE ($(printf '%s\n' "$STA_MSG" | tail -n 1))"
+unset STA_MSG
+if [ "$PROFILE" = testap ]; then
+  echo "station file freq_list: $(sed -n 's/^freq_list=//p' "$STA_CONF")"
 fi
-echo "profile: $PROFILE"
-# A test copy left by an earlier run that did not finish (#1542).
-nm_quiet connection delete id "$TEST_NAME" || true
 
 # 3b. PROBE_SPEED=1 (#1546): download speed with the daily driver first, as
-#     the baseline of the same session. Method of the daily runs (-tput-25):
-#     tools/net/router_throughput.py, 25 s from the home router's web server,
-#     bound to the interface. Three tests per driver. Value: mbps_mean (MB/s).
-TPUT=/home/kang/repos/bcm43602-driver/tools/net/router_throughput.py
+#     the baseline of the same session. iperf3 -R from the test AP's server
+#     (the earlier home-router download is not reachable from this AP), 20 s,
+#     bound to the station address. Three tests per driver. Value: the
+#     receiver MB/s of each test.
 SPEED_LINES="$OUT/speed.txt"
 : > "$SPEED_LINES"
 speed_run() {
   local dev="$1" who="$2" i rc f
   for i in 1 2 3; do
-    f="$OUT/tput-$who-$i.jsonl"
+    f="$OUT/iperf-$who-$i.txt"
     rc=0
-    # ajob 13018: the router's file is now 6183837 bytes (was 6037948).
-    timeout 60 python3 -I "$TPUT" --duration 25 --expect-bytes 6183837 --bind-dev "$dev" --iface "$who" > "$f" 2>&1 || rc=$?
-    printf '%s\n' "$who $i rc=$rc $(grep -o -e '"mbps_mean": [0-9.]*' -e '"verdict": "[A-Z]*"' -e '"iface_is_wireless": [a-z]*' "$f" | tr '\n' ' ')" \
+    timeout 40 iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -R -t 20 -f M > "$f" 2>&1 || rc=$?
+    printf '%s\n' "$who $i rc=$rc $(grep -e 'receiver' "$f" | grep -o -e '[0-9.]* MBytes/sec' | tail -n 1)" \
       | tee -a "$SPEED_LINES"
   done
 }
+# The ping of the AP address on the station interface.
+PING_TX=0
+PING_RX=0
+ping_ap() {
+  local dev="$1" p
+  p="$(ping -n -q -c 5 -W 2 -I "$dev" "$AP_ADDR" 2>&1 || true)"
+  PING_TX="$(printf '%s\n' "$p" | sed -n 's/^\([0-9]*\) packets transmitted.*/\1/p')"
+  PING_RX="$(printf '%s\n' "$p" | sed -n 's/.* \([0-9]*\) received.*/\1/p')"
+  [ -n "$PING_TX" ] || PING_TX=0
+  [ -n "$PING_RX" ] || PING_RX=0
+}
 if [ "${PROBE_SPEED:-0}" = 1 ]; then
-  if [ -n "$PROFILE_UUID" ]; then
+  if [ "$PROFILE" = testap ] && sta_join "$DAILY_IFACE"; then
+    ping_ap "$DAILY_IFACE"
+    echo "daily ping transmitted: $PING_TX, received: $PING_RX" | tee -a "$SPEED_LINES"
     speed_run "$DAILY_IFACE" daily
   else
-    echo "daily speed: no home profile on $DAILY_IFACE" | tee -a "$SPEED_LINES"
+    echo "daily speed: no join on $DAILY_IFACE (station file: $PROFILE)" | tee -a "$SPEED_LINES"
   fi
+  sta_leave
 fi
 
 # 4. Daily driver out. Its ExecStopPost gives the card to brcmfmac.
@@ -202,7 +233,7 @@ ASSOC=no
 FREQ=none
 PING_TX=0
 PING_RX=0
-NM_RC=n/a
+JOIN_RC=n/a
 if [ -n "$IFACE" ]; then
   # 6. One scan with NetworkManager off the interface (as step 2). With TX on
   #    mac80211 probes actively on the 5 GHz channels without radar duty.
@@ -215,29 +246,12 @@ if [ -n "$IFACE" ]; then
   unset SCAN
   echo "scan bss count: $BSS_COUNT"
 
-  # 7. Associate: the home profile on the b43-next interface.
-  if [ -n "$PROFILE_UUID" ]; then
-    nm_quiet device set "$IFACE" managed yes || true
-    sleep 2
-    # ajob 12999: the home profile binds to the daily interface name, so
-    # NetworkManager refuses it on another interface. ajob 13000: an
-    # in-memory copy (clone) joins but has no secrets (no-secrets). So bind
-    # the home profile itself to the b43-next interface in memory only
-    # (--temporary: the file on disk does not change), and put the old
-    # interface name back after the test and in the cleanup.
-    NM_RC=0
-    echo "profile channel: $(nmcli -g 802-11-wireless.channel connection show "$PROFILE_UUID" 2>&1 | head -n 1)"
-    ORIG_IFNAME="$(nmcli -g connection.interface-name connection show "$PROFILE_UUID" 2>&1 | head -n 1 || true)"
-    if nm_quiet connection modify --temporary "$PROFILE_UUID" connection.interface-name "$IFACE"; then
-      IFNAME_CHANGED=yes
-      TEST_UUID="$PROFILE_UUID"
-      NM_UP=yes
-      nm_quiet --wait 45 connection up "$PROFILE_UUID" ifname "$IFACE" || NM_RC=$?
-    else
-      echo "interface binding of the profile: failed"
-      NM_RC=bind-failed
-    fi
-    echo "nmcli connection up exit: $NM_RC"
+  # 7. Associate: the test AP's station file on the b43-next interface
+  #    (wpa_supplicant, as the bcm43602-driver hardware runs do).
+  if [ "$PROFILE" = testap ]; then
+    JOIN_RC=0
+    sta_join "$IFACE" || JOIN_RC=$?
+    echo "station join exit: $JOIN_RC"
     LINK="$(iw dev "$IFACE" link 2>&1 || true)"
     if printf '%s\n' "$LINK" | grep -q '^Connected to'; then ASSOC=yes; fi
     FREQ="$(printf '%s\n' "$LINK" | sed -n 's/^[[:space:]]*freq: \([0-9]*\).*/\1/p' | head -n 1)"
@@ -245,19 +259,8 @@ if [ -n "$IFACE" ]; then
     unset LINK
     echo "associated: $ASSOC, freq: $FREQ"
 
-    # 8. Ping the gateway of the default route on the interface.
-    GW="$(ip -4 route show default dev "$IFACE" 2>&1 | awk '$1 == "default" && $2 == "via" {print $3; exit}')"
-    if [ -n "$GW" ]; then
-      PING="$(ping -n -q -c 5 -W 2 -I "$IFACE" "$GW" 2>&1 || true)"
-      PING_TX="$(printf '%s\n' "$PING" | sed -n 's/^\([0-9]*\) packets transmitted.*/\1/p')"
-      PING_RX="$(printf '%s\n' "$PING" | sed -n 's/.* \([0-9]*\) received.*/\1/p')"
-      [ -n "$PING_TX" ] || PING_TX=0
-      [ -n "$PING_RX" ] || PING_RX=0
-      unset PING
-    else
-      echo "no default route on $IFACE"
-    fi
-    unset GW
+    # 8. Ping the test AP's address.
+    ping_ap "$IFACE"
     echo "ping transmitted: $PING_TX, received: $PING_RX"
 
     # 8b. PROBE_SPEED=1 (#1546): the same download test on the fork.
@@ -268,18 +271,8 @@ if [ -n "$IFACE" ]; then
       echo "power_save after: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
     fi
 
-    # 9. Back to the defaults before the cleanup: profile down, unmanaged.
-    if [ "$NM_UP" = yes ]; then
-      nm_quiet --wait 15 connection down "$TEST_UUID" || echo "connection down failed"
-    fi
-    NM_UP=no
-    if [ "$IFNAME_CHANGED" = yes ]; then
-      nm_quiet connection modify --temporary "$PROFILE_UUID" connection.interface-name "$ORIG_IFNAME" \
-        || echo "interface binding restore failed"
-      IFNAME_CHANGED=no
-    fi
-    TEST_UUID=""
-    nm_quiet device set "$IFACE" managed no || true
+    # 9. Leave the test AP before the cleanup.
+    sta_leave
   fi
   ip link set "$IFACE" down 2>&1 || true
 fi
@@ -310,13 +303,6 @@ for p in 'authenticate with' 'send auth to' 'direct probe to' 'aborting authenti
          'authenticated' 'associate with' 'associated' 'deauthenticating' 'RX AssocResp'; do
   printf '%-32s %s\n' "kernel: $p" "$(grep -c -e "$p" "$OUT/kernel.log" || true)" >> "$JOIN_COUNTS"
 done
-# The profile binds to an interface name or a MAC? Say only set or empty.
-for f in connection.interface-name 802-11-wireless.mac-address 802-11-wireless.band 802-11-wireless.channel; do
-  v="$(nmcli -g "$f" connection show "$PROFILE_UUID" 2>&1 || true)"
-  if [ -n "$v" ]; then s=set; else s=empty; fi
-  printf '%-32s %s\n' "profile $f" "$s" >> "$JOIN_COUNTS"
-  unset v
-done
 printf '%-32s %s\n' "nm wifi backend" "$(systemctl is-active iwd 2>&1 | head -n 1)/iwd $(systemctl is-active wpa_supplicant 2>&1 | head -n 1)/wpa" >> "$JOIN_COUNTS"
 cat "$JOIN_COUNTS"
 
@@ -325,7 +311,7 @@ cat "$JOIN_COUNTS"
   echo "profile                      $PROFILE"
   echo "iface_up                     $IS_UP"
   echo "scan_bss_count               $BSS_COUNT"
-  echo "nmcli_up_exit                $NM_RC"
+  echo "station_join_exit            $JOIN_RC"
   echo "associated                   $ASSOC"
   echo "freq_mhz                     $FREQ"
   echo "ping_transmitted             $PING_TX"
