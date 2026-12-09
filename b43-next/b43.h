@@ -987,6 +987,8 @@ struct b43_rxdiag49 {
 	unsigned long legacy_rate_guess; /* legacy frames given the lowest rate (#1540) */
 	/* #1542: data and EAPOL frames, RX given to mac80211 and TX status */
 	unsigned long rx_data, rx_eapol;
+	/* #1542: unicast frames to our address, and those with the retry bit */
+	unsigned long rx_mgmt_me, rx_mgmt_me_retry, rx_data_me, rx_data_me_retry;
 	unsigned long tx_mgmt_ack, tx_mgmt_nack;
 	unsigned long tx_data_ack, tx_data_nack;
 	unsigned long tx_eapol_ack, tx_eapol_nack;

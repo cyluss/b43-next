@@ -2410,6 +2410,20 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 				plcp->raw, status.band, status.freq,
 				status.signal, status.flag);
 		dev->rxdiag49.to_mac80211++;
+		/* #1542: unicast to our address; the retry bit tells
+		 * whether the sender got our ACK for an earlier copy. */
+		if (skb->len >= 10 &&
+		    ether_addr_equal(wlhdr->addr1, dev->wl->mac_addr)) {
+			bool retry = ieee80211_has_retry(fctl);
+
+			if (ieee80211_is_mgmt(fctl)) {
+				dev->rxdiag49.rx_mgmt_me++;
+				dev->rxdiag49.rx_mgmt_me_retry += retry;
+			} else if (ieee80211_is_data(fctl)) {
+				dev->rxdiag49.rx_data_me++;
+				dev->rxdiag49.rx_data_me_retry += retry;
+			}
+		}
 		if (ieee80211_is_data(fctl)) {
 			dev->rxdiag49.rx_data++;
 			if (b43_skb_is_eapol49(skb)) {

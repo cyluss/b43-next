@@ -3975,6 +3975,10 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   at, d->rx_data, d->rx_eapol, d->tx_mgmt_ack, d->tx_mgmt_nack,
 		   d->tx_data_ack, d->tx_data_nack, d->tx_eapol_ack,
 		   d->tx_eapol_nack);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#1542) rx to_me at=%s mgmt=%lu mgmt_retry=%lu data=%lu data_retry=%lu\n",
+		   at, d->rx_mgmt_me, d->rx_mgmt_me_retry, d->rx_data_me,
+		   d->rx_data_me_retry);
 	buf[0] = '\0';
 	for (i = 0; i < B43_RXD49_NR; i++)
 		n += scnprintf(buf + n, sizeof(buf) - n, " %s=%lu",
