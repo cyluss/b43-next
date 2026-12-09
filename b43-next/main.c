@@ -132,14 +132,15 @@ module_param_named(bcm43602_legacy, modparam_bcm43602_legacy, bool, 0444);
 MODULE_PARM_DESC(bcm43602_legacy, "BCM43602 (core rev 49) diagnostic: announce no HT and no VHT (default off)");
 
 /*
- * BCM43602 (#1542) diagnostic: MACCTL PROMISC on core rev 49, so the
- * microcode's address filter keeps every frame. ajob 13010 without HT and
- * VHT still got no EAPOL frame from the AP. mac80211 drops the frames of
- * other stations itself.
+ * BCM43602 (#1547) diagnostic: announce HT but no VHT on core rev 49. Ajob
+ * 13031: in VHT mode the AP sends A-MSDUs (pieces of up to 3098 bytes, which
+ * b43_rx_amsdu() joins) and RX stops 10-17 s into a download. The daily
+ * driver gets no frame above 1560 bytes. HT without HT_CAP_MAX_AMSDU and
+ * without SUPPORTS_AMSDU_IN_AMPDU asks for no A-MSDU in an A-MPDU.
  */
-static bool modparam_bcm43602_promisc;
-module_param_named(bcm43602_promisc, modparam_bcm43602_promisc, bool, 0444);
-MODULE_PARM_DESC(bcm43602_promisc, "BCM43602 (core rev 49) diagnostic: MACCTL PROMISC on (default off)");
+static bool modparam_bcm43602_vht = true;
+module_param_named(bcm43602_vht, modparam_bcm43602_vht, bool, 0444);
+MODULE_PARM_DESC(bcm43602_vht, "BCM43602 (core rev 49) diagnostic: announce VHT (default on)");
 
 static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
 {
@@ -3408,9 +3409,6 @@ static void b43_adjust_opmode(struct b43_wldev *dev)
 	 * doesn't work properly, so always run promisc in filter
 	 * it in software. */
 	if (dev->dev->core_rev <= 4)
-		ctl |= B43_MACCTL_PROMISC;
-	/* BCM43602 (#1542) diagnostic, see modparam_bcm43602_promisc. */
-	if (dev->dev->core_rev == 49 && modparam_bcm43602_promisc)
 		ctl |= B43_MACCTL_PROMISC;
 
 	b43_macctl_write(dev, ctl);
@@ -8277,6 +8275,11 @@ static void b43_ac_set_ht_vht_cap(struct b43_wldev *dev,
 	/* BCM43602 (#1542) diagnostic, see modparam_bcm43602_legacy. */
 	if (dev->dev->core_rev == 49 && modparam_bcm43602_legacy) {
 		memset(ht, 0, sizeof(*ht));
+		memset(vht, 0, sizeof(*vht));
+		return;
+	}
+	/* BCM43602 (#1547) diagnostic, see modparam_bcm43602_vht. */
+	if (dev->dev->core_rev == 49 && !modparam_bcm43602_vht) {
 		memset(vht, 0, sizeof(*vht));
 		return;
 	}

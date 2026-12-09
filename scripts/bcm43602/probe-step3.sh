@@ -177,17 +177,18 @@ echo "$MARK" > /dev/kmsg
 modprobe mac80211
 modprobe cordic 2>&1 || true
 # PROBE_LEGACY=1 adds bcm43602_legacy=1 (no HT and no VHT announced, #1542).
-# PROBE_PROMISC=1 adds bcm43602_promisc=1 (MACCTL PROMISC on, #1542).
+# PROBE_EXTRA_ARGS (#1547, run-grid.sh): more module arguments, split on spaces.
 MODARGS=(fwpostfix=-1539 verbose=3 bcm43602_tx=1)
 if [ "${PROBE_LEGACY:-0}" = 1 ]; then
   MODARGS+=(bcm43602_legacy=1)
 fi
-if [ "${PROBE_PROMISC:-0}" = 1 ]; then
-  MODARGS+=(bcm43602_promisc=1)
+if [ -n "${PROBE_EXTRA_ARGS:-}" ]; then
+  read -r -a EXTRA <<< "$PROBE_EXTRA_ARGS"
+  MODARGS+=("${EXTRA[@]}")
 fi
 echo "${MODARGS[*]}" > "$OUT/module_args.txt"
 insmod "$KO" "${MODARGS[@]}"
-for p in bcm43602_legacy bcm43602_promisc; do
+for p in bcm43602_legacy bcm43602_vht; do
   if [ -r "/sys/module/b43_next/parameters/$p" ]; then
     echo "$p=$(cat "/sys/module/b43_next/parameters/$p")" >> "$OUT/module_args.txt"
   fi
