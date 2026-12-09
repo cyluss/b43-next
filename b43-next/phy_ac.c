@@ -1781,8 +1781,9 @@ void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev)
 	for_each_set_bit(c, &ac->coremask, ac->num_cores)
 		back |= (u32)(b43_phy_read(dev, 0x0643 + c * 0x0200) & 0xff)
 			<< (8 * c);
-	b43info(dev->wl, "BCM43602 (#1548) txpwr_idx 0x%06x, read back 0x%06x\n",
-		v, back);
+	/* Not b43info: it is rate limited and dropped this line in a busy log. */
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#2) txpwr_idx 0x%06x, read back 0x%06x\n", v, back);
 }
 
 /*
