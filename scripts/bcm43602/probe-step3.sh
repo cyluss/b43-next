@@ -131,8 +131,13 @@ done
 
 # 3. The station file from the running test AP (the passphrase changes at
 #    each AP start, so it is read at each probe).
+#    ajob 13057: run as root, ssh to the AP gave rc 255. The ssh key and host
+#    alias belong to the user who owns the bcm43602-driver checkout, so the
+#    station file is written as that user (wpa_supplicant as root reads it).
 PROFILE=none
-STA_MSG="$(python3 "$BCM_REPO/tools/new_lab_testap_station_conf.py" --host "$AP_HOST" \
+STA_USER="$(stat -c %U "$BCM_REPO")"
+echo "station file user: $STA_USER"
+STA_MSG="$(runuser -u "$STA_USER" -- python3 "$BCM_REPO/tools/new_lab_testap_station_conf.py" --host "$AP_HOST" \
   --setup-tool "$AP_TOOL" --out "$STA_CONF" 2>&1)" && PROFILE=testap
 echo "station file: $PROFILE ($(printf '%s\n' "$STA_MSG" | tail -n 1))"
 unset STA_MSG
