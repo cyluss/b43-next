@@ -28,9 +28,18 @@ ls -l "$FWDIR"
 
 # 2. Daily driver out. Its ExecStopPost gives the card to brcmfmac.
 systemctl stop "$DAILY"
-modprobe -r brcmfmac_wcc brcmfmac || true
+# brcmfmac was just loaded by the unit stop and its probe can still hold it
+# (bcm43602-driver #935): retry for up to 10 s, as the daily unit does.
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if modprobe -r brcmfmac_wcc brcmfmac 2>&1; then break; fi
+  sleep 1
+done
 sleep 1
-echo "card driver before load: $(basename "$(readlink -f /sys/bus/pci/devices/0000:03:00.0/driver 2>&1)" 2>&1)"
+if [ -e /sys/bus/pci/devices/0000:03:00.0/driver ]; then
+  echo "card still bound to $(basename "$(readlink -f /sys/bus/pci/devices/0000:03:00.0/driver)"); stop" >&2
+  exit 1
+fi
+echo "card driver before load: none"
 
 # 3. Load. The PCI table has 0x43ba, so the bridge binds the free card at load time.
 MARK="b43next-1539-probe-$(date +%s)"
