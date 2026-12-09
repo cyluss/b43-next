@@ -1887,7 +1887,10 @@ void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev)
  * associated, one line per wired core with the TX power control registers
  * 0x?643, 0x?644, 0x?645 bits 9:0 (idle TSSI), 0x?646 bits 7:0 (target),
  * 0x?649 and 0x?64a bits 6:0 (index), from the periodic work, which holds
- * wl->mutex and may sleep. 0 = off (default).
+ * wl->mutex and may sleep. Before the core lines, one line with the common
+ * registers 0x0070, 0x0071, 0x0072. Even ticks read the cores in order
+ * 0, 1, 2 and odd ticks 2, 1, 0; every line names the order. 0 = off
+ * (default).
  */
 static int b43_modparam_bcm43602_txpwr_field;
 module_param_named(bcm43602_txpwr_field, b43_modparam_bcm43602_txpwr_field,
@@ -1920,6 +1923,7 @@ void b43_phy_ac_bcm43602_assoc(struct b43_wldev *dev)
 		return;
 	clear_bit(0, &ac->bcm43602_field_logged);
 	ac->bcm43602_loopmon_next = jiffies;
+	ac->bcm43602_loopmon_tick = 0;
 }
 
 /* Called on every periodic work tick while associated. */
@@ -1927,13 +1931,37 @@ void b43_phy_ac_bcm43602_loopmon(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	int s = b43_modparam_bcm43602_loopmon_s;
-	unsigned int core;
+	char order[B43_PHY_AC_MAX_CORES + 1];
+	unsigned int i, cores, n = 0;
+	u16 r070, r071, r072;
+	bool odd;
 
 	if (dev->dev->core_rev != 49 || s <= 0 ||
 	    time_before(jiffies, ac->bcm43602_loopmon_next))
 		return;
 	ac->bcm43602_loopmon_next = jiffies + (unsigned long)s * HZ;
-	for_each_set_bit(core, &ac->coremask, ac->num_cores) {
+	/*
+	 * #2: 0x?649/0x?64a may be one shared register read three times. The
+	 * core order alternates per tick (even 0,1,2, odd 2,1,0), so a value
+	 * that follows the read time and not the core shows up as a swap.
+	 */
+	odd = ac->bcm43602_loopmon_tick++ & 1;
+	cores = min_t(unsigned int, ac->num_cores, B43_PHY_AC_MAX_CORES);
+	for (i = 0; i < cores; i++) {
+		unsigned int c = odd ? cores - 1 - i : i;
+
+		if (test_bit(c, &ac->coremask))
+			order[n++] = '0' + c;
+	}
+	order[n] = '\0';
+	r070 = b43_phy_read(dev, 0x0070);
+	r071 = b43_phy_read(dev, 0x0071);
+	r072 = b43_phy_read(dev, 0x0072);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "b43-phy-ac: loopmon ch %u common: 070 0x%04x 071 0x%04x 072 0x%04x order %s\n",
+		   ac->cal_channel, r070, r071, r072, order);
+	for (i = 0; i < n; i++) {
+		unsigned int core = order[i] - '0';
 		u16 base = core * 0x0200;
 		u16 r643 = b43_phy_read(dev, 0x0643 + base);
 		u16 r644 = b43_phy_read(dev, 0x0644 + base);
@@ -1943,10 +1971,10 @@ void b43_phy_ac_bcm43602_loopmon(struct b43_wldev *dev)
 		u16 r64a = b43_phy_read(dev, 0x064a + base);
 
 		wiphy_info(dev->wl->hw->wiphy,
-			   "b43-phy-ac: loopmon ch %u core %u: 643 0x%04x 644 0x%04x 645 0x%04x (0x%03x) 646 0x%04x (0x%02x) 649 0x%04x 64a 0x%04x (0x%02x)\n",
+			   "b43-phy-ac: loopmon ch %u core %u: 643 0x%04x 644 0x%04x 645 0x%04x (0x%03x) 646 0x%04x (0x%02x) 649 0x%04x 64a 0x%04x (0x%02x) order %s\n",
 			   ac->cal_channel, core, r643, r644, r645,
 			   r645 & 0x03ff, r646, r646 & 0x00ff, r649, r64a,
-			   r64a & 0x007f);
+			   r64a & 0x007f, order);
 	}
 }
 

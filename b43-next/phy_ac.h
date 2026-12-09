@@ -573,6 +573,8 @@ struct b43_phy_ac {
 	 * HT/VHT frame after association is logged; the next loopmon time. */
 	unsigned long bcm43602_field_logged;
 	unsigned long bcm43602_loopmon_next;
+	/* Loopmon ticks since association; odd ticks read cores 2, 1, 0. */
+	unsigned int bcm43602_loopmon_tick;
 	u8 crs_subband;
 	/* Operating width of the same configuration. */
 	enum nl80211_chan_width cal_width;
