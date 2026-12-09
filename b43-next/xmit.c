@@ -46,6 +46,7 @@
 #include "pio.h"
 #include <linux/bitfield.h>
 #include <linux/ktime.h>
+#include <linux/moduleparam.h>
 #include <linux/unaligned.h>
 
 /*
@@ -2061,6 +2062,16 @@ void b43_rx_amsdu_free(struct b43_wldev *dev)
 	dev->rx_amsdu = NULL;
 }
 
+/*
+ * BCM43602 (#1547) diagnostic: cut the 2-byte trailer from every whole frame
+ * on core rev 49, as the daily driver does (823742d1). The fork cuts it from
+ * A-MSDU pieces only (b43_rx_amsdu()). With RX_INCLUDES_FCS the 2 bytes stay
+ * at the end of the MPDU, which software CCMP (nohwcrypt=1) reads as MIC.
+ */
+static bool modparam_bcm43602_rx_trailer;
+module_param_named(bcm43602_rx_trailer, modparam_bcm43602_rx_trailer, bool, 0444);
+MODULE_PARM_DESC(bcm43602_rx_trailer, "BCM43602 (core rev 49) diagnostic: cut the 2-byte RX trailer from whole frames (default off)");
+
 void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 {
 	struct ieee80211_rx_status status = {};
@@ -2084,6 +2095,16 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 
 	if (diag49)
 		dev->rxdiag49.rx_calls++;
+	/* #1547: a whole frame's trailer, see modparam_bcm43602_rx_trailer. */
+	if (diag49 && modparam_bcm43602_rx_trailer &&
+	    !(get_unaligned_le32(b43_rxhdr_at(rxhdr, fh->rx_mac_status)) &
+	      B43_RX_MAC_AMSDU)) {
+		if (skb->len < 2) {
+			dev_kfree_skb_any(skb);
+			return;
+		}
+		skb_trim(skb, skb->len - 2);
+	}
 	if (fh->rx_amsdu &&
 	    (b43_nphy_ht_enabled(dev) || dev->phy.type == B43_PHYTYPE_HT ||
 	     !fh->rx_amsdu_ht_only) &&

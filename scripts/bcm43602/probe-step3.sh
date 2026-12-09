@@ -188,7 +188,7 @@ if [ -n "${PROBE_EXTRA_ARGS:-}" ]; then
 fi
 echo "${MODARGS[*]}" > "$OUT/module_args.txt"
 insmod "$KO" "${MODARGS[@]}"
-for p in bcm43602_legacy bcm43602_vht; do
+for p in bcm43602_legacy bcm43602_vht bcm43602_rx_trailer nohwcrypt; do
   if [ -r "/sys/module/b43_next/parameters/$p" ]; then
     echo "$p=$(cat "/sys/module/b43_next/parameters/$p")" >> "$OUT/module_args.txt"
   fi
@@ -268,7 +268,10 @@ if [ -n "$IFACE" ]; then
 
     # 8b. PROBE_SPEED=1 (#1546): the same download test on the fork.
     if [ "${PROBE_SPEED:-0}" = 1 ] && [ "$ASSOC" = yes ]; then
+      # #1547: power save before and after (a missed wake stops RX too).
+      echo "power_save before: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
       speed_run "$IFACE" fork
+      echo "power_save after: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
     fi
 
     # 9. Back to the defaults before the cleanup: profile down, unmanaged.

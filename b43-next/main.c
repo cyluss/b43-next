@@ -6367,8 +6367,11 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	int err;
 	static const u8 bcast_addr[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 
-	if (modparam_nohwcrypt)
+	if (modparam_nohwcrypt) {
+		/* #1547: grid 2 checks this line to see the key stayed in software. */
+		wiphy_info(hw->wiphy, "BCM43602 (#1547) set_key: software crypto (nohwcrypt)\n");
 		return -ENOSPC; /* User disabled HW-crypto */
+	}
 
 	if ((vif->type == NL80211_IFTYPE_ADHOC ||
 	     vif->type == NL80211_IFTYPE_MESH_POINT) &&
