@@ -143,6 +143,9 @@ struct ssbn_sprom_core_pwr_info {
 	u8 maxp5ga[4];
 	u16 pa2ga[3];
 	u16 pa5ga[12];
+	/* SROM rev 12 est_pwr coefficients, as in ssbn.h */
+	u16 pa5ga_r12[20];
+	u16 pa5ga_r12_bw80[2][4];
 };
 
 /*
@@ -206,6 +209,7 @@ struct ssbn_sprom {
 	u32 legofdmbw202gpo, legofdmbw205glpo, legofdmbw205gmpo, legofdmbw205ghpo;
 
 	u8 revision;
+	u8 est_pwr_bw80;	/* SSBN_EST_PWR_* of ssbn.h */
 	u16 boardflags_lo, boardflags_hi;
 	u16 boardflags2_lo, boardflags2_hi;
 	u8 rxchain;
@@ -238,11 +242,15 @@ struct ssbn_sprom {
 	/* extend on demand */
 };
 
-struct bcmn_drv_cc { int _dummy; };
+struct bcmn_device;
+struct bcmn_drv_cc { struct bcmn_device *core; };
 struct bcmn_bus    { struct bcmn_drv_cc drv_cc; };
 struct bcmn_device { struct bcmn_bus *bus; };
 
+struct device;
+
 struct b43_bus_dev {
+	struct device *dev;	/* as in-tree (bus.h): request_firmware()'s device */
 	enum b43_bus_type bus_type;
 	u16 chip_id;
 	u16 board_type;	/* come in-tree (bus.h) */
@@ -355,6 +363,8 @@ static inline int b43_status(struct b43_wldev *dev) { return B43_STAT_STARTED; }
 #define b43info(wl, fmt, ...) fprintf(stderr, "b43info: " fmt, ##__VA_ARGS__)
 #define b43warn(wl, fmt, ...) fprintf(stderr, "b43warn: " fmt, ##__VA_ARGS__)
 #define b43err(wl, fmt, ...)  fprintf(stderr, "b43err: "  fmt, ##__VA_ARGS__)
+#define wiphy_info(wiphy, fmt, ...) \
+	fprintf(stderr, "wiphy_info: " fmt, ##__VA_ARGS__)
 
 /*
  * Low-level hardware accessors -- provided by wrap.c. On real hardware
@@ -442,6 +452,26 @@ void bcmn_chipco_regctl_maskset(struct bcmn_drv_cc *cc, u32 offset,
 #define BCMN_CC_CHIPCTL 0x0028
 void bcmn_cc_set32(struct bcmn_drv_cc *cc, u16 offset, u32 set);
 void bcmn_cc_mask32(struct bcmn_drv_cc *cc, u16 offset, u32 mask);
+
+/*
+ * The BCM43602 OTP reader of phy_ac.c (chip 0xaa52 only). Register names and
+ * values are include/bcma-next/bcmn_driver_chipcommon.h's; the accessors are
+ * functions in wrap.c instead of the real macros over bcmn_read32().
+ */
+#define BCMN_CC_CAP			0x0004
+#define BCMN_CC_OTPC			0x0014
+#define BCMN_CC_OTPP			0x0018
+#define  BCMN_CC_OTPP_ROW_SHIFT		8
+#define  BCMN_CC_OTPP_READERR		0x10000000
+#define  BCMN_CC_OTPP_VALUE		0x20000000
+#define  BCMN_CC_OTPP_START		0x80000000
+#define  BCMN_CC_OTPP_BUSY		0x80000000
+#define BCMN_CC_OTPL			0x001C
+#define BCMN_CC_SROM_CONTROL		0x0190
+#define  BCMN_CC_SROM_CONTROL_OTPSEL	0x00000010
+u32 bcmn_cc_read32(struct bcmn_drv_cc *cc, u16 offset);
+void bcmn_cc_write32(struct bcmn_drv_cc *cc, u16 offset, u32 val);
+u32 bcmn_read16(struct bcmn_device *core, u16 offset);
 
 enum bcmn_clkmode {
 	BCMN_CLKMODE_FAST,

@@ -521,6 +521,12 @@ struct b43_phy_ac {
 	 */
 	u8 pa5g_grp;
 	/*
+	 * Cores whose est_pwr table the last txpwrctrl_program() built from the
+	 * SROM rev 12 coefficients (#14), one bit per core; 0 for the rev 11
+	 * path. For the log of b43_phy_ac_est_pwr_log().
+	 */
+	u8 est_pwr_r12_cores;
+	/*
 	 * Channel being programmed, cached by set_channel for the cal blocks
 	 * that run after it: b43 updates dev->phy.channel only once
 	 * ops->switch_channel has returned.
@@ -758,6 +764,12 @@ u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev);
 u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev);
 
 void b43_phy_ac_cal_restore(struct b43_wldev *dev, u16 gate);
+
+/*
+ * Diagnostic log of the TX power control loop per core (target, idle TSSI,
+ * current index), called by the core once after association (#14).
+ */
+void b43_phy_ac_txpwr_loop_log(struct b43_wldev *dev);
 
 /*
  * One watchdog turn, once a second from the bring-up to the radio going
