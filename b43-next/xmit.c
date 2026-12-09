@@ -892,11 +892,14 @@ static void b43_txhdr_ac_cores49(struct b43_wldev *dev,
 }
 
 /*
- * BCM43602 diagnostic: bcm43602_txant (phy_ac.c) into word 0 of every rate
- * block, as the reference driver fills that word: the core field cleared,
- * then the value ORed in. It runs after bcm43602_tx_cores, so it wins over
- * that knob in the header. The first frame of each encoding logs word 0
- * before and after.
+ * BCM43602 TX core routing (phy_ac.c, b43_phy_ac_bcm43602_txant()): with all
+ * three TX chains the core field of every rate block becomes cores 0 and 2,
+ * which keeps data off the weak core 1, as the reference driver fills that
+ * word; bcm43602_txant overrides it. The core field is cleared, then the
+ * value ORed in. It runs after bcm43602_tx_cores, so an explicit
+ * bcm43602_txant wins over that knob in the header (the default routing is
+ * off while bcm43602_tx_cores is set). The first frame of each encoding logs
+ * word 0 before and after.
  */
 static void b43_txhdr_ac_txant49(struct b43_wldev *dev,
 				 struct b43_txhdr_ac *txhdr, unsigned int n,

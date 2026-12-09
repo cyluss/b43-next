@@ -754,7 +754,7 @@ void b43_phy_ac_txpwr_by_index(struct b43_wldev *dev, u8 idx);
 /* BCM43602 (#1548) diagnostics: bcm43602_txpwr_idx and bcm43602_tx_cores. */
 void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev);
 u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev);
-/* BCM43602 diagnostic: bcm43602_txant, rate-block word 0 as the reference driver. */
+/* BCM43602 TX header core routing: word-0 value, 0 = header as computed. */
 u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev);
 
 void b43_phy_ac_cal_restore(struct b43_wldev *dev, u16 gate);

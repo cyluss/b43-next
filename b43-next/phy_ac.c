@@ -1767,55 +1767,102 @@ u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev)
 }
 
 /*
- * BCM43602 diagnostics for the upload grid, both off by default, both core
- * rev 49 only. Together they route frames as the reference driver does,
- * which uploads with data on cores 0 and 2.
+ * BCM43602 TX core routing (core rev 49 with all three TX chains).
  *
- * bcm43602_txant: the reference driver's raw value for word 0 of the rate
- * block. It ORs the value into word 0 of every rate block of every frame
- * (legacy OFDM, HT and VHT; management, control and data). Bits 8:6 are the
- * core field, so 0x140 (320) is cores 0 and 2 and 0xc0 (192) cores 0 and 1.
- * Here the core field is cleared first and then the value is ORed in, which
- * gives the same word. Bits above 15 are dropped. The microcode replaces the
- * cores of a legacy OFDM frame with SHARED 0x05d6, so for those frames the
- * header value does not decide.
+ * On this board the TX path of core 1 is 11 to 15 dB weaker than those of
+ * cores 0 and 2. Frames that the TX core table spreads over all three cores
+ * then reach the AP badly, and TCP upload falls to almost zero. The
+ * reference driver routes around the weak core: data frames (HT and VHT) go
+ * out on cores 0 and 2, and legacy OFDM frames go out on core 1 alone. With
+ * the same routing here, upload went from almost zero to about 4 MB/s. With
+ * data on cores 0 and 2 but the OFDM cell still on all three cores, frames
+ * of 1472 bytes and more failed (measured), so both parts are needed.
  *
- * bcm43602_shm_5d6: the core mask of the OFDM cell of the TX core table,
- * SHARED 0x05d6. A nonzero mask inside the wired cores is written after
- * every write of the TX core table, so it holds after every channel set, as
- * the reference driver writes it after every channel set. 0 cannot be a
- * mask, so it means not written. The reference driver uses 0x2 (core 1).
- * Unlike bcm43602_tx_cores, no other cell of the table changes.
+ * So by default, on core rev 49 when the wired cores and the enabled TX
+ * chains are both 0x7, no thermal throttling is active and
+ * bcm43602_tx_cores is off:
+ *  - the core field (word 0, bits 8:6) of every rate block is 0x5, cores 0
+ *    and 2 (b43_phy_ac_bcm43602_txant());
+ *  - the OFDM cell of the TX core table, SHARED 0x05d6, is 0x2, core 1,
+ *    written after every write of the table, so after every channel set as
+ *    the reference driver does (b43_phy_ac_bcm43602_shm_5d6()).
+ * The microcode replaces the cores of a legacy OFDM frame with the OFDM
+ * cell, so for those frames the header value does not decide. Every other
+ * chip, and core rev 49 with fewer chains, keeps the computed routing.
+ *
+ * Two parameters override the default for experiments, -1 restores the
+ * computed routing (the behaviour before this default), and 0 keeps the
+ * default:
+ *
+ * bcm43602_txant: a value for word 0 of every rate block of every frame. The
+ * core field is cleared and the value is ORed in, so 0x140 (320) is cores 0
+ * and 2 and 0x1c0 (448) cores 0, 1 and 2. Bits above 15 are dropped.
+ *
+ * bcm43602_shm_5d6: the core mask of the OFDM cell. It must be inside the
+ * wired cores. Unlike bcm43602_tx_cores, no other cell of the table changes.
+ *
+ * A fixed 0x1c0 and 7 are not the computed routing: the computed header
+ * cores of legacy OFDM are 0x3 and those of HT and VHT follow the TX core
+ * table, and the computed OFDM cell follows the TX power limits. Use -1 for
+ * the old behaviour.
  */
-static unsigned int b43_modparam_bcm43602_txant;
-module_param_named(bcm43602_txant, b43_modparam_bcm43602_txant, uint, 0444);
-MODULE_PARM_DESC(bcm43602_txant,
-		 "BCM43602 diagnostic: value of rate-block word 0, core field cleared then this ORed in, every frame; bits 8:6 cores, 320 (0x140) = cores 0 and 2; 0 = as computed (default)");
+#define B43_PHY_AC_BCM43602_DATA_CORES	0x5	/* cores 0 and 2 */
+#define B43_PHY_AC_BCM43602_OFDM_CORES	0x2	/* core 1 */
 
-static unsigned int b43_modparam_bcm43602_shm_5d6;
-module_param_named(bcm43602_shm_5d6, b43_modparam_bcm43602_shm_5d6, uint,
+static int b43_modparam_bcm43602_txant;
+module_param_named(bcm43602_txant, b43_modparam_bcm43602_txant, int, 0444);
+MODULE_PARM_DESC(bcm43602_txant,
+		 "BCM43602 TX header word 0 value, core field cleared then this ORed in, every frame; bits 8:6 cores, 320 (0x140) = cores 0 and 2, 448 (0x1c0) = cores 0 to 2; 0 = default (cores 0 and 2 with three TX chains, else computed); -1 = always computed (old behaviour)");
+
+static int b43_modparam_bcm43602_shm_5d6;
+module_param_named(bcm43602_shm_5d6, b43_modparam_bcm43602_shm_5d6, int,
 		   0444);
 MODULE_PARM_DESC(bcm43602_shm_5d6,
-		 "BCM43602 diagnostic: core mask written to SHARED 0x05d6 (OFDM TX core cell) after every TX core table write, 2 = core 1; must be inside the wired cores; 0 = as computed (default)");
+		 "BCM43602 OFDM TX core cell (SHARED 0x05d6) core mask, written after every TX core table write, 2 = core 1, 7 = cores 0 to 2; must be inside the wired cores; 0 = default (core 1 with three TX chains, else computed); -1 = always computed (old behaviour)");
 
-/* bcm43602_txant as a word-0 value; 0 when off. */
-u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev)
+/*
+ * Whether the default routing applies: core rev 49 with all three cores
+ * wired and enabled for TX, no thermal throttling and no bcm43602_tx_cores.
+ */
+static bool b43_phy_ac_bcm43602_route3(struct b43_wldev *dev)
 {
-	if (dev->dev->core_rev != 49)
-		return 0;
-	return (u16)b43_modparam_bcm43602_txant;
+	struct b43_phy_ac *ac = dev->phy.ac;
+
+	return dev->dev->core_rev == 49 && ac->coremask == 0x7 &&
+	       dev->txchain == 0x7 && !READ_ONCE(ac->thermal_throttled) &&
+	       !b43_phy_ac_bcm43602_tx_cores(dev);
 }
 
-/* bcm43602_shm_5d6 into the OFDM cell, logged when the read-back changes. */
+/* The word-0 value for every rate block; 0 leaves the header as computed. */
+u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev)
+{
+	int v = b43_modparam_bcm43602_txant;
+
+	if (dev->dev->core_rev != 49 || v < 0)
+		return 0;
+	if (v)
+		return (u16)v;
+	return b43_phy_ac_bcm43602_route3(dev) ?
+		B43_PHY_AC_BCM43602_DATA_CORES << 6 : 0;
+}
+
+/* The OFDM cell, logged when the read-back changes. */
 static void b43_phy_ac_bcm43602_shm_5d6(struct b43_wldev *dev)
 {
 	static u32 logged = U32_MAX;
 	struct b43_phy_ac *ac = dev->phy.ac;
-	u32 v = b43_modparam_bcm43602_shm_5d6;
+	int param = b43_modparam_bcm43602_shm_5d6;
 	u16 cell = B43_SHM_SH_TXCORE_AC + 2 * B43_PHY_AC_TXCORE_OFDM;
+	u32 v;
 	u16 back;
 
-	if (!v || dev->dev->core_rev != 49)
+	if (dev->dev->core_rev != 49 || param < 0)
+		return;
+	if (param)
+		v = (u32)param;
+	else if (b43_phy_ac_bcm43602_route3(dev))
+		v = B43_PHY_AC_BCM43602_OFDM_CORES;
+	else
 		return;
 	if (v & ~(u32)ac->coremask) {
 		if (logged != v << 16) {
