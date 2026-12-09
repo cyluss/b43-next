@@ -159,6 +159,8 @@ static const struct bcmn_device_id b43_bcma_tbl[] = {
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x21, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x28, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x2A, BCMN_ANY_CLASS),
+	/* BCM43602 (#1539): AC-PHY rev 18, radio 2069 */
+	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x31, BCMN_ANY_CLASS),
 	{},
 };
 #endif
@@ -3831,6 +3833,11 @@ static int b43_chip_init(struct b43_wldev *dev)
 	if (err)
 		goto err_gpio_clean;
 
+	/*
+	 * BCM43602 (#1539): core rev 49 sizes its FIFOs with the BMC, not
+	 * with the 42-block chain below, so it skips this until the BMC init
+	 * is ported.
+	 */
 	if (dev->dev->core_rev == 42) {
 		b43dbg(dev->wl, "init: TX FIFOs\n");
 		err = b43_txfifo_init_rev42(dev);
@@ -6270,7 +6277,12 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #endif
 #ifdef CONFIG_B43_NEXT_PHY_AC
 	case B43_PHYTYPE_AC:
-		if (phy_rev > 1)
+		/*
+		 * BCM43602 (#1539): rev 18 on core rev 49 is let through so
+		 * that the firmware loads; its PHY ops refuse it before any
+		 * PHY write (b43_phy_ac_rev_supported()).
+		 */
+		if (phy_rev > 1 && !(phy_rev == 18 && core_rev == 49))
 			unsupported = 1;
 		break;
 #endif

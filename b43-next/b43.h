@@ -1418,7 +1418,9 @@ static inline void b43_write32(struct b43_wldev *dev, u16 offset, u32 value)
  */
 static inline bool b43_is_ac_core(struct b43_wldev *dev)
 {
-	return dev->dev->core_rev == 40 || dev->dev->core_rev == 42;
+	/* BCM43602 (#1539): core rev 49 is an AC core too */
+	return dev->dev->core_rev == 40 || dev->dev->core_rev == 42 ||
+	       dev->dev->core_rev == 49;
 }
 
 static inline void b43_maskset32(struct b43_wldev *dev, u16 offset, u32 mask,

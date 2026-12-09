@@ -141,7 +141,8 @@ static int bcmn_sprom_valid(struct bcmn_bus *bus, const u16 *sprom,
 		return err;
 
 	revision = sprom[words - 1] & SSBN_SPROM_REVISION_REV;
-	if (revision < 8 || revision > 11) {
+	/* BCM43602 (#1539): rev 12, 512 words, is accepted */
+	if (revision < 8 || revision > 12) {
 		pr_err("Unsupported SPROM revision: %d\n", revision);
 		return -ENOENT;
 	}
@@ -741,6 +742,7 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 		SSBN_SPROMSIZE_WORDS_R4,
 		SSBN_SPROMSIZE_WORDS_R10,
 		SSBN_SPROMSIZE_WORDS_R11,
+		SSBN_SPROMSIZE_WORDS_R12,	/* BCM43602 (#1539) */
 	};
 	int i, err = 0;
 
@@ -800,7 +802,14 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 		bcmn_warn(bus, "Invalid SPROM read from the PCIe card, trying to use fallback SPROM\n");
 		err = bcmn_fill_sprom_with_fallback(bus, &bus->sprom);
 	} else {
-		if (bus->sprom.revision == 11)
+		/*
+		 * BCM43602 (#1539): rev 12 has no extractor yet. The rev 11
+		 * one reads the MAC address, country code, chains, FEM and
+		 * subband words at the offsets rev 12 has them too. The
+		 * per-core power blocks moved (core 0 at 0x200 in rev 12),
+		 * so those fields are wrong until rev 12 gets its own.
+		 */
+		if (bus->sprom.revision == 11 || bus->sprom.revision == 12)
 			bcmn_sprom_extract_r11(bus, sprom);
 		else
 			bcmn_sprom_extract_r8(bus, sprom);
