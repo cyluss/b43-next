@@ -2063,14 +2063,15 @@ void b43_rx_amsdu_free(struct b43_wldev *dev)
 }
 
 /*
- * BCM43602 (#1547) diagnostic: cut the 2-byte trailer from every whole frame
- * on core rev 49, as the daily driver does (823742d1). The fork cuts it from
- * A-MSDU pieces only (b43_rx_amsdu()). With RX_INCLUDES_FCS the 2 bytes stay
- * at the end of the MPDU, which software CCMP (nohwcrypt=1) reads as MIC.
+ * BCM43602 (#1547): cut the 2-byte trailer from every whole frame on core
+ * rev 49, as the daily driver does (823742d1). b43_rx_amsdu() cuts it from
+ * A-MSDU pieces. Ajob 13040: with the trailer kept, RX stopped 3 of 3 within
+ * a 25 s download; cut, the fork finished 3 of 3 at 12.0-12.5 MB/s (daily
+ * driver 11.7-11.8 MB/s in the same job). bcm43602_rx_trailer=0 keeps it.
  */
-static bool modparam_bcm43602_rx_trailer;
+static bool modparam_bcm43602_rx_trailer = true;
 module_param_named(bcm43602_rx_trailer, modparam_bcm43602_rx_trailer, bool, 0444);
-MODULE_PARM_DESC(bcm43602_rx_trailer, "BCM43602 (core rev 49) diagnostic: cut the 2-byte RX trailer from whole frames (default off)");
+MODULE_PARM_DESC(bcm43602_rx_trailer, "BCM43602 (core rev 49): cut the 2-byte RX trailer from whole frames (default on)");
 
 void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 {
