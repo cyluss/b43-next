@@ -929,6 +929,42 @@ static void b43_txhdr_ac_txant49(struct b43_wldev *dev,
 }
 
 /*
+ * Issue #2 diagnostic: bcm43602_txpwr_field (phy_ac.c) into the TX power
+ * offset field of PHY control word 1 of every HT and VHT rate block; legacy
+ * blocks keep theirs. For the arrival check in every arm, also when the
+ * parameter is off, the first HT or VHT frame of at least 1000 bytes after
+ * association logs word 1 and the field as written.
+ */
+static void b43_txhdr_ac_txpwr49(struct b43_wldev *dev,
+				 struct b43_txhdr_ac *txhdr, unsigned int n,
+				 const struct b43_tx_rate *t, unsigned int len)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+	u16 field = b43_phy_ac_bcm43602_txpwr_field(dev);
+	u16 phy1;
+	unsigned int i;
+
+	for (i = 0; field && i < n; i++) {
+		if (t[i].enc != B43_TX_HT && t[i].enc != B43_TX_VHT)
+			continue;
+		phy1 = le16_to_cpu(txhdr->rate[i].phy_ctl[1]);
+		phy1 &= ~B43_TXH_AC_PHY1_TXPWR_OFFSET;
+		phy1 |= FIELD_PREP(B43_TXH_AC_PHY1_TXPWR_OFFSET, field);
+		txhdr->rate[i].phy_ctl[1] = cpu_to_le16(phy1);
+	}
+	if (len < 1000 || (t[0].enc != B43_TX_HT && t[0].enc != B43_TX_VHT) ||
+	    test_and_set_bit(0, &ac->bcm43602_field_logged))
+		return;
+	phy1 = le16_to_cpu(txhdr->rate[0].phy_ctl[1]);
+	/* Not b43info: it is rate limited and drops lines in a busy log. */
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#2) txpwr_field %u: enc %s mcs %u nss %u bw %u len %u word1 0x%04x field %u\n",
+		   (unsigned int)field, t[0].enc == B43_TX_VHT ? "vht" : "ht",
+		   t[0].rate, t[0].nss, t[0].bw, len, phy1,
+		   (unsigned int)FIELD_GET(B43_TXH_AC_PHY1_TXPWR_OFFSET, phy1));
+}
+
+/*
  * One HT rate, as the DSL-3580L's 6.30 lays it out (wlc_acphy_txctl0/1/2_calc(),
  * wlc_compute_plcp()) and as gonsolo's port sends it under 832.127 on MCS
  * 0-15 at 20 MHz: frame type 2 and the cores of the stream count's class in
@@ -1309,6 +1345,7 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	if (c49) {
 		b43_txhdr_ac_cores49(dev, txhdr, n, &t[0], len);
 		b43_txhdr_ac_txant49(dev, txhdr, n, &t[0], len);
+		b43_txhdr_ac_txpwr49(dev, txhdr, n, &t[0], len);
 	}
 	if (t[0].enc == B43_TX_HT || t[0].enc == B43_TX_VHT)
 		b43_txhdr_ac_mcs_duration(dev, skb, info,

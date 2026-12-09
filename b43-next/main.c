@@ -4518,6 +4518,12 @@ static void do_periodic_work(struct b43_wldev *dev)
 	if (dev->phy.ops->pwork_1sec)
 		dev->phy.ops->pwork_1sec(dev);
 
+	/* #2 diagnostic bcm43602_loopmon_s, off by default. */
+	if (IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) &&
+	    dev->phy.type == B43_PHYTYPE_AC && dev->dev->core_rev == 49 &&
+	    dev->wl->vif && dev->wl->vif->cfg.assoc)
+		b43_phy_ac_bcm43602_loopmon(dev);
+
 	if (dev->periodic_state % ticks)
 		return;
 	state = dev->periodic_state / ticks;
@@ -6352,8 +6358,11 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 
 	/* BCM43602 (#1548) diagnostic bcm43602_txpwr_idx, off by default. */
 	if (dev->phy.type == B43_PHYTYPE_AC &&
-	    changed & BSS_CHANGED_ASSOC && vif->cfg.assoc)
+	    changed & BSS_CHANGED_ASSOC && vif->cfg.assoc) {
 		b43_phy_ac_bcm43602_txpwr_idx(dev);
+		/* #2 diagnostics bcm43602_txpwr_field and bcm43602_loopmon_s. */
+		b43_phy_ac_bcm43602_assoc(dev);
+	}
 
 	b43_mac_enable(dev);
 

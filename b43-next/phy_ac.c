@@ -1874,6 +1874,83 @@ void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev)
 }
 
 /*
+ * Issue #2 diagnostics, both off by default, both core rev 49 only.
+ *
+ * bcm43602_txpwr_field = N > 0: the TX power offset field of PHY control
+ * word 1 (B43_TXH_AC_PHY1_TXPWR_OFFSET, bits 8:3, half-dB steps under the
+ * target, 0 to 63) takes N in every HT and VHT rate block, in place of the
+ * value computed from the SROM rate offsets (rate_po_vht). Values above 63
+ * are clamped to 63. Legacy rate blocks keep their field. The reference
+ * driver sends its data frames with field 16. 0 = computed (default).
+ *
+ * bcm43602_loopmon_s = N > 0: every N seconds while the station is
+ * associated, one line per wired core with the TX power control registers
+ * 0x?643, 0x?644, 0x?645 bits 9:0 (idle TSSI), 0x?646 bits 7:0 (target),
+ * 0x?649 and 0x?64a bits 6:0 (index), from the periodic work, which holds
+ * wl->mutex and may sleep. 0 = off (default).
+ */
+static int b43_modparam_bcm43602_txpwr_field;
+module_param_named(bcm43602_txpwr_field, b43_modparam_bcm43602_txpwr_field,
+		   int, 0444);
+MODULE_PARM_DESC(bcm43602_txpwr_field,
+		 "BCM43602 (#2) diagnostic: TX power offset field (half dB, 1 to 63) of every HT/VHT rate block; 0 = computed (default)");
+
+static int b43_modparam_bcm43602_loopmon_s;
+module_param_named(bcm43602_loopmon_s, b43_modparam_bcm43602_loopmon_s,
+		   int, 0444);
+MODULE_PARM_DESC(bcm43602_loopmon_s,
+		 "BCM43602 (#2) diagnostic: log the TX power loop registers of every core every N seconds while associated; 0 = off (default)");
+
+/* The field value (not shifted) for HT/VHT rate blocks; 0 when off. */
+u16 b43_phy_ac_bcm43602_txpwr_field(struct b43_wldev *dev)
+{
+	int v = b43_modparam_bcm43602_txpwr_field;
+
+	if (dev->dev->core_rev != 49 || v <= 0)
+		return 0;
+	return (u16)min(v, 63);	/* six bits, 8:3 */
+}
+
+/* At association: log the next long HT/VHT frame and restart the monitor. */
+void b43_phy_ac_bcm43602_assoc(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+
+	if (dev->dev->core_rev != 49)
+		return;
+	clear_bit(0, &ac->bcm43602_field_logged);
+	ac->bcm43602_loopmon_next = jiffies;
+}
+
+/* Called on every periodic work tick while associated. */
+void b43_phy_ac_bcm43602_loopmon(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+	int s = b43_modparam_bcm43602_loopmon_s;
+	unsigned int core;
+
+	if (dev->dev->core_rev != 49 || s <= 0 ||
+	    time_before(jiffies, ac->bcm43602_loopmon_next))
+		return;
+	ac->bcm43602_loopmon_next = jiffies + (unsigned long)s * HZ;
+	for_each_set_bit(core, &ac->coremask, ac->num_cores) {
+		u16 base = core * 0x0200;
+		u16 r643 = b43_phy_read(dev, 0x0643 + base);
+		u16 r644 = b43_phy_read(dev, 0x0644 + base);
+		u16 r645 = b43_phy_read(dev, 0x0645 + base);
+		u16 r646 = b43_phy_read(dev, 0x0646 + base);
+		u16 r649 = b43_phy_read(dev, 0x0649 + base);
+		u16 r64a = b43_phy_read(dev, 0x064a + base);
+
+		wiphy_info(dev->wl->hw->wiphy,
+			   "b43-phy-ac: loopmon ch %u core %u: 643 0x%04x 644 0x%04x 645 0x%04x (0x%03x) 646 0x%04x (0x%02x) 649 0x%04x 64a 0x%04x (0x%02x)\n",
+			   ac->cal_channel, core, r643, r644, r645,
+			   r645 & 0x03ff, r646, r646 & 0x00ff, r649, r64a,
+			   r64a & 0x007f);
+	}
+}
+
+/*
  * The cells up to two streams are written; three streams take coremask,
  * which every capture of a three-chain board has at 0x05dc and b43 does not
  * write. CCK goes out on one chain on 2.4 GHz: the MacBookAir6,1's wl

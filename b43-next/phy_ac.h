@@ -569,6 +569,10 @@ struct b43_phy_ac {
 	bool beacon_cck;
 	/* The same field for VHT MCS 0-9, by width (20, 40, 80 MHz). */
 	u16 rate_po_vht[B43_PPR_BW_NUM][B43_PPR_MCS_RATES];
+	/* Issue #2 diagnostics: bit 0 set once the field of the first long
+	 * HT/VHT frame after association is logged; the next loopmon time. */
+	unsigned long bcm43602_field_logged;
+	unsigned long bcm43602_loopmon_next;
 	u8 crs_subband;
 	/* Operating width of the same configuration. */
 	enum nl80211_chan_width cal_width;
@@ -762,6 +766,10 @@ void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev);
 u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev);
 /* BCM43602 TX header core routing: word-0 value, 0 = header as computed. */
 u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev);
+/* Issue #2 diagnostics: bcm43602_txpwr_field and bcm43602_loopmon_s. */
+u16 b43_phy_ac_bcm43602_txpwr_field(struct b43_wldev *dev);
+void b43_phy_ac_bcm43602_assoc(struct b43_wldev *dev);
+void b43_phy_ac_bcm43602_loopmon(struct b43_wldev *dev);
 
 void b43_phy_ac_cal_restore(struct b43_wldev *dev, u16 gate);
 
