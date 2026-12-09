@@ -75,24 +75,18 @@ step3_cleanup() {
   fi
   local rc=0
   bash "$HERE/cleanup-step1.sh" 2>&1 || rc=$?
-  # The daily driver's interface takes the profile again (autoconnect).
-  # Wait up to 30 s, then ask NetworkManager once.
-  if [ -n "$PROFILE_UUID" ]; then
-    local back=no i
-    for i in $(seq 1 30); do
-      if [ "$(nm_dev_uuid "$DAILY_IFACE")" = "$PROFILE_UUID" ]; then
-        back=yes; break
-      fi
-      sleep 1
-    done
-    if [ "$back" = no ]; then
-      nm_quiet device set "$DAILY_IFACE" managed yes || true
-      if nm_quiet --wait 30 connection up "$PROFILE_UUID" ifname "$DAILY_IFACE"; then
-        back=yes
-      fi
+  # The card goes back to its driver, but its interface does not join the
+  # home AP again (user, help window 2026-12-09 ~21:17 KST): the MacBook
+  # uses the wired link, and Wi-Fi and wired on one LAN gave ARP conflicts.
+  # Restore check: the daily interface exists again. Wait up to 30 s.
+  local back=no i
+  for i in $(seq 1 30); do
+    if [ -e "/sys/class/net/$DAILY_IFACE" ]; then
+      back=yes; break
     fi
-    echo "cleanup: home profile on $DAILY_IFACE: $back"
-  fi
+    sleep 1
+  done
+  echo "cleanup: $DAILY_IFACE present: $back (not joined to the home AP)"
   return "$rc"
 }
 trap 'step3_cleanup 2>&1 | tee "$OUT/cleanup.log"' EXIT
