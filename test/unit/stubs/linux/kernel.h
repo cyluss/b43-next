@@ -25,6 +25,30 @@ static inline void __clear_bit(unsigned long nr, unsigned long *addr)
 	*addr &= ~(1UL << nr);
 }
 
+static inline void clear_bit(unsigned long nr, unsigned long *addr)
+{
+	*addr &= ~(1UL << nr);
+}
+
+static inline int test_bit(unsigned long nr, const unsigned long *addr)
+{
+	return (*addr >> nr) & 1;
+}
+
+static inline int test_and_set_bit(unsigned long nr, unsigned long *addr)
+{
+	int old = (*addr >> nr) & 1;
+
+	*addr |= 1UL << nr;
+	return old;
+}
+
+/* No timer: jiffies stays 0, so the periodic diagnostics fire at once. */
+#define HZ			100
+#define jiffies			0UL
+#define time_before(a, b)	((long)((a) - (b)) < 0)
+#define time_after(a, b)	time_before(b, a)
+
 #define for_each_set_bit(bit, addr, size)				\
 	for ((bit) = find_next_bit((addr), (size), 0);			\
 	     (bit) < (size);						\
@@ -46,6 +70,8 @@ static inline void __clear_bit(unsigned long nr, unsigned long *addr)
 
 #define INT_MAX		2147483647
 #define U8_MAX		255
+#define U16_MAX		65535
+#define U32_MAX		0xffffffffU
 
 #define BUILD_BUG_ON(c)      _Static_assert(!(c), #c)
 
