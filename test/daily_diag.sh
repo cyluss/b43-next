@@ -38,5 +38,45 @@ printf 'Y\n' > "$pdir/hw_crypto"
 printf '3\n' > "$pdir/amsdu"
 eq "params two"        "$(diag_module_params "$pdir")" "amsdu=3
 hw_crypto=Y"
+printf '02:11:22:33:44:55\n' > "$pdir/macaddr"
+eq "params mac masked" "$(diag_module_params "$pdir")" "amsdu=3
+hw_crypto=Y
+macaddr=xx:xx:xx:xx:xx:xx"
+
+# #31 DAILY_SET
+eq "set parse empty"   "$(diag_daily_set_parse '')" ""
+eq "set parse two"     "$(diag_daily_set_parse 'txrate_vht=0,txhdr_ac_bw=1')" "txrate_vht 0
+txhdr_ac_bw 1"
+r=0; out="$(diag_daily_set_parse 'txrate_vht')" || r=$?
+eq "set parse no ="    "$r" 1
+r=0; out="$(diag_daily_set_parse '=3')" || r=$?
+eq "set parse no name" "$r" 1
+r=0; out="$(diag_daily_set_parse 'a/b=3')" || r=$?
+eq "set parse bad name" "$r" 1
+eq "set conf empty"    "$(diag_daily_set_conf '' mod)" ""
+eq "set conf two"      "$(diag_daily_set_conf 'txrate_vht=0,txhdr_ac_bw=1' bcm43602_min_drv)" \
+  "options bcm43602_min_drv txrate_vht=0 txhdr_ac_bw=1"
+r=0; out="$(diag_daily_set_conf 'bad' mod)" || r=$?
+eq "set conf bad rc"   "$r" 1
+cf="$pdir/run/modprobe.d/zz-b43next-daily-set.conf"
+eq "set file empty"    "$(diag_daily_set_file_write '' mod "$cf")" ""
+eq "set file empty none" "$([ -e "$cf" ] && echo yes || echo no)" no
+eq "set file write"    "$(diag_daily_set_file_write 'txrate_vht=0' bcm43602_min_drv "$cf")" "daily set file written"
+eq "set file content"  "$(cat "$cf")" "options bcm43602_min_drv txrate_vht=0"
+eq "set file remove"   "$(diag_daily_set_file_remove "$cf")" "daily set file removed"
+eq "set file gone"     "$([ -e "$cf" ] && echo yes || echo no)" no
+eq "set file remove again" "$(diag_daily_set_file_remove "$cf")" ""
+eq "set check empty"   "$(diag_daily_set_check '' "$pdir")" ""
+printf '0\n' > "$pdir/txrate_vht"
+eq "set check ok"      "$(diag_daily_set_check 'txrate_vht=0' "$pdir")" "daily set txrate_vht=0 readback=0
+daily set arm_valid: yes"
+r=0; out="$(diag_daily_set_check 'amsdu=1' "$pdir")" || r=$?
+eq "set check mismatch" "$out" "daily set amsdu=1 readback=3 mismatch
+daily set arm_valid: no"
+eq "set check mismatch rc" "$r" 1
+r=0; out="$(diag_daily_set_check 'nope=1' "$pdir/missing")" || r=$?
+eq "set check missing" "$out" "daily set nope=1 readback=- mismatch
+daily set arm_valid: no"
+eq "set check missing rc" "$r" 1
 rm -rf "$pdir"
 exit "$fail"
