@@ -47,8 +47,8 @@ IFACE=""
 BCM_REPO=/home/kang/repos/bcm43602-driver
 AP_HOST="${AP_HOST:-root@z83-arch}"
 AP_TOOL="${AP_TOOL:-/root/set_lab_testap.py}"
-AP_ADDR="${AP_ADDR:?set AP_ADDR to the test AP address (see docs/testing.md)}"
-STA_ADDR="${STA_ADDR:?set STA_ADDR to the station address/prefix (see docs/testing.md)}"
+AP_ADDR="${AP_ADDR:?set AP_ADDR to the test AP address (see docs/bcm43602/testing.md)}"
+STA_ADDR="${STA_ADDR:?set STA_ADDR to the station address/prefix (see docs/bcm43602/testing.md)}"
 echo "test AP host: $AP_HOST"
 IPERF_PORT=8000
 # bcm43602-driver run_tx.py #1274/#1439: a fixed address in place of DHCP,
