@@ -36,6 +36,7 @@ extern enum nl80211_band b43_test_band;
 
 #include "../board_profile.h"
 #include "leds.h"
+#include "../../b43-next/rx_lazy49.h"
 
 /*
  * The calibration statistics, with AC_CALSTAT set: calstat.c keeps them as in
@@ -2112,6 +2113,18 @@ int main(int argc, char **argv)
 
 	fprintf(stderr, "test: board=%s flow=%s\n", p->name, flow);
 	mount_board(p);
+	if (!strcmp(flow, "rx_lazy")) {
+		/* #22: the RX lazy word written on core rev 49, 0 = no write. */
+		int bad = 0;
+
+		bad |= b43_bcm43602_rx_lazy_word(49, 0) != 0;
+		bad |= b43_bcm43602_rx_lazy_word(49, 0x20000064) != 0x20000064;
+		bad |= b43_bcm43602_rx_lazy_word(49, 0x01000000) != 0x01000000;
+		bad |= b43_bcm43602_rx_lazy_word(42, 0x20000064) != 0;
+		bad |= b43_bcm43602_rx_lazy_word(30, 0x20000064) != 0;
+		printf("rx_lazy %s\n", bad ? "FAIL" : "ok");
+		return bad;
+	}
 	if (!strcmp(flow, "led_pins")) {
 		printf("0x%04x\n", led_pins(&g_sprom));
 		return 0;
