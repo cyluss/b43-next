@@ -64,6 +64,26 @@ static bool modparam_bcm43602_est_pwr_r12 = true;
 module_param_named(bcm43602_est_pwr_r12, modparam_bcm43602_est_pwr_r12, bool, 0444);
 MODULE_PARM_DESC(bcm43602_est_pwr_r12, "AC-PHY: build the 5 GHz TSSI est_pwr tables from the SROM rev 12 PA coefficients when the SROM revision is 12 or higher (default on; 0 = rev 11 path, default coefficients on rev 12)");
 
+/*
+ * BCM43602 (#49) hardware arms for two writes that differ from the stock bus
+ * capture of 2026-11-11. Defaults keep the current behavior.
+ *
+ * bcm43602_tbl11: 1 loads PHY table 0x11 (rpcal) on chip 0xaa52, 0 does not
+ * write it there. The capture shows no write of table 0x11.
+ *
+ * bcm43602_rxgain: the per-core RX gain words on chip 0xaa52. 0 writes the
+ * fork words (0x06dd 0x0604, table 7 0xf9+core 0xc0b5). 1 writes the
+ * captured 0x06dd 0x0614 and table 7 0xc4b5 only. 2 also writes the captured
+ * 0x06e1/0x06e3/0x06e5 = 0x0028/0x0018/0x0018 (ch36 80 MHz capture point).
+ */
+static bool modparam_bcm43602_tbl11 = true;
+module_param_named(bcm43602_tbl11, modparam_bcm43602_tbl11, bool, 0444);
+MODULE_PARM_DESC(bcm43602_tbl11, "BCM43602 diagnostic: load PHY table 0x11 on chip 0xaa52 (default on)");
+
+static int modparam_bcm43602_rxgain;
+module_param_named(bcm43602_rxgain, modparam_bcm43602_rxgain, int, 0444);
+MODULE_PARM_DESC(bcm43602_rxgain, "BCM43602 diagnostic: RX gain words on chip 0xaa52 (0 = fork, default; 1 = captured 0x06dd and table 7; 2 = captured block)");
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -5105,6 +5125,18 @@ static u32 b43_phy_ac_rpcal_coeff(u8 v)
 	return BIT(22) | (u32)(q & 0x7ff) << 11 | (u32)(i & 0x7ff);
 }
 
+/*
+ * Whether table 0x11 is loaded: where the SROM carries rpcal, and on chip
+ * 0xaa52 (whose SROM parse leaves rpcal zero) unless the bcm43602_tbl11 arm
+ * (#49) turns it off.
+ */
+static bool b43_phy_ac_tbl11_wanted(bool rpcal, u16 chip_id, bool aa52_load)
+{
+	if (chip_id == 0xaa52)
+		return aa52_load;
+	return rpcal;
+}
+
 static void b43_phy_ac_tbl11_fill(struct b43_wldev *dev, u16 cell[3])
 {
 	u16 rpcal = b43_phy_ac_rpcal(dev);
@@ -5156,9 +5188,11 @@ static void b43_phy_ac_chan_tables(struct b43_wldev *dev)
 		 * parse does not fill the rpcal words, and our daily driver
 		 * loads the table there (bcm43602-driver rule 0001-chip-id/02).
 		 */
-		if (!sp->rpcal2g && !sp->rpcal5gb[0] && !sp->rpcal5gb[1] &&
-		    !sp->rpcal5gb[2] && !sp->rpcal5gb[3] &&
-		    dev->dev->chip_id != 0xaa52)
+		bool rpcal = sp->rpcal2g || sp->rpcal5gb[0] || sp->rpcal5gb[1] ||
+			     sp->rpcal5gb[2] || sp->rpcal5gb[3];
+
+		if (!b43_phy_ac_tbl11_wanted(rpcal, dev->dev->chip_id,
+					     modparam_bcm43602_tbl11))
 			return;
 	}
 
@@ -5445,6 +5479,37 @@ static u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core)
 }
 
 /*
+ * The fixed RX gain words of chip 0xaa52, in the order of
+ * b43_phy_ac_post_noise_shaping_rx_regprog_core()'s w[], and its table 7
+ * cell. @arm is the bcm43602_rxgain arm (#49): 0 fork words, 1 captured
+ * 0x06dd (w[1]) and table 7, 2 also the captured 0x06e1/0x06e3/0x06e5
+ * (w[5], w[7], w[9]).
+ */
+static void b43_phy_ac_rxgain_aa52(int arm, bool band2g, u16 w[10], u16 *tbl)
+{
+	static const u16 w_d6220[10] = {
+		0x0000, 0x0604, 0x015a, 0x0004, 0x016a,
+		0x0018, 0x013a, 0x0008, 0x013a, 0x0008,
+	};
+	unsigned int i;
+
+	for (i = 0; i < 10; i++)
+		w[i] = w_d6220[i];
+	if (band2g)
+		w[2] = w[4] = 0x014a;
+	*tbl = 0xc0b5;
+	if (arm >= 1) {
+		w[1] = 0x0614;
+		*tbl = 0xc4b5;
+	}
+	if (arm >= 2) {
+		w[5] = 0x0028;
+		w[7] = 0x0018;
+		w[9] = 0x0018;
+	}
+}
+
+/*
  * Per-core body of the post-noise-shaping block, at a 0x200 stride: peek
  * 0x06dc, write 0x06dc/0x06dd, write table 0x07 at 0xf9 + core, unlock the
  * outer gate, five groups of (clear bit 1 of 0x06e3, two writes), eight
@@ -5483,18 +5548,10 @@ b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
 		w[2 * i + 1] = g[i].biq1 << 8 | g[i].biq0 << 4 |
 			       (i < 2 ? 0x4 : 0x8);
 	}
-	if (d6220) {
-		static const u16 w_d6220[10] = {
-			0x0000, 0x0604, 0x015a, 0x0004, 0x016a,
-			0x0018, 0x013a, 0x0008, 0x013a, 0x0008,
-		};
-
-		for (i = 0; i < 10; i++)
-			w[i] = w_d6220[i];
-		if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
-			w[2] = w[4] = 0x014a;
-		tbl_val = 0xc0b5;
-	}
+	if (d6220)
+		b43_phy_ac_rxgain_aa52(modparam_bcm43602_rxgain,
+				       b43_current_band(dev->wl) == NL80211_BAND_2GHZ,
+				       w, &tbl_val);
 
 	cur = b43_phy_read_log(dev, 0x06dc + stride);
 	b43_phy_write(dev, 0x06dc + stride, d6220 ? cur : w[0]);

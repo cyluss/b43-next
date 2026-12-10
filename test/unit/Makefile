@@ -114,6 +114,7 @@ trace: $(BIN)
 # The self-tests of ac_trace, which fail with a non-zero exit.
 check: $(BIN)
 	./$(BIN) crsmin d6220 > /dev/null
+	./$(BIN) capdiff d6220 > /dev/null
 
 clean:
 	rm -rf build $(BIN) trace.*.out

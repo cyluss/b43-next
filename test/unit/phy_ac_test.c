@@ -99,6 +99,60 @@ static void b43_phy_ac_prb_rsp_plcp(struct b43_wldev *dev, u16 len)
 	}
 }
 
+/*
+ * Self-test of the #49 arms: the table 0x11 gate and the 0xaa52 RX gain
+ * words for each bcm43602_rxgain arm. Returns the count of failures.
+ */
+int b43_phy_ac_capdiff_selftest(void)
+{
+	static const struct {
+		bool rpcal;
+		u16 chip;
+		bool load;
+		bool want;
+	} gate[] = {
+		{ false, 0xaa52, true, true },
+		{ false, 0xaa52, false, false },
+		{ true, 0xaa52, false, false },
+		{ true, 0x4360, false, true },
+		{ false, 0x4360, true, false },
+	};
+	static const struct {
+		int arm;
+		bool band2g;
+		u16 w1, w2, w4, w5, w7, w9, tbl;
+	} rx[] = {
+		{ 0, false, 0x0604, 0x015a, 0x016a, 0x0018, 0x0008, 0x0008, 0xc0b5 },
+		{ 1, false, 0x0614, 0x015a, 0x016a, 0x0018, 0x0008, 0x0008, 0xc4b5 },
+		{ 2, false, 0x0614, 0x015a, 0x016a, 0x0028, 0x0018, 0x0018, 0xc4b5 },
+		{ 0, true, 0x0604, 0x014a, 0x014a, 0x0018, 0x0008, 0x0008, 0xc0b5 },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		bool got = b43_phy_ac_tbl11_wanted(gate[i].rpcal, gate[i].chip,
+						   gate[i].load);
+
+		if (got != gate[i].want) {
+			fprintf(stderr, "capdiff: tbl11 case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	for (i = 0; i < ARRAY_SIZE(rx); i++) {
+		u16 w[10], tbl;
+
+		b43_phy_ac_rxgain_aa52(rx[i].arm, rx[i].band2g, w, &tbl);
+		if (w[1] != rx[i].w1 || w[2] != rx[i].w2 ||
+		    w[4] != rx[i].w4 || w[5] != rx[i].w5 ||
+		    w[7] != rx[i].w7 || w[9] != rx[i].w9 || tbl != rx[i].tbl) {
+			fprintf(stderr, "capdiff: rxgain case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	return fails;
+}
+
 /* One probe-response PLCP pass, for an SSID of @ssid_len bytes. */
 void b43_phy_ac_prb_rsp_plcp_pass(struct b43_wldev *dev, unsigned int ssid_len)
 {

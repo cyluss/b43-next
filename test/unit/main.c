@@ -7,7 +7,8 @@
  * Usage:
  *   ./ac_trace [flow] [board]
  *     flow  = full (default) | up | down | switch_channel | periodic |
- *             op_init | rfkill | crsmin | rxiq_est_debug | rxiq_comp
+ *             op_init | rfkill | crsmin | capdiff | rxiq_est_debug |
+ *             rxiq_comp
  *     board = d6220 (default) | agcombo | dsl | tg789 | archer | macbook |
  *             r7000-2g | r7000-5g
  *
@@ -2407,6 +2408,12 @@ int main(int argc, char **argv)
 		 * have nobody to emit them.
 		 */
 		b43_phy_ac_noise_sample_done(&g_wldev);
+	} else if (!strcmp(flow, "capdiff")) {
+		/* Self-test of the #49 arms (no oracle). */
+		int fails = b43_phy_ac_capdiff_selftest();
+
+		fprintf(stderr, "capdiff: %s\n", fails ? "FAIL" : "PASS");
+		return fails ? 1 : 0;
 	} else if (!strcmp(flow, "crsmin")) {
 		/*
 		 * Self-test of the crsmin chain (uses no oracle). It runs
