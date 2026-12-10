@@ -612,6 +612,15 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 					       ht_cap->ampdu_factor)) - 1;
 				bsta->ampdu_tx_density = ht_cap->ampdu_density;
 			}
+			/* #22: the peer's ADDBA response A-MSDU bit. */
+			if (dev && dev->dev->core_rev == 49 &&
+			    b43_bcm43602_rx_stats())
+				wiphy_info(hw->wiphy,
+					   "BCM43602 (#22) tx ba operational tid=%u amsdu=%u buf_size=%u max_amsdu_len=%u max_rc_amsdu_len=%u\n",
+					   params->tid, params->amsdu,
+					   params->buf_size,
+					   params->sta->deflink.agg.max_amsdu_len,
+					   params->sta->deflink.agg.max_rc_amsdu_len);
 		}
 		return 0;
 	case IEEE80211_AMPDU_TX_STOP_CONT:
