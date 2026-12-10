@@ -36,22 +36,24 @@ mkdir -p "$OUT"
 IFACE=""
 # #1547: the test AP (user 2026-12-09: the DUT test AP is z83-arch; the MacBook
 # Wi-Fi is off the home AP). bcm43602-driver tools/set_lab_testap.py runs it:
-# a new random passphrase at each `up`, AP 192.168.77.1/24, iperf3 on 8000.
+# a new random passphrase at each `up`, AP at AP_ADDR, iperf3 on 8000.
 # tools/new_lab_testap_station_conf.py writes the station file (mode 600) from
 # the running AP over ssh. The passphrase is never printed.
 # #20: the AP host can move. Set AP_HOST and AP_TOOL in the
 # environment to use another AP host. The defaults are the z83-arch AP. The
-# AP address stays fixed: every AP host serves the same test network.
+# #44: the repository is public, so it holds no test network address. Set
+# AP_ADDR (AP address, no prefix) and STA_ADDR (station address with prefix
+# length, the last host of the AP net) in the environment.
 BCM_REPO=/home/kang/repos/bcm43602-driver
 AP_HOST="${AP_HOST:-root@z83-arch}"
 AP_TOOL="${AP_TOOL:-/root/set_lab_testap.py}"
-AP_ADDR=192.168.77.1
+AP_ADDR="${AP_ADDR:?set AP_ADDR to the test AP address (see docs/testing.md)}"
+STA_ADDR="${STA_ADDR:?set STA_ADDR to the station address/prefix (see docs/testing.md)}"
 echo "test AP host: $AP_HOST"
 IPERF_PORT=8000
 # bcm43602-driver run_tx.py #1274/#1439: a fixed address in place of DHCP,
 # the last host of the AP net. No default route is added: the wired link
-# keeps the MacBook's internet.
-STA_ADDR=192.168.77.254/24
+# keeps the MacBook's internet. STA_ADDR is set above.
 STA_CONF=/dev/shm/testap-dut.conf
 WPA_PID=/run/b43next-1547-wpa.pid
 STA_DEV=""
