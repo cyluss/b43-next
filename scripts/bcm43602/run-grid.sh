@@ -9,8 +9,8 @@
 #   args are module arguments split on commas, empty for the default. Arms
 #   split on "/" (the job command may not hold a ";").
 #   #31: an item "daily:NAME=VALUE" is not a fork argument. It goes to that
-#   arm's DAILY_SET (daily driver parameter, written in sysfs and read back by
-#   probe-step3.sh). Example: GRID='base=/r0=daily:txrate_vht=0'. A DAILY_SET
+#   arm's DAILY_SET (daily driver parameter, set at load time through a
+#   modprobe.d file and read back by probe-step3.sh). Example: GRID='base=/r0=daily:txrate_vht=0'. A DAILY_SET
 #   in the environment applies to every arm, before the arm's own items.
 # Each arm writes into $AJOB_OUT/arm-<name>/. grid.txt lists every arm's
 # speed lines. The exit code is 1 when a probe run fails its cleanup.

@@ -247,11 +247,26 @@ ping_ap() {
 DAILY_MODULE=bcm43602_min_drv
 DAILY_EPOCH="$(date +%s)"
 echo "b43next-29-daily-$DAILY_EPOCH" > /dev/kmsg
-# #31: DAILY_SET="name=value,..." writes daily module parameters in sysfs
-# before the join and reads them back. A mismatch marks the daily arm void.
-# Empty DAILY_SET changes nothing.
+# #31: DAILY_SET="name=value,..." sets daily module parameters at load time.
+# They are read-only in sysfs, so the values go into a modprobe.d file that
+# sorts last, the daily unit restarts with the module unloaded, and the values
+# are read back from sysfs. A mismatch marks the daily arm void. Empty
+# DAILY_SET writes no file and changes nothing.
+DAILY_SET_FILE=/run/modprobe.d/zz-b43next-daily-set.conf
 if [ -n "${DAILY_SET:-}" ]; then
-  if ! diag_daily_set_apply "$DAILY_SET" "/sys/module/$DAILY_MODULE/parameters" | tee -a "$SPEED_LINES"; then
+  set_ok=1
+  diag_daily_set_file_write "$DAILY_SET" "$DAILY_MODULE" "$DAILY_SET_FILE" | tee -a "$SPEED_LINES" || set_ok=0
+  if [ "$set_ok" = 1 ]; then
+    systemctl stop "$DAILY"
+    if [ -d "/sys/module/$DAILY_MODULE" ]; then rmmod "$DAILY_MODULE" 2>&1 || true; fi
+    systemctl start "$DAILY"
+    for _ in $(seq 1 30); do
+      [ -e "/sys/class/net/$DAILY_IFACE" ] && break
+      sleep 1
+    done
+    diag_daily_set_check "$DAILY_SET" "/sys/module/$DAILY_MODULE/parameters" | tee -a "$SPEED_LINES" || set_ok=0
+  fi
+  if [ "$set_ok" = 0 ]; then
     echo "daily arm_valid: no (DAILY_SET mismatch)" | tee -a "$SPEED_LINES"
   fi
 fi
@@ -277,6 +292,8 @@ journalctl -k --since "@$DAILY_EPOCH" --no-pager 2>&1 | \
   sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g' > "$OUT/kernel-daily.log" || true
 echo "kernel-daily.log lines: $(wc -l < "$OUT/kernel-daily.log")"
 diag_module_params "/sys/module/$DAILY_MODULE/parameters" > "$OUT/daily-module-args.txt"
+# #31: the DAILY_SET file goes before the fork phase.
+diag_daily_set_file_remove "$DAILY_SET_FILE" | tee -a "$SPEED_LINES"
 
 # 4. Daily driver out. Its ExecStopPost gives the card to brcmfmac.
 systemctl stop "$DAILY"

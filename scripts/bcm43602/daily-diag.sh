@@ -65,11 +65,47 @@ diag_daily_set_parse() {
   printf '%s' "$out"
 }
 
-# Applies DAILY_SET $1 to the module parameter directory $2. Prints
+# The modprobe options line for module $2 from DAILY_SET $1:
+# "options MODULE NAME=VALUE ...". Exit 1 when malformed. Empty $1: no output.
+diag_daily_set_conf() {
+  local pairs name val line
+  [ -n "$1" ] || return 0
+  pairs="$(diag_daily_set_parse "$1")" || return 1
+  line="options $2"
+  while read -r name val; do
+    [ -n "$name" ] && line+=" $name=$val"
+  done <<< "$pairs"
+  printf '%s\n' "$line"
+}
+
+# Writes the options line of DAILY_SET $1 for module $2 to file $3 and logs
+# "daily set file written". Empty $1: no file, no output. Exit 1 when malformed.
+diag_daily_set_file_write() {
+  local line
+  [ -n "$1" ] || return 0
+  if ! line="$(diag_daily_set_conf "$1" "$2")"; then
+    echo "daily set: malformed DAILY_SET mismatch"
+    return 1
+  fi
+  mkdir -p "$(dirname "$3")"
+  printf '%s\n' "$line" > "$3"
+  echo "daily set file written"
+}
+
+# Removes file $1 when it exists and logs "daily set file removed".
+diag_daily_set_file_remove() {
+  if [ -e "$1" ]; then
+    rm -f "$1"
+    echo "daily set file removed"
+  fi
+}
+
+# Checks DAILY_SET $1 against the module parameter directory $2 (values set
+# at load time, #31). Prints
 # "daily set NAME=VALUE readback=READ" per pair, with " mismatch" when the
 # readback differs. Last line "daily set arm_valid: yes|no". Exit 1 when the
 # list is malformed or a pair mismatches. Empty $1: no output, exit 0.
-diag_daily_set_apply() {
+diag_daily_set_check() {
   local list="$1" dir="$2" pairs name val rb bad=0
   [ -n "$list" ] || return 0
   if ! pairs="$(diag_daily_set_parse "$list")"; then
@@ -79,7 +115,6 @@ diag_daily_set_apply() {
   fi
   while read -r name val; do
     [ -n "$name" ] || continue
-    { printf '%s' "$val" > "$dir/$name"; } 2>/dev/null || true
     rb="$(cat "$dir/$name" 2>/dev/null || echo '-')"
     if [ "$rb" = "$val" ]; then
       echo "daily set $name=$val readback=$rb"
