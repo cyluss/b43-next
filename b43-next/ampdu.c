@@ -278,8 +278,10 @@ static struct sk_buff *b43_ampdu_tx_peek(struct b43_wl *wl,
 
 	if (!skb) {
 		skb = ieee80211_tx_dequeue(wl->hw, txq);
-		if (skb)
+		if (skb) {
+			b43_tx_amsdu_note(wl, skb);	/* #22 */
 			__skb_queue_tail(&t->queue, skb);
+		}
 	}
 	return skb;
 }

@@ -57,6 +57,7 @@
 #include "lo.h"
 #include "sdio.h"
 #include "rx_lazy49.h"
+#include "tx_amsdu49.h"
 #include <linux/mmc/sdio_func.h>
 
 MODULE_DESCRIPTION("Broadcom B43 wireless driver");
@@ -224,6 +225,18 @@ MODULE_PARM_DESC(rx_lazy, "Delay the RX interrupt by up to this many us, to rece
 static unsigned int modparam_bcm43602_rx_lazy_reg_value;
 module_param_named(bcm43602_rx_lazy_reg_value, modparam_bcm43602_rx_lazy_reg_value, uint, 0444);
 MODULE_PARM_DESC(bcm43602_rx_lazy_reg_value, "BCM43602 (core rev 49): raw RX lazy word (0x100) written at core init; 0 = no write (default), stock 0x20000064");
+
+/*
+ * #22: TCP ACK packing into TX A-MSDUs. 0 and 5 let small MSDUs such as TCP
+ * ACKs join, at most 5 to an A-MSDU.
+ */
+static unsigned int modparam_bcm43602_tx_amsdu_min_bytes = 1000;
+module_param_named(bcm43602_tx_amsdu_min_bytes, modparam_bcm43602_tx_amsdu_min_bytes, uint, 0444);
+MODULE_PARM_DESC(bcm43602_tx_amsdu_min_bytes, "Smallest MSDU, in bytes, that joins a TX A-MSDU (default 1000, 0 = TCP ACKs join too)");
+
+static unsigned int modparam_bcm43602_tx_amsdu_max_count;
+module_param_named(bcm43602_tx_amsdu_max_count, modparam_bcm43602_tx_amsdu_max_count, uint, 0444);
+MODULE_PARM_DESC(bcm43602_tx_amsdu_max_count, "Most MSDUs in one TX A-MSDU (default 0 = no driver limit, mac80211 limits it)");
 
 static int modparam_allhwsupport = 1;
 module_param_named(allhwsupport, modparam_allhwsupport, int, 0444);
@@ -4113,6 +4126,12 @@ static void b43_rx_stats49(struct b43_wldev *dev, const char *at)
 		   d->rx_ring_used_max_count, d->rx_frames_per_irq_max);
 	d->rx_ring_used_max_count = 0;
 	d->rx_frames_per_irq_max = 0;
+	/* #22: TX A-MSDUs since the last line, to see TCP ACKs packed. */
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#22) tx at=%s tx_amsdu_count=%lu tx_amsdu_subframe_count=%lu\n",
+		   at, dev->tx_amsdu_count, dev->tx_amsdu_subframe_count);
+	dev->tx_amsdu_count = 0;
+	dev->tx_amsdu_subframe_count = 0;
 }
 
 /* #22: for b43_ampdu_action(), whether bcm43602_rx_stats is set. */
@@ -5007,7 +5026,33 @@ static bool b43_op_can_aggregate_in_amsdu(struct ieee80211_hw *hw,
 					  struct sk_buff *head,
 					  struct sk_buff *skb)
 {
-	return skb->len >= 1000;
+	unsigned int subframes = 1;
+	struct sk_buff *frag;
+
+	skb_walk_frags(head, frag)
+		subframes++;
+	return b43_tx_amsdu_may_join(skb->len,
+				     modparam_bcm43602_tx_amsdu_min_bytes,
+				     subframes,
+				     modparam_bcm43602_tx_amsdu_max_count);
+}
+
+/*
+ * #22: with bcm43602_rx_stats, count the A-MSDUs and their MSDUs that
+ * mac80211 hands out, for the "tx at=tick" line.
+ */
+void b43_tx_amsdu_note(struct b43_wl *wl, struct sk_buff *skb)
+{
+	struct b43_wldev *dev = wl->current_dev;
+	struct sk_buff *frag;
+
+	if (!modparam_bcm43602_rx_stats || !dev ||
+	    !(IEEE80211_SKB_CB(skb)->control.flags & IEEE80211_TX_CTRL_AMSDU))
+		return;
+	dev->tx_amsdu_count++;
+	dev->tx_amsdu_subframe_count++;
+	skb_walk_frags(skb, frag)
+		dev->tx_amsdu_subframe_count++;
 }
 
 static bool b43_tx_pulls(struct b43_wldev *dev)
@@ -5077,6 +5122,7 @@ static int b43_tx_pull_round(struct b43_wldev *dev, int ac, bool ofdm_op)
 		while (b43_dma_tx_room(dev, ac) &&
 		       (skb = ieee80211_tx_dequeue(hw, txq))) {
 			taken++;
+			b43_tx_amsdu_note(wl, skb);	/* #22 */
 			if (unlikely(skb->len < 2 + 2 + 6 ||
 				     !b43_tx_rates_ok(dev,
 						      IEEE80211_SKB_CB(skb)))) {
@@ -5207,6 +5253,7 @@ static void b43_ps_release_sta(void *data, struct ieee80211_sta *sta)
 				skb = ieee80211_tx_dequeue(hw, sta->txq[tid]);
 			if (!skb)
 				break;
+			b43_tx_amsdu_note(hw_to_b43_wl(hw), skb);	/* #22 */
 			__skb_queue_tail(&frames, skb);
 			nframes--;
 		}
@@ -7692,6 +7739,14 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	if (phy->type == B43_PHYTYPE_LCN40)
 		b43_mac_switch_freq(dev, 0);
 	b43_rx_lazy_init(dev);
+	if (modparam_bcm43602_rx_stats && dev->dev->core_rev == 49 &&
+	    !dev->bcm43602_tx_amsdu_logged) {
+		/* #22: the TX A-MSDU gate in force, once. */
+		dev->bcm43602_tx_amsdu_logged = true;
+		b43info(dev->wl, "BCM43602 (#22) tx amsdu min_bytes=%u max_count=%u\n",
+			modparam_bcm43602_tx_amsdu_min_bytes,
+			modparam_bcm43602_tx_amsdu_max_count);
+	}
 	/* The microcode drops longer frames, by default those over 2352
 	 * bytes: a QoS data frame with CCMP and a 2304-byte MSDU is longer.
 	 * DMA receives them into several buffers. */

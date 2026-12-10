@@ -115,6 +115,7 @@ trace: $(BIN)
 check: $(BIN)
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) rx_lazy d6220
+	./$(BIN) tx_amsdu d6220
 
 clean:
 	rm -rf build $(BIN) trace.*.out

@@ -37,6 +37,7 @@ extern enum nl80211_band b43_test_band;
 #include "../board_profile.h"
 #include "leds.h"
 #include "../../b43-next/rx_lazy49.h"
+#include "../../b43-next/tx_amsdu49.h"
 
 /*
  * The calibration statistics, with AC_CALSTAT set: calstat.c keeps them as in
@@ -2123,6 +2124,22 @@ int main(int argc, char **argv)
 		bad |= b43_bcm43602_rx_lazy_word(42, 0x20000064) != 0;
 		bad |= b43_bcm43602_rx_lazy_word(30, 0x20000064) != 0;
 		printf("rx_lazy %s\n", bad ? "FAIL" : "ok");
+		return bad;
+	}
+	if (!strcmp(flow, "tx_amsdu")) {
+		/* #22: the TX A-MSDU size gate and subframe limit. */
+		int bad = 0;
+
+		/* Default 1000 / 0: ACKs stay out, full MSDUs join. */
+		bad |= b43_tx_amsdu_may_join(66, 1000, 1, 0);
+		bad |= !b43_tx_amsdu_may_join(1000, 1000, 1, 0);
+		bad |= !b43_tx_amsdu_may_join(1500, 1000, 7, 0);
+		/* Daily setting 0 / 5: ACKs join, at most 5 subframes. */
+		bad |= !b43_tx_amsdu_may_join(66, 0, 1, 5);
+		bad |= !b43_tx_amsdu_may_join(66, 0, 4, 5);
+		bad |= b43_tx_amsdu_may_join(66, 0, 5, 5);
+		bad |= b43_tx_amsdu_may_join(1500, 0, 5, 5);
+		printf("tx_amsdu %s\n", bad ? "FAIL" : "ok");
 		return bad;
 	}
 	if (!strcmp(flow, "led_pins")) {
