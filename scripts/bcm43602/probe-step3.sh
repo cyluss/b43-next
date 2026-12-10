@@ -8,6 +8,8 @@
 # Writes kernel.log, summary.txt and cleanup.log into $AJOB_OUT (or ./probe-out).
 # With PROBE_SPEED=1 also ap-station.txt: the test AP's counters of the test
 # device, once per second in each fork iperf3 test (#33, ap-station.sh).
+# With SNIFF_HOST set also sniff.txt: one masked monitor capture summary per
+# fork phase from the capture host (#37, sniff-summary.sh).
 #
 # The test AP (#1547, user 2026-12-09): z83-arch, started by bcm43602-driver
 # tools/set_lab_testap.py with a new passphrase at each start. The station file
@@ -190,6 +192,17 @@ route_defaults() {
 AP_STATION_OUT="$OUT/ap-station.txt"
 AP_STATION_DUT=""
 : > "$AP_STATION_OUT"
+# shellcheck source=sniff-summary.sh
+. "$HERE/sniff-summary.sh"
+# #37: with SNIFF_HOST set (ssh target of the capture host, monitor
+# SNIFF_IFACE, default mon0), one masked capture summary per fork phase. The
+# pcap stays on the capture host. SNIFF_AP is the AP address (not printed).
+SNIFF_OUT="$OUT/sniff.txt"
+SNIFF_AP=""
+if [ -n "${SNIFF_HOST:-}" ]; then
+  : > "$SNIFF_OUT"
+  echo "sniff host set, iface ${SNIFF_IFACE:-mon0}" | tee -a "$SPEED_LINES"
+fi
 ROUTE_START="$(route_defaults)"
 ROUTE_START_RAW="$(ip -4 route show default 2>&1 || true)"
 echo "default routes at start: $ROUTE_START" | tee -a "$SPEED_LINES"
@@ -214,17 +227,23 @@ route_check() {
 PROBE_DOWN_S="${PROBE_DOWN_S:-20}"
 PROBE_UP_S="${PROBE_UP_S:-10}"
 speed_run() {
-  local dev="$1" who="$2" dir i rc f spid len
+  local dev="$1" who="$2" dir i rc f spid len npid
   for dir in down up; do
     for i in 1 2 3; do
       f="$OUT/iperf-$who-$dir-$i.txt"
       rc=0
       # #33: AP station counters once per second during the fork tests.
       spid=""
+      npid=""
       if [ "$who" = fork ]; then
         if [ "$dir" = down ]; then len="$PROBE_DOWN_S"; else len="$PROBE_UP_S"; fi
         ap_station_sample "$who-$dir-$i" $((len + 2)) "$AP_STATION_DUT" "$AP_STATION_OUT" &
         spid=$!
+        # #37: monitor capture of the same phase on the capture host.
+        if [ -n "${SNIFF_HOST:-}" ]; then
+          sniff_sample "$who-$dir-$i" $((len + 2)) "$AP_STATION_DUT" "$SNIFF_AP" "$SNIFF_OUT" &
+          npid=$!
+        fi
       fi
       if [ "$dir" = down ]; then
         timeout $((PROBE_DOWN_S + 20)) iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -R -t "$PROBE_DOWN_S" -f M > "$f" 2>&1 || rc=$?
@@ -236,6 +255,10 @@ speed_run() {
       if [ -n "$spid" ]; then
         wait "$spid" || true
         ap_station_summary "$who-$dir-$i" "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
+      fi
+      if [ -n "$npid" ]; then
+        wait "$npid" || true
+        sniff_summary "$who-$dir-$i" "$SNIFF_OUT" | tee -a "$SPEED_LINES"
       fi
     done
   done
@@ -407,6 +430,8 @@ if [ -n "$IFACE" ]; then
       ping_sizes "$IFACE" fork
       # #33: the AP selects the station by this address. It is not printed.
       AP_STATION_DUT="$(cat "/sys/class/net/$IFACE/address" 2>/dev/null || true)"
+      # #37: the capture selects frames by the AP address (the BSSID). Not printed.
+      SNIFF_AP="$(iw dev "$IFACE" link 2>/dev/null | sed -n 's/^Connected to \([0-9a-fA-F:]*\).*/\1/p' | head -n 1)"
       speed_run "$IFACE" fork
       ap_station_sample fork-after 1 "$AP_STATION_DUT" "$AP_STATION_OUT"
       ap_station_summary fork-after "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
