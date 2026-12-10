@@ -1875,6 +1875,35 @@ static int b43_rx_rate_ht(const u8 *p, struct ieee80211_rx_status *status)
 	return p[0] & 0x7f;
 }
 
+/*
+ * The SIG bytes to decode the rate of an AC microcode frame from (#35).
+ * On core rev 49 the MPDUs of an A-MPDU after the first carry all-zero SIG
+ * bytes (the reference driver: 100% of the frames that decode as VHT MCS 0
+ * had bytes 0-3 zero), and zeros decode as VHT MCS 0, 1 stream, 20 MHz. An
+ * HT or VHT frame with a SIG keeps it; one without takes the last kept SIG of
+ * its frame type and channel, as the HT path does for its later MPDUs.
+ * NULL when there is none. Legacy frames get their own bytes.
+ */
+const u8 *b43_rx_ac_sig(struct b43_wldev *dev, const u8 *plcp, u16 phystat0,
+			u16 channel)
+{
+	u16 ftype = phystat0 & B43_RX_PHYST0_FTYPE;
+
+	if (ftype != B43_RX_PHYST0_HT && ftype != B43_RX_PHYST0_VHT)
+		return plcp;
+	if (get_unaligned_le32(plcp) || get_unaligned_le16(plcp + 4)) {
+		memcpy(dev->rx_ac_sig, plcp, sizeof(dev->rx_ac_sig));
+		dev->rx_ac_sig_ftype = ftype;
+		dev->rx_ac_sig_channel = channel;
+		dev->rx_ac_sig_valid = true;
+		return plcp;
+	}
+	if (!dev->rx_ac_sig_valid || dev->rx_ac_sig_ftype != ftype ||
+	    dev->rx_ac_sig_channel != channel)
+		return NULL;
+	return dev->rx_ac_sig;
+}
+
 static int b43_rx_rate_ac(struct b43_plcp_hdr6 *plcp, u16 phystat0,
 			  bool rx_5ghz, struct ieee80211_rx_status *status)
 {
@@ -2355,7 +2384,17 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	}
 
 	if (fh->rx_rate) {
-		rate_idx = fh->rx_rate(plcp, phystat0, rx_5ghz, &status);
+		/* #35: a later MPDU of an A-MPDU has no SIG of its own. All
+		 * zeros are no SIG on any core: VHT-SIG-A1 bit 2 is reserved 1. */
+		const u8 *sig = b43_rx_ac_sig(dev, plcp->raw, phystat0, chanstat);
+
+		if (sig)
+			rate_idx = fh->rx_rate((struct b43_plcp_hdr6 *)sig,
+					       phystat0, rx_5ghz, &status);
+		else if (rx_5ghz)
+			rate_idx = 0;	/* rate unknown: the band's lowest */
+		else
+			rate_idx = ARRAY_SIZE(b43_cck_rates);
 	} else if (ht && (phystat0 & B43_RX_PHYST0_PRE_N)) {
 		/* Type 2 is HT, not a legacy CCK rate code. A
 		 * failed HT-SIG cannot provide trustworthy MCS metadata. */

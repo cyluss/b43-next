@@ -1122,6 +1122,11 @@ struct b43_wldev {
 	u16 rx_ht_channel;
 	u8 rx_ht_plcp[6];
 	bool rx_ht_valid;
+	/* The last HT or VHT SIG of the AC microcode (#35), wl->mutex. */
+	u8 rx_ac_sig[6];
+	u16 rx_ac_sig_ftype;
+	u16 rx_ac_sig_channel;
+	bool rx_ac_sig_valid;
 	/* Acked A-MPDU TX status awaiting its Block Ack bitmap package. */
 	u32 ampdu_txstat[2];
 	bool ampdu_txstat_pending;

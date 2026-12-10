@@ -486,6 +486,8 @@ u16 b43_legacy_phy_ctl1(struct b43_wldev *dev, u8 rate);
 void b43_generate_plcp_hdr(struct b43_plcp_hdr4 *plcp,
 			   const u16 octets, const u8 bitrate);
 
+const u8 *b43_rx_ac_sig(struct b43_wldev *dev, const u8 *plcp, u16 phystat0,
+			u16 channel);
 void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr);
 void b43_rx_amsdu_free(struct b43_wldev *dev);
 

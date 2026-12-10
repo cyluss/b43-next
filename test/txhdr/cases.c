@@ -823,6 +823,76 @@ static void ampdu49_single_ack_checks(void)
 		       !b43_txstatus_ampdu_acked(&st, &s, true));
 }
 
+/*
+ * #35: the RX rate of the AC microcode's HT and VHT frames. On core rev 49
+ * the MPDUs of an A-MPDU after the first carry all-zero SIG bytes, which
+ * decode as VHT MCS 0, 1 stream, 20 MHz. They take the SIG of the last
+ * frame that carried one, on the same channel and of the same frame type.
+ */
+static unsigned int rxsig_failed;
+
+static void rxsig_expect(const char *what, bool ok)
+{
+	if (ok)
+		return;
+	rxsig_failed++;
+	txhdr_text("rxsig FAIL", what);
+}
+
+static void rxsig_checks(void)
+{
+	/* VHT-SIG-A1/A2 of MCS 4, 1 stream, 20 MHz, long GI */
+	static const u8 vht_mcs4[6] = { 0x00, 0x00, 0x00, 0x40, 0x00, 0x00 };
+	/* VHT MCS 7, 2 streams, 80 MHz */
+	static const u8 vht_mcs7[6] = { 0x02, 0x04, 0x00, 0x70, 0x00, 0x00 };
+	/* HT-SIG of MCS 5 */
+	static const u8 ht_mcs5[6] = { 0x05, 0x00, 0x00, 0x00, 0x00, 0x00 };
+	static const u8 zero[6];
+	const u16 vht = B43_RX_PHYST0_VHT, ht = B43_RX_PHYST0_HT;
+	static struct b43_wldev rdev;
+	const u8 *p;
+
+	/* No first MPDU seen: no SIG */
+	rxsig_expect("zero, nothing cached: NULL",
+		     !b43_rx_ac_sig(&rdev, zero, vht, 36));
+
+	/* First MPDU: its own SIG, and it is kept */
+	p = b43_rx_ac_sig(&rdev, vht_mcs4, vht, 36);
+	rxsig_expect("first: own SIG", p && !memcmp(p, vht_mcs4, 6));
+
+	/* Non-first MPDU: the first MPDU's SIG, not the zeros */
+	p = b43_rx_ac_sig(&rdev, zero, vht, 36);
+	rxsig_expect("non-first: first's SIG", p && !memcmp(p, vht_mcs4, 6));
+	p = b43_rx_ac_sig(&rdev, zero, vht, 36);
+	rxsig_expect("non-first again: first's SIG",
+		     p && !memcmp(p, vht_mcs4, 6));
+
+	/* A new A-MPDU at another rate replaces it */
+	b43_rx_ac_sig(&rdev, vht_mcs7, vht, 36);
+	p = b43_rx_ac_sig(&rdev, zero, vht, 36);
+	rxsig_expect("next A-MPDU: its SIG", p && !memcmp(p, vht_mcs7, 6));
+
+	/* Another channel or another frame type: no SIG */
+	rxsig_expect("other channel: NULL",
+		     !b43_rx_ac_sig(&rdev, zero, vht, 40));
+	b43_rx_ac_sig(&rdev, vht_mcs7, vht, 36);
+	rxsig_expect("other frame type: NULL",
+		     !b43_rx_ac_sig(&rdev, zero, ht, 36));
+
+	/* HT the same way */
+	b43_rx_ac_sig(&rdev, ht_mcs5, ht, 36);
+	p = b43_rx_ac_sig(&rdev, zero, ht, 36);
+	rxsig_expect("HT non-first: first's SIG", p && !memcmp(p, ht_mcs5, 6));
+
+	/* Legacy frames pass through and leave the cache alone */
+	p = b43_rx_ac_sig(&rdev, zero, B43_RX_PHYST0_OFDM, 36);
+	rxsig_expect("OFDM: own bytes", p == zero);
+	p = b43_rx_ac_sig(&rdev, zero, ht, 36);
+	rxsig_expect("HT after OFDM: first's SIG", p && !memcmp(p, ht_mcs5, 6));
+
+	txhdr_value("rxsig failed", rxsig_failed);
+}
+
 void txhdr_run(void)
 {
 	unsigned int i;
@@ -844,4 +914,5 @@ void txhdr_run(void)
 	ampdu49_counter_checks();
 	ampdu49_single_ack_checks();
 	txhdr_value("ampdu49 failed", ampdu49_failed);
+	rxsig_checks();
 }
