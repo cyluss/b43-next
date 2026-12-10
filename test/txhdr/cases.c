@@ -823,6 +823,41 @@ static void ampdu49_single_ack_checks(void)
 		       !b43_txstatus_ampdu_acked(&st, &s, true));
 }
 
+/* #22: the helpers behind the per-second RX counter line of core rev 49. */
+static unsigned int rx49_failed;
+
+static void rx49_expect(const char *what, bool ok)
+{
+	if (ok)
+		return;
+	rx49_failed++;
+	txhdr_text("rx49 FAIL", what);
+}
+
+static void rx49_counter_checks(void)
+{
+	struct b43_rxdiag49 d;
+
+	memset(&d, 0, sizeof(d));
+	rx49_expect("no drop, total 0", b43_rxdiag49_drop_total(&d) == 0);
+	d.drop[B43_RXD49_DMA_LEN0] = 2;
+	d.drop[B43_RXD49_DECERR] = 3;
+	d.drop[B43_RXD49_BAD_PHYTYPE] = 5;
+	rx49_expect("drops summed over every reason",
+		    b43_rxdiag49_drop_total(&d) == 10);
+
+	b43_rxdiag49_rx_frame(&d, 1500);
+	b43_rxdiag49_rx_frame(&d, 100);
+	rx49_expect("two frames counted", d.to_mac80211 == 2);
+	rx49_expect("their bytes summed", d.rx_bytes == 1600);
+
+	b43_rxdiag49_ring_used(&d, 4);
+	b43_rxdiag49_ring_used(&d, 9);
+	b43_rxdiag49_ring_used(&d, 3);
+	rx49_expect("ring use keeps the largest run",
+		    d.rx_ring_used_max_count == 9);
+}
+
 void txhdr_run(void)
 {
 	unsigned int i;
@@ -844,4 +879,6 @@ void txhdr_run(void)
 	ampdu49_counter_checks();
 	ampdu49_single_ack_checks();
 	txhdr_value("ampdu49 failed", ampdu49_failed);
+	rx49_counter_checks();
+	txhdr_value("rx49 failed", rx49_failed);
 }

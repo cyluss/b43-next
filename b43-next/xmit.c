@@ -2473,7 +2473,7 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 				le16_to_cpu(fctl), skb->len, padding,
 				plcp->raw, status.band, status.freq,
 				status.signal, status.flag);
-		dev->rxdiag49.to_mac80211++;
+		b43_rxdiag49_rx_frame(&dev->rxdiag49, skb->len);
 		/* #1542: unicast to our address; the retry bit tells
 		 * whether the sender got our ACK for an earlier copy. */
 		if (skb->len >= 10 &&

@@ -167,6 +167,14 @@ module_param_named(bcm43602_tx_ampdu_single_ack,
 		   modparam_bcm43602_tx_ampdu_single_ack, int, 0444);
 MODULE_PARM_DESC(bcm43602_tx_ampdu_single_ack, "BCM43602 (core rev 49): with TX A-MPDU, judge a TX status of one MPDU by its ACK bit, 1 (default); 0 turns this off and uses the block ack bitmap");
 
+/*
+ * BCM43602 (#22): one receive line per second on core rev 49, to show where
+ * a download stalls. Off by default.
+ */
+static bool modparam_bcm43602_rx_stats;
+module_param_named(bcm43602_rx_stats, modparam_bcm43602_rx_stats, bool, 0444);
+MODULE_PARM_DESC(bcm43602_rx_stats, "BCM43602 (core rev 49) diagnostic: log the RX counters once per second (default off)");
+
 static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
 {
 	return dev && dev->dev->core_rev == 49 && !modparam_bcm43602_tx;
@@ -4074,6 +4082,27 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 }
 
 /*
+ * #22: the receive counters since the interface start, with
+ * bcm43602_rx_stats. rx_ring_used_max_count is the most RX ring slots one
+ * b43_dma_rx() run took since the last line, and starts again at 0.
+ * rx_desc_uflow_count counts the interrupts with RDESC_UFLOW: the ring ran
+ * out of descriptors. rx_fcs_fail_count counts frames passed up with a bad
+ * FCS. No A-MPDU subframe count: the RX header gives no A-MPDU bit that
+ * this driver reads.
+ */
+static void b43_rx_stats49(struct b43_wldev *dev, const char *at)
+{
+	struct b43_rxdiag49 *d = &dev->rxdiag49;
+
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#22) rx at=%s rx_frame_count=%lu rx_bytes=%lu rx_desc_uflow_count=%lu rx_fcs_fail_count=%lu rx_drop_count=%lu rx_irq_count=%lu rx_ring_used_max_count=%u\n",
+		   at, d->to_mac80211, d->rx_bytes, d->uflow, d->fcs_flagged,
+		   b43_rxdiag49_drop_total(d), d->rx_irqs,
+		   d->rx_ring_used_max_count);
+	d->rx_ring_used_max_count = 0;
+}
+
+/*
  * The RX registers. @classctl is the PHY classifier word, read by the
  * caller with the MAC suspended, or negative where it could not be read.
  * Nothing is written: the reason registers are read, not acknowledged.
@@ -4567,6 +4596,8 @@ static void do_periodic_work(struct b43_wldev *dev)
 		dev->rxdiag49.next_print = jiffies + HZ;
 		b43_rxdiag49_counts(dev, "tick");
 		b43_rxdiag49_shm(dev, "tick");
+		if (modparam_bcm43602_rx_stats)		/* #22 */
+			b43_rx_stats49(dev, "tick");
 	}
 
 	if (dev->phy.ops->pwork_1sec)

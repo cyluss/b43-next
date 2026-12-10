@@ -1023,8 +1023,42 @@ struct b43_rxdiag49 {
 	u16 last_phystat0;
 	u16 last_chanstat;
 	u32 last_macstat;
+	/*
+	 * #22: bytes of the frames given to mac80211, and the most RX ring
+	 * slots one b43_dma_rx() run took since the last "rx at=" line.
+	 */
+	unsigned long rx_bytes;
+	unsigned int rx_ring_used_max_count;
 	unsigned long next_print;	/* jiffies of the next count line */
 };
+
+/* #22: the RX drops of every reason, summed. */
+static inline unsigned long
+b43_rxdiag49_drop_total(const struct b43_rxdiag49 *d)
+{
+	unsigned long n = 0;
+	unsigned int i;
+
+	for (i = 0; i < B43_RXD49_NR; i++)
+		n += d->drop[i];
+	return n;
+}
+
+/* #22: one frame of @len bytes queued for mac80211. */
+static inline void b43_rxdiag49_rx_frame(struct b43_rxdiag49 *d,
+					 unsigned int len)
+{
+	d->to_mac80211++;
+	d->rx_bytes += len;
+}
+
+/* #22: @used RX ring slots taken in one b43_dma_rx() run. */
+static inline void b43_rxdiag49_ring_used(struct b43_rxdiag49 *d,
+					  unsigned int used)
+{
+	if (used > d->rx_ring_used_max_count)
+		d->rx_ring_used_max_count = used;
+}
 
 /* The type of the firmware file. */
 enum b43_firmware_file_type {
