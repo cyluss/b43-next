@@ -39,6 +39,7 @@ extern enum nl80211_band b43_test_band;
 #include "../../b43-next/rx_lazy49.h"
 #include "../../b43-next/dma0_stock49.h"
 #include "../../b43-next/tx_amsdu49.h"
+#include "../../b43-next/rx_rate49.h"
 
 /*
  * The calibration statistics, with AC_CALSTAT set: calstat.c keeps them as in
@@ -2139,6 +2140,27 @@ int main(int argc, char **argv)
 		bad |= b43_bcm43602_dma0_ack(49, true, 0x00002000) != 0;
 		bad |= b43_bcm43602_dma0_ack(30, true, 0x00012000) != 0x00012000;
 		printf("dma0_stock %s\n", bad ? "FAIL" : "ok");
+		return bad;
+	}
+	if (!strcmp(flow, "rx_rate")) {
+		/* #22: the per-second RX rate counts. */
+		struct b43_rx_rate49 r;
+		int bad = 0;
+
+		memset(&r, 0, sizeof(r));
+		b43_rx_rate49_count(&r, B43_RX_RATE49_HT, 15, 0, 1, true);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_HT, 7, 0, 0, false);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_VHT, 9, 1, 2, true);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_VHT, 12, 2, 0, false);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_LEGACY, 4, 0, 0, false);
+		bad |= r.ht_count != 2 || r.vht_count != 2 || r.legacy_count != 1;
+		/* HT MCS 15 is 2 streams, MCS 7 of each stream. */
+		bad |= r.nss1_count != 2 || r.nss2_count != 2;
+		bad |= r.mcs_count[7] != 2 || r.mcs_count[9] != 1;
+		bad |= r.mcs_bad_count != 1;
+		bad |= r.sgi_count != 2;
+		bad |= r.bw20_count != 3 || r.bw40_count != 1 || r.bw80_count != 1;
+		printf("rx_rate %s\n", bad ? "FAIL" : "ok");
 		return bad;
 	}
 	if (!strcmp(flow, "tx_amsdu")) {

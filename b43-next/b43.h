@@ -20,6 +20,7 @@
 #include "phy_common.h"
 #include "fw_layout.h"
 #include "ampdu.h"
+#include "rx_rate49.h"
 
 
 #ifdef CONFIG_B43_NEXT_DEBUG
@@ -1036,6 +1037,8 @@ struct b43_rxdiag49 {
 	 */
 	unsigned long rx_irq_frames_start;
 	unsigned int rx_frames_per_irq_max;
+	/* #22: data frame rates since the last "rxrate at=" line */
+	struct b43_rx_rate49 rx_rate;
 	unsigned long next_print;	/* jiffies of the next count line */
 };
 

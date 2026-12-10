@@ -4138,6 +4138,20 @@ static void b43_rx_stats49(struct b43_wldev *dev, const char *at)
 	d->rx_irq_uflow_count = 0;
 	d->rx_ring_used_max_count = 0;
 	d->rx_frames_per_irq_max = 0;
+	/* #22: data frame rates since the last line (rx_rate49.h). */
+	{
+		const struct b43_rx_rate49 *r = &d->rx_rate;
+		const unsigned long *c = r->mcs_count;
+
+		wiphy_info(dev->wl->hw->wiphy,
+			   "BCM43602 (#22) rxrate at=%s rx_ht_count=%lu rx_vht_count=%lu rx_legacy_count=%lu rx_nss1_count=%lu rx_nss2_count=%lu rx_mcs_hist=%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu rx_mcs_bad_count=%lu rx_sgi_count=%lu rx_bw20_count=%lu rx_bw40_count=%lu rx_bw80_count=%lu\n",
+			   at, r->ht_count, r->vht_count, r->legacy_count,
+			   r->nss1_count, r->nss2_count, c[0], c[1], c[2], c[3],
+			   c[4], c[5], c[6], c[7], c[8], c[9], r->mcs_bad_count,
+			   r->sgi_count, r->bw20_count, r->bw40_count,
+			   r->bw80_count);
+		memset(&d->rx_rate, 0, sizeof(d->rx_rate));
+	}
 	/* #22: TX A-MSDUs since the last line, to see TCP ACKs packed. */
 	wiphy_info(dev->wl->hw->wiphy,
 		   "BCM43602 (#22) tx at=%s tx_amsdu_count=%lu tx_amsdu_subframe_count=%lu\n",
