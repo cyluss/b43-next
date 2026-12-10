@@ -9,7 +9,7 @@
 # With PROBE_SPEED=1 also ap-station.txt: the test AP's counters of the test
 # device, once per second in each fork iperf3 test (#33, ap-station.sh).
 # With SNIFF_HOST set also sniff.txt: one masked monitor capture summary per
-# fork phase from the capture host (#37, sniff-summary.sh).
+# fork and daily phase from the capture host (#37, #43, sniff-summary.sh).
 #
 # The test AP (#1547, user 2026-12-09): z83-arch, started by bcm43602-driver
 # tools/set_lab_testap.py with a new passphrase at each start. The station file
@@ -197,8 +197,13 @@ AP_STATION_DUT=""
 # #37: with SNIFF_HOST set (ssh target of the capture host, monitor
 # SNIFF_IFACE, default mon0), one masked capture summary per fork phase. The
 # pcap stays on the capture host. SNIFF_AP is the AP address (not printed).
+# #43: the reference driver phases too (daily-...). SNIFF_DUT is the test
+# device address of the phase (not printed).
+# shellcheck source=sniff-phase.sh
+. "$HERE/sniff-phase.sh"
 SNIFF_OUT="$OUT/sniff.txt"
 SNIFF_AP=""
+SNIFF_DUT=""
 if [ -n "${SNIFF_HOST:-}" ]; then
   : > "$SNIFF_OUT"
   echo "sniff host set, iface ${SNIFF_IFACE:-mon0}" | tee -a "$SPEED_LINES"
@@ -231,6 +236,9 @@ PROBE_DOWN_S="${PROBE_DOWN_S:-20}"
 PROBE_UP_S="${PROBE_UP_S:-10}"
 speed_run() {
   local dev="$1" who="$2" dir i rc f spid dpid len npid
+  # #43: the capture selects frames by these addresses (not printed).
+  SNIFF_DUT="$(cat "/sys/class/net/$dev/address" 2>/dev/null || true)"
+  SNIFF_AP="$(sniff_link_ap "$dev")"
   for dir in down up; do
     for i in 1 2 3; do
       f="$OUT/iperf-$who-$dir-$i.txt"
@@ -239,15 +247,13 @@ speed_run() {
       spid=""
       npid=""
       dpid=""
+      if [ "$dir" = down ]; then len="$PROBE_DOWN_S"; else len="$PROBE_UP_S"; fi
+      # #37, #43: monitor capture of the phase on the capture host, for the
+      # fork and the reference driver.
+      sniff_phase_start "$who-$dir-$i" $((len + 2))
       if [ "$who" = fork ]; then
-        if [ "$dir" = down ]; then len="$PROBE_DOWN_S"; else len="$PROBE_UP_S"; fi
         ap_station_sample "$who-$dir-$i" $((len + 2)) "$AP_STATION_DUT" "$AP_STATION_OUT" &
         spid=$!
-        # #37: monitor capture of the same phase on the capture host.
-        if [ -n "${SNIFF_HOST:-}" ]; then
-          sniff_sample "$who-$dir-$i" $((len + 2)) "$AP_STATION_DUT" "$SNIFF_AP" "$SNIFF_OUT" &
-          npid=$!
-        fi
         # #35: and the test device's own view, on this host.
         dut_station_sample "dut-$who-$dir-$i" $((len + 2)) "$dev" "$DUT_STATION_OUT" &
         dpid=$!
@@ -263,10 +269,8 @@ speed_run() {
         wait "$spid" || true
         ap_station_summary "$who-$dir-$i" "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
       fi
-      if [ -n "$npid" ]; then
-        wait "$npid" || true
-        sniff_summary "$who-$dir-$i" "$SNIFF_OUT" | tee -a "$SPEED_LINES"
-      fi
+      sniff_phase_wait
+      sniff_phase_line "$who-$dir-$i" | tee -a "$SPEED_LINES"
       if [ -n "$dpid" ]; then
         wait "$dpid" || true
         dut_station_summary "dut-$who-$dir-$i" "$DUT_STATION_OUT" | tee -a "$SPEED_LINES"
@@ -441,8 +445,6 @@ if [ -n "$IFACE" ]; then
       ping_sizes "$IFACE" fork
       # #33: the AP selects the station by this address. It is not printed.
       AP_STATION_DUT="$(cat "/sys/class/net/$IFACE/address" 2>/dev/null || true)"
-      # #37: the capture selects frames by the AP address (the BSSID). Not printed.
-      SNIFF_AP="$(iw dev "$IFACE" link 2>/dev/null | sed -n 's/^Connected to \([0-9a-fA-F:]*\).*/\1/p' | head -n 1)"
       speed_run "$IFACE" fork
       ap_station_sample fork-after 1 "$AP_STATION_DUT" "$AP_STATION_OUT"
       ap_station_summary fork-after "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
