@@ -190,6 +190,9 @@ route_defaults() {
 AP_STATION_OUT="$OUT/ap-station.txt"
 AP_STATION_DUT=""
 : > "$AP_STATION_OUT"
+# #35: the test device's own station view of the fork phase (masked).
+DUT_STATION_OUT="$OUT/dut-station.txt"
+: > "$DUT_STATION_OUT"
 ROUTE_START="$(route_defaults)"
 ROUTE_START_RAW="$(ip -4 route show default 2>&1 || true)"
 echo "default routes at start: $ROUTE_START" | tee -a "$SPEED_LINES"
@@ -214,17 +217,21 @@ route_check() {
 PROBE_DOWN_S="${PROBE_DOWN_S:-20}"
 PROBE_UP_S="${PROBE_UP_S:-10}"
 speed_run() {
-  local dev="$1" who="$2" dir i rc f spid len
+  local dev="$1" who="$2" dir i rc f spid dpid len
   for dir in down up; do
     for i in 1 2 3; do
       f="$OUT/iperf-$who-$dir-$i.txt"
       rc=0
       # #33: AP station counters once per second during the fork tests.
       spid=""
+      dpid=""
       if [ "$who" = fork ]; then
         if [ "$dir" = down ]; then len="$PROBE_DOWN_S"; else len="$PROBE_UP_S"; fi
         ap_station_sample "$who-$dir-$i" $((len + 2)) "$AP_STATION_DUT" "$AP_STATION_OUT" &
         spid=$!
+        # #35: and the test device's own view, on this host.
+        dut_station_sample "dut-$who-$dir-$i" $((len + 2)) "$dev" "$DUT_STATION_OUT" &
+        dpid=$!
       fi
       if [ "$dir" = down ]; then
         timeout $((PROBE_DOWN_S + 20)) iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -R -t "$PROBE_DOWN_S" -f M > "$f" 2>&1 || rc=$?
@@ -236,6 +243,10 @@ speed_run() {
       if [ -n "$spid" ]; then
         wait "$spid" || true
         ap_station_summary "$who-$dir-$i" "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
+      fi
+      if [ -n "$dpid" ]; then
+        wait "$dpid" || true
+        dut_station_summary "dut-$who-$dir-$i" "$DUT_STATION_OUT" | tee -a "$SPEED_LINES"
       fi
     done
   done
@@ -410,6 +421,8 @@ if [ -n "$IFACE" ]; then
       speed_run "$IFACE" fork
       ap_station_sample fork-after 1 "$AP_STATION_DUT" "$AP_STATION_OUT"
       ap_station_summary fork-after "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
+      dut_station_sample dut-fork-after 1 "$IFACE" "$DUT_STATION_OUT"
+      dut_station_summary dut-fork-after "$DUT_STATION_OUT" | tee -a "$SPEED_LINES"
       route_check "$IFACE" fork
       echo "power_save after: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
     fi

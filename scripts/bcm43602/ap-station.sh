@@ -64,6 +64,36 @@ ap_station_sample() {
   unset res
 }
 
+# #35: the test device's own mac80211 view, sampled on this host (no ssh).
+# $1: phase name. $2: sample count (one per second). $3: interface. $4:
+# output file (appended). Same line format as ap-station.txt; on the test
+# device "rx" is the download and "tx" the upload.
+dut_station_sample() {
+  local phase="$1" count="$2" ifc="$3" out="$4" i t
+  for ((i = 0; i < count; i++)); do
+    t="$(date +%s)"
+    iw dev "$ifc" station dump 2>/dev/null | ap_station_reduce "$t" "" | ap_station_mask \
+      | sed "s/^/phase=$phase /" >> "$out"
+    [ $((i + 1)) -ge "$count" ] || sleep 1
+  done
+}
+
+# #35: one summary line for phase $1 from the DUT sample file $2.
+dut_station_summary() {
+  awk -v p="$1" '
+    function med(a, k,   i, j, x) {
+      for (i = 2; i <= k; i++) { x = a[i]; for (j = i - 1; j >= 1 && a[j] > x; j--) a[j + 1] = a[j]; a[j + 1] = x }
+      if (k == 0) return "-"
+      return (k % 2) ? a[(k + 1) / 2] : (a[k / 2] + a[k / 2 + 1]) / 2 }
+    $1 == "phase=" p {
+      n++; delete f; for (i = 2; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
+      if (f["rx_bitrate_mbps"] != "" && f["rx_bitrate_mbps"] != "-") rx[++nr] = f["rx_bitrate_mbps"] + 0
+      if (f["tx_bitrate_mbps"] != "" && f["tx_bitrate_mbps"] != "-") tx[++nt] = f["tx_bitrate_mbps"] + 0 }
+    END {
+      printf "dut_station %s samples_count=%d rx_bitrate_median_mbps=%s tx_bitrate_median_mbps=%s\n",
+        p, n, med(rx, nr), med(tx, nt) }' "$2"
+}
+
 # Mask every MAC address on stdin.
 ap_station_mask() {
   sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g'
