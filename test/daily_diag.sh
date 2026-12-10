@@ -38,5 +38,37 @@ printf 'Y\n' > "$pdir/hw_crypto"
 printf '3\n' > "$pdir/amsdu"
 eq "params two"        "$(diag_module_params "$pdir")" "amsdu=3
 hw_crypto=Y"
+printf '02:11:22:33:44:55\n' > "$pdir/macaddr"
+eq "params mac masked" "$(diag_module_params "$pdir")" "amsdu=3
+hw_crypto=Y
+macaddr=xx:xx:xx:xx:xx:xx"
+
+# #31 DAILY_SET
+eq "set parse empty"   "$(diag_daily_set_parse '')" ""
+eq "set parse two"     "$(diag_daily_set_parse 'txrate_vht=0,txhdr_ac_bw=1')" "txrate_vht 0
+txhdr_ac_bw 1"
+r=0; out="$(diag_daily_set_parse 'txrate_vht')" || r=$?
+eq "set parse no ="    "$r" 1
+r=0; out="$(diag_daily_set_parse '=3')" || r=$?
+eq "set parse no name" "$r" 1
+r=0; out="$(diag_daily_set_parse 'a/b=3')" || r=$?
+eq "set parse bad name" "$r" 1
+eq "set apply empty"   "$(diag_daily_set_apply '' "$pdir")" ""
+printf '37\n' > "$pdir/txrate_vht"
+eq "set apply ok"      "$(diag_daily_set_apply 'txrate_vht=0' "$pdir")" "daily set txrate_vht=0 readback=0
+daily set arm_valid: yes"
+eq "set apply wrote"   "$(cat "$pdir/txrate_vht")" 0
+chmod 0444 "$pdir/amsdu"
+r=0; out="$(diag_daily_set_apply 'amsdu=1' "$pdir")" || r=$?
+if [ "$(id -u)" != 0 ]; then
+  eq "set apply mismatch" "$out" "daily set amsdu=1 readback=3 mismatch
+daily set arm_valid: no"
+  eq "set apply mismatch rc" "$r" 1
+fi
+r=0; out="$(diag_daily_set_apply 'nope=1' "$pdir/missing")" || r=$?
+eq "set apply missing" "$out" "daily set nope=1 readback=- mismatch
+daily set arm_valid: no"
+eq "set apply missing rc" "$r" 1
+chmod 0644 "$pdir/amsdu"
 rm -rf "$pdir"
 exit "$fail"

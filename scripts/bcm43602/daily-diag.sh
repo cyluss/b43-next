@@ -36,11 +36,61 @@ diag_module_params() {
   if [ -d "$dir" ]; then
     for f in "$dir"/*; do
       [ -f "$f" ] && [ -r "$f" ] || continue
-      printf '%s=%s\n' "$(basename "$f")" "$(cat "$f" 2>/dev/null || true)"
+      printf '%s=%s\n' "$(basename "$f")" "$(cat "$f" 2>/dev/null || true)" | diag_mask_mac
       n=$((n + 1))
     done
   fi
   [ "$n" -gt 0 ] || echo none
+}
+
+# Masks MAC-like values (xx:xx:xx:xx:xx:xx) on stdin, as kernel.log (#31).
+diag_mask_mac() {
+  sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g'
+}
+
+# DAILY_SET parser (#31): comma list "name=value,..." in $1. Prints one
+# "name value" line per pair. Exit 1 and no output when a pair is malformed
+# (empty name, no "=", or a name outside [A-Za-z0-9_]). Empty $1: no output.
+diag_daily_set_parse() {
+  local list="$1" pair name val out=""
+  [ -n "$list" ] || return 0
+  local IFS=','
+  for pair in $list; do
+    case "$pair" in *=*) ;; *) return 1 ;; esac
+    name="${pair%%=*}"
+    val="${pair#*=}"
+    [[ "$name" =~ ^[A-Za-z0-9_]+$ ]] || return 1
+    out+="$name $val"$'\n'
+  done
+  printf '%s' "$out"
+}
+
+# Applies DAILY_SET $1 to the module parameter directory $2. Prints
+# "daily set NAME=VALUE readback=READ" per pair, with " mismatch" when the
+# readback differs. Last line "daily set arm_valid: yes|no". Exit 1 when the
+# list is malformed or a pair mismatches. Empty $1: no output, exit 0.
+diag_daily_set_apply() {
+  local list="$1" dir="$2" pairs name val rb bad=0
+  [ -n "$list" ] || return 0
+  if ! pairs="$(diag_daily_set_parse "$list")"; then
+    echo "daily set: malformed DAILY_SET mismatch"
+    echo "daily set arm_valid: no"
+    return 1
+  fi
+  while read -r name val; do
+    [ -n "$name" ] || continue
+    { printf '%s' "$val" > "$dir/$name"; } 2>/dev/null || true
+    rb="$(cat "$dir/$name" 2>/dev/null || echo '-')"
+    if [ "$rb" = "$val" ]; then
+      echo "daily set $name=$val readback=$rb"
+    else
+      echo "daily set $name=$val readback=$rb mismatch"
+      bad=1
+    fi
+  done <<< "$pairs"
+  if [ "$bad" = 0 ]; then echo "daily set arm_valid: yes"; return 0; fi
+  echo "daily set arm_valid: no"
+  return 1
 }
 
 # One diagnostic line for interface $1 after step $2, daily unit $3, station

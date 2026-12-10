@@ -247,6 +247,14 @@ ping_ap() {
 DAILY_MODULE=bcm43602_min_drv
 DAILY_EPOCH="$(date +%s)"
 echo "b43next-29-daily-$DAILY_EPOCH" > /dev/kmsg
+# #31: DAILY_SET="name=value,..." writes daily module parameters in sysfs
+# before the join and reads them back. A mismatch marks the daily arm void.
+# Empty DAILY_SET changes nothing.
+if [ -n "${DAILY_SET:-}" ]; then
+  if ! diag_daily_set_apply "$DAILY_SET" "/sys/module/$DAILY_MODULE/parameters" | tee -a "$SPEED_LINES"; then
+    echo "daily arm_valid: no (DAILY_SET mismatch)" | tee -a "$SPEED_LINES"
+  fi
+fi
 if [ "${PROBE_SPEED:-0}" = 1 ]; then
   if [ "$PROFILE" = testap ] && sta_join "$DAILY_IFACE"; then
     # #25: address, neighbour and port state after the join and the ping.
