@@ -6,6 +6,7 @@
  */
 #include "b43.h"
 #include "xmit.h"
+#include "phy_ac.h"
 
 extern struct ieee80211_sta *txhdr_sta;
 
@@ -129,9 +130,15 @@ u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev)
 	return 0;
 }
 
+/* #2: the module parameters as the cases set them; 0 = default. */
+int txhdr_txpwr_field_param;
+int txhdr_txhdr_pwr_ref_param;
+
 u16 b43_phy_ac_bcm43602_txpwr_field(struct b43_wldev *dev)
 {
-	return 0;
+	return b43_phy_ac_bcm43602_txpwr_field_pick(dev->dev->core_rev,
+						    txhdr_txpwr_field_param,
+						    txhdr_txhdr_pwr_ref_param);
 }
 
 void __rcu_read_lock(void)

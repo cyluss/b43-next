@@ -2203,12 +2203,22 @@ static void b43_decode_txstatus(u32 v0, u32 v1, struct b43_txstatus *stat)
 	stat->ba_bitmap = 0;
 }
 
+/* #2 diagnostic bcm43602_649_read_point: read 0x?649 after a TX status. */
+static void b43_txstatus_649(struct b43_wldev *dev)
+{
+	if (IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) &&
+	    dev->phy.type == B43_PHYTYPE_AC && dev->dev->core_rev == 49)
+		b43_phy_ac_bcm43602_txs_649(dev);
+}
+
 void b43_txstatus_poll_ac(struct b43_wldev *dev)
 {
 	struct b43_txstatus stat = {};
 
-	while (b43_txstatus_read_ac(dev, &stat))
+	while (b43_txstatus_read_ac(dev, &stat)) {
 		b43_handle_txstatus(dev, &stat);
+		b43_txstatus_649(dev);
+	}
 }
 
 void b43_txstatus_poll_fw4(struct b43_wldev *dev)
@@ -2237,6 +2247,7 @@ void b43_txstatus_poll_fw4(struct b43_wldev *dev)
 					((u64)(v0 >> 8) << 8) |
 					((u64)v1 << 32);
 				b43_handle_txstatus(dev, &stat);
+				b43_txstatus_649(dev);
 				continue;
 			}
 			/* Not a bitmap package: complete without Block Ack and
@@ -2259,6 +2270,7 @@ void b43_txstatus_poll_fw4(struct b43_wldev *dev)
 			continue;
 		}
 		b43_handle_txstatus(dev, &stat);
+		b43_txstatus_649(dev);
 	}
 }
 

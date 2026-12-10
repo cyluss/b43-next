@@ -575,6 +575,12 @@ struct b43_phy_ac {
 	unsigned long bcm43602_loopmon_next;
 	/* Loopmon ticks since association; odd ticks read cores 2, 1, 0. */
 	unsigned int bcm43602_loopmon_tick;
+	/* bcm43602_649_read_point: last 0x?649 per core read after a TX
+	 * status, reads and bit-15 reads in this second, next log time. */
+	u16 bcm43602_txs_649[3];
+	unsigned int bcm43602_txs_649_reads;
+	unsigned int bcm43602_txs_649_bit15;
+	unsigned long bcm43602_txs_649_next;
 	u8 crs_subband;
 	/* Operating width of the same configuration. */
 	enum nl80211_chan_width cal_width;
@@ -770,6 +776,22 @@ u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev);
 u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev);
 /* Issue #2 diagnostics: bcm43602_txpwr_field and bcm43602_loopmon_s. */
 u16 b43_phy_ac_bcm43602_txpwr_field(struct b43_wldev *dev);
+/*
+ * The HT/VHT TX power field from bcm43602_txpwr_field (@field) and
+ * bcm43602_txhdr_pwr_ref (@ref): @field > 0 wins (clamped to 63), else 16
+ * (the reference driver's value, #2 grid 6) when @ref, else 0 (computed).
+ * Core rev 49 only.
+ */
+static inline u16 b43_phy_ac_bcm43602_txpwr_field_pick(u8 core_rev, int field,
+							int ref)
+{
+	if (core_rev != 49)
+		return 0;
+	if (field > 0)
+		return field > 63 ? 63 : (u16)field;
+	return ref ? 16 : 0;
+}
+void b43_phy_ac_bcm43602_txs_649(struct b43_wldev *dev);
 void b43_phy_ac_bcm43602_assoc(struct b43_wldev *dev);
 void b43_phy_ac_bcm43602_loopmon(struct b43_wldev *dev);
 

@@ -1904,14 +1904,72 @@ module_param_named(bcm43602_loopmon_s, b43_modparam_bcm43602_loopmon_s,
 MODULE_PARM_DESC(bcm43602_loopmon_s,
 		 "BCM43602 (#2) diagnostic: log the TX power loop registers of every core every N seconds while associated; 0 = off (default)");
 
+/*
+ * Issue #2 grid (read point x header power), both off by default, both
+ * core rev 49 only.
+ *
+ * bcm43602_txhdr_pwr_ref = 1: every HT and VHT rate block takes TX power
+ * field 16, the reference driver's value (grid 6). bcm43602_txpwr_field > 0
+ * wins over it. 0 = computed (default).
+ *
+ * bcm43602_649_read_point = 1: also read 0x?649 of every core right after
+ * a TX status is processed, and log one line per second with the last
+ * values and how many of the reads that second had bit 15 set. 0 = only
+ * the timer read of bcm43602_loopmon_s (default).
+ */
+static int b43_modparam_bcm43602_txhdr_pwr_ref;
+module_param_named(bcm43602_txhdr_pwr_ref,
+		   b43_modparam_bcm43602_txhdr_pwr_ref, int, 0444);
+MODULE_PARM_DESC(bcm43602_txhdr_pwr_ref,
+		 "BCM43602 (#2) diagnostic: 1 = TX power field 16 (reference) in every HT/VHT rate block; 0 = computed (default)");
+
+static int b43_modparam_bcm43602_649_read_point;
+module_param_named(bcm43602_649_read_point,
+		   b43_modparam_bcm43602_649_read_point, int, 0444);
+MODULE_PARM_DESC(bcm43602_649_read_point,
+		 "BCM43602 (#2) diagnostic: 1 = also read PHY 0x?649 after each TX status, one log line per second; 0 = timer only (default)");
+
 /* The field value (not shifted) for HT/VHT rate blocks; 0 when off. */
 u16 b43_phy_ac_bcm43602_txpwr_field(struct b43_wldev *dev)
 {
-	int v = b43_modparam_bcm43602_txpwr_field;
+	return b43_phy_ac_bcm43602_txpwr_field_pick(dev->dev->core_rev,
+			b43_modparam_bcm43602_txpwr_field,
+			b43_modparam_bcm43602_txhdr_pwr_ref);
+}
 
-	if (dev->dev->core_rev != 49 || v <= 0)
-		return 0;
-	return (u16)min(v, 63);	/* six bits, 8:3 */
+/* After a TX status is processed (bcm43602_649_read_point = 1). */
+void b43_phy_ac_bcm43602_txs_649(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac;
+	unsigned int c, cores;
+	bool bit15 = false;
+
+	if (dev->dev->core_rev != 49 ||
+	    b43_modparam_bcm43602_649_read_point != 1)
+		return;
+	ac = dev->phy.ac;
+	cores = min_t(unsigned int, ac->num_cores,
+		      ARRAY_SIZE(ac->bcm43602_txs_649));
+	for (c = 0; c < cores; c++) {
+		if (!test_bit(c, &ac->coremask))
+			continue;
+		ac->bcm43602_txs_649[c] = b43_phy_read(dev, 0x0649 + c * 0x0200);
+		if (ac->bcm43602_txs_649[c] & 0x8000)
+			bit15 = true;
+	}
+	ac->bcm43602_txs_649_reads++;
+	if (bit15)
+		ac->bcm43602_txs_649_bit15++;
+	if (time_before(jiffies, ac->bcm43602_txs_649_next))
+		return;
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#2) 649 at=txs core0=0x%04x core1=0x%04x core2=0x%04x bit15_count=%u of %u\n",
+		   ac->bcm43602_txs_649[0], ac->bcm43602_txs_649[1],
+		   ac->bcm43602_txs_649[2], ac->bcm43602_txs_649_bit15,
+		   ac->bcm43602_txs_649_reads);
+	ac->bcm43602_txs_649_next = jiffies + HZ;
+	ac->bcm43602_txs_649_reads = 0;
+	ac->bcm43602_txs_649_bit15 = 0;
 }
 
 /* At association: log the next long HT/VHT frame and restart the monitor. */
@@ -1924,6 +1982,9 @@ void b43_phy_ac_bcm43602_assoc(struct b43_wldev *dev)
 	clear_bit(0, &ac->bcm43602_field_logged);
 	ac->bcm43602_loopmon_next = jiffies;
 	ac->bcm43602_loopmon_tick = 0;
+	ac->bcm43602_txs_649_next = jiffies;
+	ac->bcm43602_txs_649_reads = 0;
+	ac->bcm43602_txs_649_bit15 = 0;
 }
 
 /* Called on every periodic work tick while associated. */

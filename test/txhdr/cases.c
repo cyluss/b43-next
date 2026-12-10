@@ -823,6 +823,54 @@ static void ampdu49_single_ack_checks(void)
 		       !b43_txstatus_ampdu_acked(&st, &s, true));
 }
 
+/*
+ * #2: bcm43602_txhdr_pwr_ref=1 puts 16 (the reference driver's value) into
+ * the TX power offset field of every HT/VHT rate block on core rev 49. Off,
+ * and on another core, the header stays as computed.
+ */
+extern int txhdr_txpwr_field_param;
+extern int txhdr_txhdr_pwr_ref_param;
+
+static unsigned int pwr_field(const struct b43_txhdr_ac *h, unsigned int i)
+{
+	return FIELD_GET(B43_TXH_AC_PHY1_TXPWR_OFFSET,
+			 le16_to_cpu(h->rate[i].phy_ctl[1]));
+}
+
+static void pwr_ref49_checks(void)
+{
+	const struct dev_spec *d49 = dev_find("ac49");
+	const struct dev_spec *d42 = dev_find("ac-5g80");
+	struct b43_txhdr_ac off, on;
+	unsigned int i;
+	bool same;
+
+	txhdr_txpwr_field_param = 0;
+	txhdr_txhdr_pwr_ref_param = 0;
+	memcpy(&off, ampdu49_frame(d49, 0, 64), sizeof(off));
+	ampdu49_expect("pwr_ref off: field not 16",
+		       pwr_field(&off, 0) != 16);
+	txhdr_txhdr_pwr_ref_param = 1;
+	memcpy(&on, ampdu49_frame(d49, 0, 64), sizeof(on));
+	ampdu49_expect("pwr_ref on: rate 0 field 16", pwr_field(&on, 0) == 16);
+	for (i = 0; i < ARRAY_SIZE(on.rate); i++) {
+		on.rate[i].phy_ctl[1] = off.rate[i].phy_ctl[1];
+	}
+	same = !memcmp(&on, &off, sizeof(on));
+	ampdu49_expect("pwr_ref on: only word 1 differs", same);
+	/* bcm43602_txpwr_field wins over the reference value */
+	txhdr_txpwr_field_param = 5;
+	ampdu49_expect("pwr_ref on, txpwr_field 5: field 5",
+		       pwr_field(ampdu49_frame(d49, 0, 64), 0) == 5);
+	txhdr_txpwr_field_param = 0;
+	/* Another core ignores the value */
+	memcpy(&on, ampdu49_frame(d42, 0, 64), sizeof(on));
+	txhdr_txhdr_pwr_ref_param = 0;
+	memcpy(&off, ampdu49_frame(d42, 0, 64), sizeof(off));
+	ampdu49_expect("pwr_ref core rev 42: value ignored",
+		       !memcmp(&on, &off, sizeof(on)));
+}
+
 void txhdr_run(void)
 {
 	unsigned int i;
@@ -843,5 +891,6 @@ void txhdr_run(void)
 	ampdu49_header_checks();
 	ampdu49_counter_checks();
 	ampdu49_single_ack_checks();
+	pwr_ref49_checks();
 	txhdr_value("ampdu49 failed", ampdu49_failed);
 }
