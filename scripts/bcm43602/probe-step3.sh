@@ -35,10 +35,14 @@ IFACE=""
 # a new random passphrase at each `up`, AP 192.168.77.1/24, iperf3 on 8000.
 # tools/new_lab_testap_station_conf.py writes the station file (mode 600) from
 # the running AP over ssh. The passphrase is never printed.
+# #20: the AP host can move. Set AP_HOST and AP_TOOL in the
+# environment to use another AP host. The defaults are the z83-arch AP. The
+# AP address stays fixed: every AP host serves the same test network.
 BCM_REPO=/home/kang/repos/bcm43602-driver
-AP_HOST=root@z83-arch
-AP_TOOL=/root/set_lab_testap.py
+AP_HOST="${AP_HOST:-root@z83-arch}"
+AP_TOOL="${AP_TOOL:-/root/set_lab_testap.py}"
 AP_ADDR=192.168.77.1
+echo "test AP host: $AP_HOST"
 IPERF_PORT=8000
 # bcm43602-driver run_tx.py #1274/#1439: a fixed address in place of DHCP,
 # the last host of the AP net. No default route is added: the wired link
