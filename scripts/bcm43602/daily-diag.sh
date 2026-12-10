@@ -28,6 +28,21 @@ diag_addr_present() {
   if printf '%s\n' "$1" | grep -q -F -e "inet $want/"; then echo yes; else echo no; fi
 }
 
+# "name=value" lines for each readable file in the module parameter directory
+# $1 (for example /sys/module/NAME/parameters), sorted by name (#29). Prints
+# "none" when the directory is missing or empty.
+diag_module_params() {
+  local dir="$1" f n=0
+  if [ -d "$dir" ]; then
+    for f in "$dir"/*; do
+      [ -f "$f" ] && [ -r "$f" ] || continue
+      printf '%s=%s\n' "$(basename "$f")" "$(cat "$f" 2>/dev/null || true)"
+      n=$((n + 1))
+    done
+  fi
+  [ "$n" -gt 0 ] || echo none
+}
+
 # One diagnostic line for interface $1 after step $2, daily unit $3, station
 # address $4. Format: daily diag after=STEP addr present: yes/no neigh=...
 # authorized=... rx_packets=N tx_packets=N iwd=STATE unit=STATE

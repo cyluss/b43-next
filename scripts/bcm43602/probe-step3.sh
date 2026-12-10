@@ -243,6 +243,10 @@ ping_ap() {
   [ -n "$PING_TX" ] || PING_TX=0
   [ -n "$PING_RX" ] || PING_RX=0
 }
+# #29: the daily phase kernel log is read back from DAILY_EPOCH on.
+DAILY_MODULE=bcm43602_min_drv
+DAILY_EPOCH="$(date +%s)"
+echo "b43next-29-daily-$DAILY_EPOCH" > /dev/kmsg
 if [ "${PROBE_SPEED:-0}" = 1 ]; then
   if [ "$PROFILE" = testap ] && sta_join "$DAILY_IFACE"; then
     # #25: address, neighbour and port state after the join and the ping.
@@ -258,6 +262,13 @@ if [ "${PROBE_SPEED:-0}" = 1 ]; then
   fi
   sta_leave
 fi
+
+# #29: the daily phase kernel log (MAC addresses masked, as kernel.log) and
+# the daily module parameter values, before the daily unit stops.
+journalctl -k --since "@$DAILY_EPOCH" --no-pager 2>&1 | \
+  sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g' > "$OUT/kernel-daily.log" || true
+echo "kernel-daily.log lines: $(wc -l < "$OUT/kernel-daily.log")"
+diag_module_params "/sys/module/$DAILY_MODULE/parameters" > "$OUT/daily-module-args.txt"
 
 # 4. Daily driver out. Its ExecStopPost gives the card to brcmfmac.
 systemctl stop "$DAILY"
