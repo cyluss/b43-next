@@ -180,6 +180,8 @@ route_defaults() {
 }
 # shellcheck source=route-guard.sh
 . "$HERE/route-guard.sh"
+# shellcheck source=daily-diag.sh
+. "$HERE/daily-diag.sh"
 ROUTE_START="$(route_defaults)"
 ROUTE_START_RAW="$(ip -4 route show default 2>&1 || true)"
 echo "default routes at start: $ROUTE_START" | tee -a "$SPEED_LINES"
@@ -243,8 +245,11 @@ ping_ap() {
 }
 if [ "${PROBE_SPEED:-0}" = 1 ]; then
   if [ "$PROFILE" = testap ] && sta_join "$DAILY_IFACE"; then
+    # #25: address, neighbour and port state after the join and the ping.
+    diag_daily_line "$DAILY_IFACE" join "$DAILY" "$STA_ADDR" | tee -a "$SPEED_LINES"
     ping_ap "$DAILY_IFACE"
     echo "daily ping transmitted: $PING_TX, received: $PING_RX" | tee -a "$SPEED_LINES"
+    diag_daily_line "$DAILY_IFACE" ping "$DAILY" "$STA_ADDR" | tee -a "$SPEED_LINES"
     ping_sizes "$DAILY_IFACE" daily
     speed_run "$DAILY_IFACE" daily
     route_check "$DAILY_IFACE" daily
