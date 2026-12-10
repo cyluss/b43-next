@@ -30,4 +30,13 @@ dump='Station REDACTED (on wlan0)
 	authenticated:	yes'
 eq "station"           "$(diag_station "$dump")" "authorized=yes rx_packets=42 tx_packets=17"
 eq "station empty"     "$(diag_station '')" "authorized=- rx_packets=- tx_packets=-"
+
+pdir="$(mktemp -d)"
+eq "params empty dir"  "$(diag_module_params "$pdir")" none
+eq "params missing"    "$(diag_module_params "$pdir/nope")" none
+printf 'Y\n' > "$pdir/hw_crypto"
+printf '3\n' > "$pdir/amsdu"
+eq "params two"        "$(diag_module_params "$pdir")" "amsdu=3
+hw_crypto=Y"
+rm -rf "$pdir"
 exit "$fail"
