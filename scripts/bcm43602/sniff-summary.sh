@@ -16,7 +16,15 @@
 #   ba_acked_down_ratio= ba_acked_up_ratio= seq_gap_down_count=
 #   seq_gap_up_count= seq_missing_down_count= seq_missing_up_count=
 #   len_mean_down_bytes= len_mean_up_bytes= frames_down_per_s= frames_up_per_s=
+#   ctl_ack_count= ctl_rts_count= ctl_cts_count= ctl_ba_count= ctl_bar_count=
+#   ctl_other_count= mgmt_beacon_count= data_count= ctl_ack_to_dut_count=
+#   ctl_ack_to_ap_count= ctl_ba_to_dut_count= ctl_ba_to_ap_count=
+#   ctl_cts_to_dut_count= ctl_cts_to_ap_count= fcs_bad_count=
 #   capture_s= pcap=deleted
+# The ctl_*, mgmt_beacon_count and data_count fields count the whole capture,
+# any address (#40). ACK and CTS carry only RA, so *_to_dut and *_to_ap match
+# RA. fcs_bad_count counts radiotap frames with the bad FCS flag ("-" when no
+# frame has the radiotap Flags field). The text reducer prints "-" for them.
 # "down" is a frame that the AP transmits to the test device, "up" a frame
 # that the test device transmits to the AP. ba_down_count counts BlockAcks
 # sent by the AP (they acknowledge upload data). ba_acked_*_ratio is the mean
@@ -62,20 +70,24 @@ sniff_reduce_text() {
       printf " ba_down_count=%d ba_up_count=%d bar_down_count=%d bar_up_count=%d", nba["down"], nba["up"], nbar["down"], nbar["up"]
       printf " ba_acked_down_ratio=- ba_acked_up_ratio=- seq_gap_down_count=- seq_gap_up_count=-"
       printf " seq_missing_down_count=- seq_missing_up_count=- len_mean_down_bytes=- len_mean_up_bytes=-"
-      printf " frames_down_per_s=%s frames_up_per_s=%s\n", fps(nf["down"]), fps(nf["up"]) }
+      printf " frames_down_per_s=%s frames_up_per_s=%s", fps(nf["down"]), fps(nf["up"])
+      printf " ctl_ack_count=- ctl_rts_count=- ctl_cts_count=- ctl_ba_count=- ctl_bar_count=-"
+      printf " ctl_other_count=- mgmt_beacon_count=- data_count=- ctl_ack_to_dut_count=-"
+      printf " ctl_ack_to_ap_count=- ctl_ba_to_dut_count=- ctl_ba_to_ap_count=-"
+      printf " ctl_cts_to_dut_count=- ctl_cts_to_ap_count=- fcs_bad_count=-\n" }
     function pct(a, b) { return b ? sprintf("%.1f", 100 * a / b) : "-" }
     function fps(a) { return cap > 0 ? sprintf("%.1f", a / cap) : "-" }'
 }
 
 # Runs on the capture host. $1: seconds. $2: monitor interface. $3: test
-# device address. $4: AP address. Captures headers only (snap 256) with a
-# filter on the test device address, reduces, deletes the pcap.
+# device address. $4: AP address. Captures headers only (snap 256) with no
+# address filter (ACK and CTS to the AP have no test device address, #40),
+# reduces, deletes the pcap.
 sniff_remote() {
-  local secs="$1" ifc="$2" dut="$3" ap="$4" f filt=()
+  local secs="$1" ifc="$2" dut="$3" ap="$4" f
   f="/tmp/b43next-sniff-$$.pcap"
   if ! command -v tcpdump > /dev/null 2>&1; then echo "sniff_error=no-tcpdump"; return 0; fi
-  [ -n "$dut" ] && filt=(wlan host "$dut")
-  timeout "$secs" tcpdump -i "$ifc" -s 256 -U -w "$f" "${filt[@]}" > /dev/null 2>&1 || true
+  timeout "$secs" tcpdump -i "$ifc" -s 256 -U -w "$f" > /dev/null 2>&1 || true
   if [ ! -s "$f" ]; then echo "sniff_error=empty-capture"; rm -f "$f"; return 0; fi
   if command -v python3 > /dev/null 2>&1; then
     python3 -c "$SNIFF_PY" "$f" "$dut" "$ap" "$secs"

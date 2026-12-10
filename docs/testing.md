@@ -77,3 +77,17 @@ awt start <issue> <name> --repo b43-next
 ```
 
 Reason: the same issue number can exist in another repository.
+
+## 9. Test network addresses
+
+This repository is public. Tracked files hold no private network address.
+`test/no_private_addr.sh` fails when a tracked file holds one.
+
+`scripts/bcm43602/probe-step3.sh` reads the test network addresses from the environment.
+It stops with an error when one is not set.
+
+- `AP_ADDR`: the test AP address, without a prefix length.
+- `STA_ADDR`: the DUT station address with a prefix length, the last host of the AP net.
+
+Get the values from the test AP tool (bcm43602-driver `tools/set_lab_testap.py`).
+Do not write the values in this repository.
