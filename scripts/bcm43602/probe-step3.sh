@@ -6,6 +6,8 @@
 # Usage (root, on the MacBook, from the top of the fork):
 #   scripts/bcm43602/probe-step3.sh KO_PATH
 # Writes kernel.log, summary.txt and cleanup.log into $AJOB_OUT (or ./probe-out).
+# With PROBE_SPEED=1 also ap-station.txt: the test AP's counters of the test
+# device, once per second in each fork iperf3 test (#33, ap-station.sh).
 #
 # The test AP (#1547, user 2026-12-09): z83-arch, started by bcm43602-driver
 # tools/set_lab_testap.py with a new passphrase at each start. The station file
@@ -182,6 +184,12 @@ route_defaults() {
 . "$HERE/route-guard.sh"
 # shellcheck source=daily-diag.sh
 . "$HERE/daily-diag.sh"
+# shellcheck source=ap-station.sh
+. "$HERE/ap-station.sh"
+# #33: the AP station counters of the fork phase (masked, see ap-station.sh).
+AP_STATION_OUT="$OUT/ap-station.txt"
+AP_STATION_DUT=""
+: > "$AP_STATION_OUT"
 ROUTE_START="$(route_defaults)"
 ROUTE_START_RAW="$(ip -4 route show default 2>&1 || true)"
 echo "default routes at start: $ROUTE_START" | tee -a "$SPEED_LINES"
@@ -206,11 +214,18 @@ route_check() {
 PROBE_DOWN_S="${PROBE_DOWN_S:-20}"
 PROBE_UP_S="${PROBE_UP_S:-10}"
 speed_run() {
-  local dev="$1" who="$2" dir i rc f
+  local dev="$1" who="$2" dir i rc f spid len
   for dir in down up; do
     for i in 1 2 3; do
       f="$OUT/iperf-$who-$dir-$i.txt"
       rc=0
+      # #33: AP station counters once per second during the fork tests.
+      spid=""
+      if [ "$who" = fork ]; then
+        if [ "$dir" = down ]; then len="$PROBE_DOWN_S"; else len="$PROBE_UP_S"; fi
+        ap_station_sample "$who-$dir-$i" $((len + 2)) "$AP_STATION_DUT" "$AP_STATION_OUT" &
+        spid=$!
+      fi
       if [ "$dir" = down ]; then
         timeout $((PROBE_DOWN_S + 20)) iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -R -t "$PROBE_DOWN_S" -f M > "$f" 2>&1 || rc=$?
       else
@@ -218,6 +233,10 @@ speed_run() {
       fi
       printf '%s\n' "$who $dir $i rc=$rc $(grep -e 'receiver' "$f" | grep -o -e '[0-9.]* MBytes/sec' | tail -n 1)" \
         | tee -a "$SPEED_LINES"
+      if [ -n "$spid" ]; then
+        wait "$spid" || true
+        ap_station_summary "$who-$dir-$i" "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
+      fi
     done
   done
 }
@@ -386,7 +405,11 @@ if [ -n "$IFACE" ]; then
       # #1547: power save before and after (a missed wake stops RX too).
       echo "power_save before: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
       ping_sizes "$IFACE" fork
+      # #33: the AP selects the station by this address. It is not printed.
+      AP_STATION_DUT="$(cat "/sys/class/net/$IFACE/address" 2>/dev/null || true)"
       speed_run "$IFACE" fork
+      ap_station_sample fork-after 1 "$AP_STATION_DUT" "$AP_STATION_OUT"
+      ap_station_summary fork-after "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
       route_check "$IFACE" fork
       echo "power_save after: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
     fi
