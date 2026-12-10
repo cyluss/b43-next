@@ -57,6 +57,7 @@
 #include "lo.h"
 #include "sdio.h"
 #include "rx_lazy49.h"
+#include "dma0_stock49.h"
 #include "tx_amsdu49.h"
 #include <linux/mmc/sdio_func.h>
 
@@ -224,7 +225,11 @@ MODULE_PARM_DESC(rx_lazy, "Delay the RX interrupt by up to this many us, to rece
 /* #22: port of bcm43602-driver rx_lazy_reg_value (e5101859, b4dfd69b). */
 static unsigned int modparam_bcm43602_rx_lazy_reg_value;
 module_param_named(bcm43602_rx_lazy_reg_value, modparam_bcm43602_rx_lazy_reg_value, uint, 0444);
-MODULE_PARM_DESC(bcm43602_rx_lazy_reg_value, "BCM43602 (core rev 49): raw RX lazy word (0x100) written at core init; 0 = no write (default), stock 0x20000064");
+/* #22: port of bcm43602-driver dma0_irq_mask_stock with dma0_ack_stock. */
+static bool modparam_bcm43602_dma0_irq_mask_stock;
+module_param_named(bcm43602_dma0_irq_mask_stock, modparam_bcm43602_dma0_irq_mask_stock, bool, 0444);
+MODULE_PARM_DESC(bcm43602_dma0_irq_mask_stock, "BCM43602 (core rev 49): DMA0 IRQ mask 0x0001DC00 (stock, no RDESC_UFLOW) and ack only RX_DONE in DMA0 reason (default off: mask 0x0001FC00, ack all)");
+MODULE_PARM_DESC(bcm43602_rx_lazy_reg_value,"BCM43602 (core rev 49): raw RX lazy word (0x100) written at core init; 0 = no write (default), stock 0x20000064");
 
 /*
  * #22: TCP ACK packing into TX A-MSDUs. 0 and 5 let small MSDUs such as TCP
@@ -2849,8 +2854,10 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 		d->irqs++;
 		d->irq_reason_or |= reason;
 		d->dma0_reason_or |= dma_reason[0];
-		if (dma_reason[0] & B43_DMAIRQ_RDESC_UFLOW)
+		if (dma_reason[0] & B43_DMAIRQ_RDESC_UFLOW) {
 			d->uflow++;
+			d->rx_irq_uflow_count++;	/* #22: per tick */
+		}
 		if (dma_reason[0] & (B43_DMAIRQ_RX_DONE | B43_DMAIRQ_RDESC_UFLOW))
 			d->rx_irqs++;
 	}
@@ -3039,7 +3046,10 @@ static irqreturn_t b43_do_interrupt(struct b43_wldev *dev)
 
 	/* ACK the interrupt. */
 	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON, reason);
-	b43_write32(dev, B43_MMIO_DMA0_REASON, dev->dma_reason[0]);
+	b43_write32(dev, B43_MMIO_DMA0_REASON,
+		    b43_bcm43602_dma0_ack(dev->dev->core_rev,
+					  modparam_bcm43602_dma0_irq_mask_stock,
+					  dev->dma_reason[0]));
 	b43_write32(dev, B43_MMIO_DMA1_REASON, dev->dma_reason[1]);
 	b43_write32(dev, B43_MMIO_DMA2_REASON, dev->dma_reason[2]);
 	b43_write32(dev, B43_MMIO_DMA3_REASON, dev->dma_reason[3]);
@@ -4120,10 +4130,12 @@ static void b43_rx_stats49(struct b43_wldev *dev, const char *at)
 	struct b43_rxdiag49 *d = &dev->rxdiag49;
 
 	wiphy_info(dev->wl->hw->wiphy,
-		   "BCM43602 (#22) rx at=%s rx_frame_count=%lu rx_bytes=%lu rx_desc_uflow_count=%lu rx_fcs_fail_count=%lu rx_drop_count=%lu rx_irq_count=%lu rx_ring_used_max_count=%u rx_frames_per_irq_max=%u\n",
+		   "BCM43602 (#22) rx at=%s rx_frame_count=%lu rx_bytes=%lu rx_desc_uflow_count=%lu rx_fcs_fail_count=%lu rx_drop_count=%lu rx_irq_count=%lu rx_ring_used_max_count=%u rx_frames_per_irq_max=%u rx_irq_uflow_count=%lu\n",
 		   at, d->to_mac80211, d->rx_bytes, d->uflow, d->fcs_flagged,
 		   b43_rxdiag49_drop_total(d), d->rx_irqs,
-		   d->rx_ring_used_max_count, d->rx_frames_per_irq_max);
+		   d->rx_ring_used_max_count, d->rx_frames_per_irq_max,
+		   d->rx_irq_uflow_count);
+	d->rx_irq_uflow_count = 0;
 	d->rx_ring_used_max_count = 0;
 	d->rx_frames_per_irq_max = 0;
 	/* #22: TX A-MSDUs since the last line, to see TCP ACKs packed. */
@@ -4326,7 +4338,19 @@ static void b43_chip_init_mac(struct b43_wldev *dev)
 		b43_write32(dev, 0x018C, 0x02000000);
 	}
 	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON, 0x00004000);
-	b43_write32(dev, B43_MMIO_DMA0_IRQ_MASK, 0x0001FC00);
+	{
+		u32 dma0_mask = b43_bcm43602_dma0_irq_mask(dev->dev->core_rev,
+					modparam_bcm43602_dma0_irq_mask_stock);
+
+		b43_write32(dev, B43_MMIO_DMA0_IRQ_MASK, dma0_mask);
+		if (modparam_bcm43602_rx_stats && dev->dev->core_rev == 49 &&
+		    !dev->bcm43602_dma0_mask_logged) {		/* #22 */
+			dev->bcm43602_dma0_mask_logged = true;
+			b43info(dev->wl, "BCM43602 (#22) dma0 irq mask=0x%08x readback=0x%08x\n",
+				dma0_mask,
+				b43_read32(dev, B43_MMIO_DMA0_IRQ_MASK));
+		}
+	}
 	b43_write32(dev, B43_MMIO_DMA1_IRQ_MASK, 0x0000DC00);
 	b43_write32(dev, B43_MMIO_DMA2_IRQ_MASK, 0x0000DC00);
 	b43_write32(dev, B43_MMIO_DMA3_IRQ_MASK, 0x0001DC00);

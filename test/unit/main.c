@@ -37,6 +37,7 @@ extern enum nl80211_band b43_test_band;
 #include "../board_profile.h"
 #include "leds.h"
 #include "../../b43-next/rx_lazy49.h"
+#include "../../b43-next/dma0_stock49.h"
 #include "../../b43-next/tx_amsdu49.h"
 
 /*
@@ -2124,6 +2125,20 @@ int main(int argc, char **argv)
 		bad |= b43_bcm43602_rx_lazy_word(42, 0x20000064) != 0;
 		bad |= b43_bcm43602_rx_lazy_word(30, 0x20000064) != 0;
 		printf("rx_lazy %s\n", bad ? "FAIL" : "ok");
+		return bad;
+	}
+	if (!strcmp(flow, "dma0_stock")) {
+		/* #22: DMA0 mask and ack, stock only on core rev 49. */
+		int bad = 0;
+
+		bad |= b43_bcm43602_dma0_irq_mask(49, false) != 0x0001FC00;
+		bad |= b43_bcm43602_dma0_irq_mask(49, true) != 0x0001DC00;
+		bad |= b43_bcm43602_dma0_irq_mask(42, true) != 0x0001FC00;
+		bad |= b43_bcm43602_dma0_ack(49, false, 0x00012000) != 0x00012000;
+		bad |= b43_bcm43602_dma0_ack(49, true, 0x00012000) != 0x00010000;
+		bad |= b43_bcm43602_dma0_ack(49, true, 0x00002000) != 0;
+		bad |= b43_bcm43602_dma0_ack(30, true, 0x00012000) != 0x00012000;
+		printf("dma0_stock %s\n", bad ? "FAIL" : "ok");
 		return bad;
 	}
 	if (!strcmp(flow, "tx_amsdu")) {
