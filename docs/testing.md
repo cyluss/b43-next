@@ -16,6 +16,7 @@ Then measure the fork with the fix on and with the fix off.
 
 Reason: the reference driver wrote an RX interrupt coalescing register for core rev 49.
 The fork skipped that write for core revisions above 30.
+The effect of the skipped write is under measurement in #22.
 
 ## 2. Read back changed values
 
