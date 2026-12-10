@@ -2913,7 +2913,11 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 	if (dma_reason[0] & (B43_DMAIRQ_RX_DONE | B43_DMAIRQ_RDESC_UFLOW)) {
 		if (b43_using_pio_transfers(dev))
 			b43_pio_rx(dev->pio.rx_queue);
-		else
+		else if (dev->dev->core_rev == 49) {
+			b43_rxdiag49_irq_rx_begin(&dev->rxdiag49);	/* #22 */
+			b43_dma_rx(dev->dma.rx_ring);
+			b43_rxdiag49_irq_rx_end(&dev->rxdiag49);
+		} else
 			b43_dma_rx(dev->dma.rx_ring);
 	}
 	B43_WARN_ON(dma_reason[1] & B43_DMAIRQ_RX_DONE);
@@ -4088,18 +4092,27 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
  * rx_desc_uflow_count counts the interrupts with RDESC_UFLOW: the ring ran
  * out of descriptors. rx_fcs_fail_count counts frames passed up with a bad
  * FCS. No A-MPDU subframe count: the RX header gives no A-MPDU bit that
- * this driver reads.
+ * this driver reads. In its place rx_frames_per_irq_max is the most frames
+ * one RX interrupt gave to mac80211 since the last line, and starts again
+ * at 0.
  */
 static void b43_rx_stats49(struct b43_wldev *dev, const char *at)
 {
 	struct b43_rxdiag49 *d = &dev->rxdiag49;
 
 	wiphy_info(dev->wl->hw->wiphy,
-		   "BCM43602 (#22) rx at=%s rx_frame_count=%lu rx_bytes=%lu rx_desc_uflow_count=%lu rx_fcs_fail_count=%lu rx_drop_count=%lu rx_irq_count=%lu rx_ring_used_max_count=%u\n",
+		   "BCM43602 (#22) rx at=%s rx_frame_count=%lu rx_bytes=%lu rx_desc_uflow_count=%lu rx_fcs_fail_count=%lu rx_drop_count=%lu rx_irq_count=%lu rx_ring_used_max_count=%u rx_frames_per_irq_max=%u\n",
 		   at, d->to_mac80211, d->rx_bytes, d->uflow, d->fcs_flagged,
 		   b43_rxdiag49_drop_total(d), d->rx_irqs,
-		   d->rx_ring_used_max_count);
+		   d->rx_ring_used_max_count, d->rx_frames_per_irq_max);
 	d->rx_ring_used_max_count = 0;
+	d->rx_frames_per_irq_max = 0;
+}
+
+/* #22: for b43_ampdu_action(), whether bcm43602_rx_stats is set. */
+bool b43_bcm43602_rx_stats(void)
+{
+	return modparam_bcm43602_rx_stats;
 }
 
 /*

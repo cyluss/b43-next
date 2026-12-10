@@ -574,6 +574,18 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 				     !b43_using_pio_transfers(dev);
 			if (ok && !rx && b43_ampdu_tx_host(dev))
 				memset(t, 0, sizeof(*t));
+			/* #22: the RX session answer, without addresses. */
+			if (rx && dev && dev->dev->core_rev == 49 &&
+			    b43_bcm43602_rx_stats()) {
+				const char *why = b43_rx_ba_refuse_reason(true,
+					dev->fw.layout.ampdu,
+					b43_using_pio_transfers(dev));
+
+				wiphy_info(hw->wiphy,
+					   "BCM43602 (#22) rx ba action=start tid=%u result=%s reason=%s\n",
+					   params->tid, ok ? "accepted" : "refused",
+					   ok ? "none" : (why ? why : "other"));
+			}
 		}
 		if (!ok)
 			return -EOPNOTSUPP;
@@ -624,6 +636,14 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 		}
 		return 0;
 	case IEEE80211_AMPDU_RX_STOP:
+		if (b43_bcm43602_rx_stats()) {			/* #22 */
+			guard(mutex)(&wl->mutex);
+			dev = wl->current_dev;
+			if (dev && dev->dev->core_rev == 49)
+				wiphy_info(hw->wiphy,
+					   "BCM43602 (#22) rx ba action=stop tid=%u result=accepted reason=none\n",
+					   params->tid);
+		}
 		return 0;
 	default:
 		return -EOPNOTSUPP;

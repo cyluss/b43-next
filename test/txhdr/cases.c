@@ -856,6 +856,29 @@ static void rx49_counter_checks(void)
 	b43_rxdiag49_ring_used(&d, 3);
 	rx49_expect("ring use keeps the largest run",
 		    d.rx_ring_used_max_count == 9);
+
+	b43_rxdiag49_irq_rx_begin(&d);
+	b43_rxdiag49_rx_frame(&d, 1550);
+	b43_rxdiag49_rx_frame(&d, 1550);
+	b43_rxdiag49_rx_frame(&d, 1550);
+	b43_rxdiag49_irq_rx_end(&d);
+	b43_rxdiag49_irq_rx_begin(&d);
+	b43_rxdiag49_rx_frame(&d, 1550);
+	b43_rxdiag49_irq_rx_end(&d);
+	rx49_expect("frames per irq keeps the largest batch",
+		    d.rx_frames_per_irq_max == 3);
+
+	rx49_expect("rx ba accepted",
+		    b43_rx_ba_refuse_reason(true, true, false) == NULL);
+	rx49_expect("rx ba refused without device",
+		    !strcmp(b43_rx_ba_refuse_reason(false, true, false),
+			    "no_device"));
+	rx49_expect("rx ba refused without fw ampdu",
+		    !strcmp(b43_rx_ba_refuse_reason(true, false, false),
+			    "fw_layout_no_ampdu"));
+	rx49_expect("rx ba refused on pio",
+		    !strcmp(b43_rx_ba_refuse_reason(true, true, true),
+			    "pio_transfers"));
 }
 
 void txhdr_run(void)

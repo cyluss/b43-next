@@ -1029,8 +1029,45 @@ struct b43_rxdiag49 {
 	 */
 	unsigned long rx_bytes;
 	unsigned int rx_ring_used_max_count;
+	/*
+	 * #22: frames given to mac80211 before this interrupt's RX run, and
+	 * the most one RX interrupt gave since the last "rx at=" line.
+	 */
+	unsigned long rx_irq_frames_start;
+	unsigned int rx_frames_per_irq_max;
 	unsigned long next_print;	/* jiffies of the next count line */
 };
+
+/* #22: an RX interrupt's ring run starts. */
+static inline void b43_rxdiag49_irq_rx_begin(struct b43_rxdiag49 *d)
+{
+	d->rx_irq_frames_start = d->to_mac80211;
+}
+
+/* #22: an RX interrupt's ring run ends; keep the most frames it gave. */
+static inline void b43_rxdiag49_irq_rx_end(struct b43_rxdiag49 *d)
+{
+	unsigned long n = d->to_mac80211 - d->rx_irq_frames_start;
+
+	if (n > d->rx_frames_per_irq_max)
+		d->rx_frames_per_irq_max = n;
+}
+
+/*
+ * #22: why an RX block ack session request on an AC core is refused, or
+ * NULL when b43_ampdu_action() accepts it.
+ */
+static inline const char *b43_rx_ba_refuse_reason(bool have_dev,
+						  bool fw_ampdu, bool pio)
+{
+	if (!have_dev)
+		return "no_device";
+	if (!fw_ampdu)
+		return "fw_layout_no_ampdu";
+	if (pio)
+		return "pio_transfers";
+	return NULL;
+}
 
 /* #22: the RX drops of every reason, summed. */
 static inline unsigned long
