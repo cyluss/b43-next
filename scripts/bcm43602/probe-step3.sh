@@ -178,15 +178,20 @@ route_defaults() {
       for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "metric") m = $(i + 1) }
       print "dev " d " metric " m }' | sort | paste -s -d ',' - || true
 }
+# shellcheck source=route-guard.sh
+. "$HERE/route-guard.sh"
 ROUTE_START="$(route_defaults)"
+ROUTE_START_RAW="$(ip -4 route show default 2>&1 || true)"
 echo "default routes at start: $ROUTE_START" | tee -a "$SPEED_LINES"
-# Mark the arm invalid when a default route uses $1 or the set changed, and
-# remove only a default route on $1.
+# #23: mark the arm invalid when a default route uses $1 or $1 joined or left
+# the device set. Metric changes of other devices do not count. Remove only
+# a default route on $1.
 route_check() {
-  local dev="$1" who="$2" now
+  local dev="$1" who="$2" now now_raw
   now="$(route_defaults)"
+  now_raw="$(ip -4 route show default 2>&1 || true)"
   echo "$who default routes: $now" | tee -a "$SPEED_LINES"
-  if ip -4 route show default 2>&1 | grep -q -e " dev $dev\( \|$\)" || [ "$now" != "$ROUTE_START" ]; then
+  if route_devs_invalid "$dev" "$ROUTE_START_RAW" "$now_raw"; then
     echo "arm_valid: no (default route moved: start [$ROUTE_START] now [$now] test dev $dev)" | tee -a "$SPEED_LINES"
     while ip -4 route show default dev "$dev" 2>&1 | grep -q -e '^default'; do
       ip route del default dev "$dev" 2>&1 || break
