@@ -58,6 +58,31 @@ STA_CONF=/dev/shm/testap-dut.conf
 WPA_PID=/run/b43next-1547-wpa.pid
 STA_DEV=""
 
+# #49: PROBE_READBACK=1 (run-grid.sh) reads back on the chip the words of the
+# bcm43602_tbl11 and bcm43602_rxgain arms through debugfs (debugfs build).
+# Lines go to $OUT/readback.txt; mismatches and the summary also to the speed
+# lines. The arm values come from the module arguments (defaults 1 and 0).
+phy_readback() {
+  [ "${PROBE_READBACK:-0}" = 1 ] || return 0
+  local ifc="$1" label="$2" tbl11=1 rxgain=0 a phy dfs rc=0
+  for a in "${MODARGS[@]}"; do
+    case "$a" in
+      bcm43602_tbl11=*) tbl11="${a#*=}" ;;
+      bcm43602_rxgain=*) rxgain="${a#*=}" ;;
+    esac
+  done
+  if ! mountpoint -q /sys/kernel/debug; then
+    mount -t debugfs none /sys/kernel/debug 2>&1 || true
+  fi
+  phy="$(cat "/sys/class/net/$ifc/phy80211/name" 2>&1 || echo none)"
+  dfs="${READBACK_DFS_ROOT:-/sys/kernel/debug/b43-next}/$phy"
+  bash "$HERE/phy-readback.sh" "$dfs" "$tbl11" "$rxgain" "$label" \
+    > "$OUT/readback-$label.txt" 2>&1 || rc=$?
+  cat "$OUT/readback-$label.txt" >> "$OUT/readback.txt"
+  grep -E 'MISMATCH|summary|no debugfs' "$OUT/readback-$label.txt" | tee -a "$SPEED_LINES" || true
+  echo "readback $label exit $rc" | tee -a "$SPEED_LINES"
+}
+
 # Run nmcli, drop its output, return its exit code.
 nm_quiet() {
   local out rc=0
@@ -431,6 +456,7 @@ if [ -n "$IFACE" ]; then
     [ -n "$FREQ" ] || FREQ=none
     unset LINK
     echo "associated: $ASSOC, freq: $FREQ"
+    if [ "$ASSOC" = yes ]; then phy_readback "$IFACE" assoc; fi
 
     # 8. Ping the test AP's address.
     ping_ap "$IFACE"
@@ -451,6 +477,7 @@ if [ -n "$IFACE" ]; then
       dut_station_sample dut-fork-after 1 "$IFACE" "$DUT_STATION_OUT"
       dut_station_summary dut-fork-after "$DUT_STATION_OUT" | tee -a "$SPEED_LINES"
       route_check "$IFACE" fork
+      phy_readback "$IFACE" after-speed
       echo "power_save after: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
     fi
 
