@@ -15,21 +15,52 @@ Link types: 127 (radiotap) and 105 (802.11 without radiotap).
 import struct
 import sys
 
+# Whole-capture counts (#40), any address. ACK and CTS carry only RA, so the
+# *_to_dut / *_to_ap counts match RA only. fcs_bad_count is "-" when no
+# radiotap header has the Flags field.
+ALL_KEYS = (
+    "ctl_ack_count ctl_rts_count ctl_cts_count ctl_ba_count ctl_bar_count "
+    "ctl_other_count mgmt_beacon_count data_count ctl_ack_to_dut_count "
+    "ctl_ack_to_ap_count ctl_ba_to_dut_count ctl_ba_to_ap_count "
+    "ctl_cts_to_dut_count ctl_cts_to_ap_count fcs_bad_count"
+).split()
+CTL_NAME = {13: "ack", 11: "rts", 12: "cts", 9: "ba", 8: "bar"}
+
 KEYS = (
     "frames_down_count frames_up_count retry_down_pct retry_up_pct "
     "ba_down_count ba_up_count bar_down_count bar_up_count "
     "ba_acked_down_ratio ba_acked_up_ratio seq_gap_down_count seq_gap_up_count "
     "seq_missing_down_count seq_missing_up_count len_mean_down_bytes len_mean_up_bytes "
     "frames_down_per_s frames_up_per_s"
-).split()
+).split() + ALL_KEYS
 
 
 def mac(b):
     return ":".join("%02x" % x for x in b)
 
 
+def rt_flags(rt):
+    """Radiotap Flags byte, or None when the field is absent."""
+    if len(rt) < 8:
+        return None
+    present = struct.unpack("<I", rt[4:8])[0]
+    if not present & 0x2:
+        return None
+    off = 8
+    p = present
+    while p & 0x80000000:
+        if off + 4 > len(rt):
+            return None
+        p = struct.unpack("<I", rt[off:off + 4])[0]
+        off += 4
+    if present & 0x1:
+        off = (off + 7) & ~7
+        off += 8
+    return rt[off] if off < len(rt) else None
+
+
 def frames(path):
-    """Yield (802.11 bytes, original 802.11 length) per record."""
+    """Yield (802.11 bytes, original 802.11 length, radiotap flags) per record."""
     with open(path, "rb") as f:
         hdr = f.read(24)
         if len(hdr) < 24:
@@ -54,9 +85,9 @@ def frames(path):
                 if len(data) < 4:
                     continue
                 rt_len = struct.unpack("<H", data[2:4])[0]
-                yield data[rt_len:], orig - rt_len
+                yield data[rt_len:], orig - rt_len, rt_flags(data[:rt_len])
             elif linktype == 105:
-                yield data, orig
+                yield data, orig, None
 
 
 def reduce(path, dut, ap, capture_s):
@@ -64,13 +95,34 @@ def reduce(path, dut, ap, capture_s):
     ap = ap.lower()
     st = {d: {"n": 0, "retry": 0, "ba": 0, "bar": 0, "acked": 0, "ba_bm": 0,
               "gap": 0, "miss": 0, "len": 0, "prev": None} for d in ("down", "up")}
-    for wf, wlen in frames(path):
-        if len(wf) < 16:
+    al = {k: 0 for k in ALL_KEYS}
+    flags_seen = False
+    for wf, wlen, flags in frames(path):
+        if flags is not None:
+            flags_seen = True
+            if flags & 0x40:
+                al["fcs_bad_count"] += 1
+        if len(wf) < 10:
             continue
         fc0, fc1 = wf[0], wf[1]
         ftype = (fc0 >> 2) & 3
         sub = (fc0 >> 4) & 15
-        ra, ta = mac(wf[4:10]), mac(wf[10:16])
+        ra = mac(wf[4:10])
+        if ftype == 1:
+            name = CTL_NAME.get(sub, "other")
+            al["ctl_%s_count" % name] += 1
+            if name in ("ack", "ba", "cts"):
+                if ra == dut:
+                    al["ctl_%s_to_dut_count" % name] += 1
+                elif ra == ap:
+                    al["ctl_%s_to_ap_count" % name] += 1
+        elif ftype == 0 and sub == 8:
+            al["mgmt_beacon_count"] += 1
+        elif ftype == 2:
+            al["data_count"] += 1
+        if len(wf) < 16:
+            continue
+        ta = mac(wf[10:16])
         if ta == ap and ra == dut:
             d = "down"
         elif ta == dut and ra == ap:
@@ -115,6 +167,10 @@ def reduce(path, dut, ap, capture_s):
         v["seq_missing_%s_count" % d] = str(s["miss"])
         v["len_mean_%s_bytes" % d] = "%.0f" % (s["len"] / n) if n else "-"
         v["frames_%s_per_s" % d] = "%.1f" % (n / capture_s) if capture_s > 0 else "-"
+    for k in ALL_KEYS:
+        v[k] = str(al[k])
+    if not flags_seen:
+        v["fcs_bad_count"] = "-"
     return v
 
 
