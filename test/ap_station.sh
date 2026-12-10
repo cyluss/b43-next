@@ -36,4 +36,17 @@ check "summary" \
 check "summary no samples" \
   "ap_station after samples_count=0 tx_bitrate_median_mbps=- rx_bitrate_median_mbps=- tx_retries_per_packet_ratio=- tx_failed_delta_count=-" \
   "$(ap_station_summary after "$tmp")"
+
+# #35: the DUT summary line
+{
+  echo "phase=dut-fork-down-1 $(ap_station_reduce 1 '' < "$DUMP" | ap_station_mask)"
+  echo "phase=dut-fork-down-1 $(sed -e 's/390.0/39.0/' "$DUMP" | ap_station_reduce 2 02:00:00:00:00:01)"
+  echo "phase=dut-fork-down-1 $(sed -e 's/390.0/40.0/; s/433.3/50.0/' "$DUMP" | ap_station_reduce 3 02:00:00:00:00:01)"
+} > "$tmp"
+check "dut summary" \
+  "dut_station dut-fork-down-1 samples_count=3 rx_bitrate_median_mbps=39 tx_bitrate_median_mbps=50" \
+  "$(dut_station_summary dut-fork-down-1 "$tmp")"
+check "dut summary no samples" \
+  "dut_station dut-fork-after samples_count=0 rx_bitrate_median_mbps=- tx_bitrate_median_mbps=-" \
+  "$(dut_station_summary dut-fork-after "$tmp")"
 exit "$fail"
