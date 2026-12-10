@@ -4038,6 +4038,9 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   d->plcp_flagged, d->last_len, d->last_phystat0,
 		   d->last_macstat, d->last_chanstat);
 	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#35) rxsig at=%s rx_ac_sig_zero_count=%lu rx_ac_sig_reused_count=%lu\n",
+		   at, d->rx_ac_sig_zero, d->rx_ac_sig_reused);
+	wiphy_info(dev->wl->hw->wiphy,
 		   "BCM43602 (#1542) txrx count at=%s rx_data=%lu rx_eapol=%lu tx_mgmt_ack=%lu tx_mgmt_nack=%lu tx_data_ack=%lu tx_data_nack=%lu tx_eapol_ack=%lu tx_eapol_nack=%lu\n",
 		   at, d->rx_data, d->rx_eapol, d->tx_mgmt_ack, d->tx_mgmt_nack,
 		   d->tx_data_ack, d->tx_data_nack, d->tx_eapol_ack,

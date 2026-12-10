@@ -985,6 +985,8 @@ struct b43_rxdiag49 {
 	unsigned long plcp_flagged;	/* passed up with RX_FLAG_FAILED_PLCP_CRC */
 	unsigned long to_mac80211;	/* queued for ieee80211_rx_list() */
 	unsigned long legacy_rate_guess; /* legacy frames given the lowest rate (#1540) */
+	/* #35: HT/VHT frames with all-zero SIG, and those given a kept SIG */
+	unsigned long rx_ac_sig_zero, rx_ac_sig_reused;
 	/* #1542: data and EAPOL frames, RX given to mac80211 and TX status */
 	unsigned long rx_data, rx_eapol;
 	/* #1542: unicast frames to our address, and those with the retry bit */

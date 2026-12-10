@@ -2388,6 +2388,12 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		 * zeros are no SIG on any core: VHT-SIG-A1 bit 2 is reserved 1. */
 		const u8 *sig = b43_rx_ac_sig(dev, plcp->raw, phystat0, chanstat);
 
+		if (diag49 && sig != plcp->raw) {
+			dev->rxdiag49.rx_ac_sig_zero++;
+			if (sig)
+				dev->rxdiag49.rx_ac_sig_reused++;
+		}
+
 		if (sig)
 			rate_idx = fh->rx_rate((struct b43_plcp_hdr6 *)sig,
 					       phystat0, rx_5ghz, &status);
