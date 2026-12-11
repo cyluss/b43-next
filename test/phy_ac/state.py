@@ -22,6 +22,11 @@ V = re.compile(r'#(\d+)\s+\S+\s+((?:PHY|RAD)\.WRW?)\s+(?:addr|off)=0x([0-9a-f]+)
 P = re.compile(r'cpu\d+\s+((?:PHY|RAD)\.WRW?)\s+(?:addr|off)=0x([0-9a-f]+)\s+val=0x([0-9a-f]+)')
 
 
+# PHY table access port (table id, offset, data low, data high): its last
+# value shows only which table access came last, not PHY state (#67).
+TABLE_PORT = {('PHY', 0x000d), ('PHY', 0x000e), ('PHY', 0x000f), ('PHY', 0x0011)}
+
+
 def kind(op):
     return 'RAD' if op.startswith('RAD') else 'PHY'
 
@@ -38,7 +43,9 @@ def load(path, rx, last=None):
             g = m.groups()[1:]
         else:
             g = m.groups()
-        st[(kind(g[0]), int(g[1], 16))] = int(g[2], 16)
+        k = (kind(g[0]), int(g[1], 16))
+        if k not in TABLE_PORT:
+            st[k] = int(g[2], 16)
     return st
 
 

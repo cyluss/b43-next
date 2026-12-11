@@ -17,12 +17,19 @@ first one is the reference phase.
    between the reference and the second phase shows how stable macOS is.
 
 Only counts and up to 10 example registers per class are printed.
+
+PHY 0x000d, 0x000e, 0x000f and 0x0011 are left out. They are the PHY table
+access port (table id, offset, data low, data high). Their last value shows
+only which table access came last, not PHY state (#67).
 """
 import re
 import sys
 
 V = re.compile(r'#(\d+)\s+\S+\s+((?:PHY|RAD)\.WRW?)\s+(?:addr|off)=0x([0-9a-f]+)\s+val=0x([0-9a-f]+)')
 P = re.compile(r'cpu\d+\s+((?:PHY|RAD)\.WRW?)\s+(?:addr|off)=0x([0-9a-f]+)\s+val=0x([0-9a-f]+)')
+
+
+TABLE_PORT = {('PHY', 0x000d), ('PHY', 0x000e), ('PHY', 0x000f), ('PHY', 0x0011)}
 
 
 def key(op, a):
@@ -42,12 +49,12 @@ def main():
             continue
         n = int(m[1])
         for i, (s, e) in enumerate(ranges):
-            if s <= n <= e:
+            if s <= n <= e and key(m[2], m[3]) not in TABLE_PORT:
                 seqs[i].setdefault(key(m[2], m[3]), []).append(int(m[4], 16))
     ours = {}
     for line in open(sys.argv[2]):
         m = P.search(line)
-        if m:
+        if m and key(m[1], m[2]) not in TABLE_PORT:
             ours.setdefault(key(m[1], m[2]), []).append(int(m[3], 16))
 
     # 1. invariant set
