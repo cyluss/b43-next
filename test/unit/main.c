@@ -35,6 +35,8 @@
 extern enum nl80211_band b43_test_band;
 
 #include "../board_profile.h"
+#include "../sha256_impl.h"
+#include "srom_image.h"
 #include "leds.h"
 
 /*
@@ -195,6 +197,24 @@ static void mount_board(const struct board_profile *p)
 	}
 
 	board_profile_to_sprom(p, &g_sprom);
+	/*
+	 * B43_SROM=FILE: the board's SROM image instead of the profile's
+	 * fields, decoded by the tree's extractor as bcma does on the device.
+	 */
+	{
+		const char *e = getenv("B43_SROM");
+
+		if (e && *e) {
+			if (!p->srom_rev) {
+				fprintf(stderr, "B43_SROM: profile %s has no SROM revision\n",
+					p->name);
+				exit(1);
+			}
+			memset(&g_sprom, 0, sizeof(g_sprom));
+			if (srom_image_extract(e, p->srom_rev, &g_sprom))
+				exit(1);
+		}
+	}
 	/*
 	 * phycal_tempdelta as the instance ran with, when it is not the NVRAM's:
 	 * `wl phycal_tempdelta` after the insmod. It decides whether a full
@@ -2103,6 +2123,47 @@ static void run_full(void)
 	run_switch_channel();
 }
 
+void b43_test_post_rfseq(struct b43_wldev *dev);
+
+/*
+ * The harness's SHA-256 against known answers: FIPS 180-2's "abc", the empty
+ * string and its two-block message. Prints "sha256: PASS" or "FAIL".
+ */
+static int sha256_selftest(void)
+{
+	static const struct {
+		const char *msg;
+		u8 want[32];
+	} v[] = {
+		{ "abc", {
+		  0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
+		  0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+		  0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
+		  0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad } },
+		{ "", {
+		  0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14,
+		  0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+		  0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c,
+		  0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55 } },
+		{ "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", {
+		  0x24, 0x8d, 0x6a, 0x61, 0xd2, 0x06, 0x38, 0xb8,
+		  0xe5, 0xc0, 0x26, 0x93, 0x0c, 0x3e, 0x60, 0x39,
+		  0xa3, 0x3c, 0xe4, 0x59, 0x64, 0xff, 0x21, 0x67,
+		  0xf6, 0xec, 0xed, 0xd4, 0x19, 0xdb, 0x06, 0xc1 } },
+	};
+	unsigned int i, fails = 0;
+	u8 got[32];
+
+	for (i = 0; i < ARRAY_SIZE(v); i++) {
+		b43_test_sha256((const unsigned char *)v[i].msg,
+				strlen(v[i].msg), got);
+		if (memcmp(got, v[i].want, sizeof(got)))
+			fails++;
+	}
+	printf("sha256: %s\n", fails ? "FAIL" : "PASS");
+	return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *flow  = (argc > 1) ? argv[1] : "full";
@@ -2114,6 +2175,35 @@ int main(int argc, char **argv)
 	mount_board(p);
 	if (!strcmp(flow, "led_pins")) {
 		printf("0x%04x\n", led_pins(&g_sprom));
+		return 0;
+	}
+	/*
+	 * The identity the device carries after mount_board(); chip rev, PCI
+	 * device and core rev have no field on the unit suite's device and come
+	 * from the profile (core rev goes to shm 0x0016).
+	 */
+	if (!strcmp(flow, "identity")) {
+		printf("chip_id=0x%04x chip_rev=0x%x pci_device=0x%04x phy_rev=%u "
+		       "radio_ver=0x%04x radio_rev=%u core_rev=%u\n",
+		       g_bus_dev.chip_id, p->chip_rev, p->pci_device,
+		       g_wldev.phy.rev, g_wldev.phy.radio_ver,
+		       g_wldev.phy.radio_rev, p->core_rev);
+		return 0;
+	}
+	if (!strcmp(flow, "sha256"))
+		return sha256_selftest();
+	/* Which SROM fields the device carries are set: names only, no values. */
+	if (!strcmp(flow, "srom_fields")) {
+		printf("femctrl %s\n", g_sprom.femctrl ? "nonzero" : "zero");
+		/* Small enum values, not board data (#66). */
+		printf("femctrl_value %u femctrl_sub %u\n", g_sprom.femctrl,
+		       g_sprom.boardflags3 & 0x7);
+		printf("boardflags %s\n", g_sprom.boardflags_lo ||
+		       g_sprom.boardflags_hi ? "nonzero" : "zero");
+		printf("rxgains_2g %s\n", g_sprom.rxgains_2g.elnagain[0] ||
+		       g_sprom.rxgains_2g.triso[0] ? "nonzero" : "zero");
+		printf("maxp2ga %s\n", g_sprom.core_pwr_info[0].maxp2ga ?
+		       "nonzero" : "zero");
 		return 0;
 	}
 	b43_test_plans_reset();
@@ -2275,6 +2365,8 @@ int main(int argc, char **argv)
 		fprintf(stderr, "test: rx_iq_comp_update returned %d\n", r);
 	} else if (!strcmp(flow, "op_init")) {
 		run_op_init();
+	} else if (!strcmp(flow, "post_rfseq")) {
+		b43_test_post_rfseq(&g_wldev);
 	} else if (!strcmp(flow, "up")) {
 		/*
 		 * The up half of a sweep cycle, from the segment boundary on.

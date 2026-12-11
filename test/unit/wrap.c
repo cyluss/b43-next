@@ -1763,8 +1763,9 @@ void bcmn_cc_mask32(struct bcmn_drv_cc *cc, u16 offset, u32 mask)
 }
 
 /*
- * Chipcommon reads and writes of the BCM43602 OTP reader. No profile has
- * chip 0xaa52, so no capture holds them: not traced, and reads return 0.
+ * Chipcommon reads and writes of the BCM43602 OTP reader. The bcm43602
+ * profile has chip 0xaa52, but no capture of this suite holds its OTP reads:
+ * not traced, and reads return 0.
  */
 u32 bcmn_cc_read32(struct bcmn_drv_cc *cc, u16 offset)
 {

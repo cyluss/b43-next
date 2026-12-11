@@ -105,3 +105,12 @@ void b43_phy_ac_prb_rsp_plcp_pass(struct b43_wldev *dev, unsigned int ssid_len)
 	b43_phy_ac_prb_rsp_plcp(dev,
 			b43_phy_ac_prb_rsp_len(dev->phy.ac->cal_width, ssid_len));
 }
+
+/*
+ * The block after rfseq_tbl_init alone, with its table-write gate released:
+ * the `post_rfseq` flow, whose chip 0xaa52 branch bcm43602_check.sh checks.
+ */
+void b43_test_post_rfseq(struct b43_wldev *dev)
+{
+	b43_phy_ac_tbl_write_unlock(dev, b43_phy_ac_post_rfseq_misc_setup(dev));
+}

@@ -6277,6 +6277,12 @@ static void b43_phy_ac_afe_gain_regs_reemit(struct b43_wldev *dev)
  *   7495-7533]
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   3165-3203]
+ *
+ * BCM43602 (#67): chip 0xaa52 with PHY rev 18 gets other values. They are
+ * the values seen on the bus at every channel setup of the BCM43602 attach
+ * trace (black-box, about 70 setups, ops #22487-#381365), with no read
+ * before them: a per-chip constant, not band, channel, calibration or SROM
+ * dependent. One card was observed, so board-to-board change is not checked.
  */
 static void b43_phy_ac_chanspec_tail(struct b43_wldev *dev)
 {
@@ -6287,6 +6293,13 @@ static void b43_phy_ac_chanspec_tail(struct b43_wldev *dev)
 		{ 0x00f2, 0x0a06 }, { 0x00f3, 0x0240 }, { 0x00f4, 0x0005 },
 		{ 0x00f5, 0x0080 },
 	};
+	static const struct { u16 reg; u16 val; } post_bw1f_raw_43602[10] = {
+		{ 0x00ec, 0x0edb }, { 0x00ed, 0x01cb }, { 0x00ee, 0x0003 },
+		{ 0x00ef, 0x0d1d }, { 0x00f0, 0x0192 }, { 0x00f1, 0x0003 },
+		{ 0x00f2, 0x0c33 }, { 0x00f3, 0x00f3 }, { 0x00f4, 0x0003 },
+		{ 0x00f5, 0x0076 },
+	};
+	bool is_43602 = dev->dev->chip_id == 0xaa52 && dev->phy.rev == 18;
 	u16 gain = 0x00bf;
 	unsigned int crs_idx;
 	unsigned int i;
@@ -6336,8 +6349,14 @@ static void b43_phy_ac_chanspec_tail(struct b43_wldev *dev)
 	b43_phy_mask(dev, 0x03a9, (u16)~0x0040);
 	b43_phy_maskset(dev, 0x03a9, (u16)~0x0800, 0x0000);
 
-	for (i = 0; i < ARRAY_SIZE(post_bw1f_raw); i++)
-		b43_phy_write(dev, post_bw1f_raw[i].reg, post_bw1f_raw[i].val);
+	for (i = 0; i < ARRAY_SIZE(post_bw1f_raw); i++) {
+		if (is_43602)
+			b43_phy_write(dev, post_bw1f_raw_43602[i].reg,
+				      post_bw1f_raw_43602[i].val);
+		else
+			b43_phy_write(dev, post_bw1f_raw[i].reg,
+				      post_bw1f_raw[i].val);
+	}
 }
 
 /*
