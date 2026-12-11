@@ -1,16 +1,16 @@
 #!/bin/bash
 # BCM43602 (#1547): several arms in one job. Build b43-next.ko once, then run
 # probe-step3.sh once per arm with that arm's module arguments. Each run
-# measures the daily driver first and gives the card back at its end, so each
+# measures the reference driver first and gives the card back at its end, so each
 # arm has a baseline from the same minutes. Run as root on the MacBook from
 # the top of the fork.
 #
 #   GRID="name=args/name=args" bash scripts/bcm43602/run-grid.sh
 #   args are module arguments split on commas, empty for the default. Arms
 #   split on "/" (the job command may not hold a ";").
-#   #31: an item "daily:NAME=VALUE" is not a fork argument. It goes to that
-#   arm's DAILY_SET (daily driver parameter, set at load time through a
-#   modprobe.d file and read back by probe-step3.sh). Example: GRID='base=/r0=daily:txrate_vht=0'. A DAILY_SET
+#   #31: an item "ref:NAME=VALUE" is not a fork argument. It goes to that
+#   arm's REF_SET (reference driver parameter, set at load time through a
+#   modprobe.d file and read back by probe-step3.sh). Example: GRID='base=/r0=ref:txrate_vht=0'. A REF_SET
 #   in the environment applies to every arm, before the arm's own items.
 # Each arm writes into $AJOB_OUT/arm-<name>/. grid.txt lists every arm's
 # speed lines. The exit code is 1 when a probe run fails its cleanup.
@@ -26,21 +26,21 @@ IFS='/' read -r -a ARMS <<< "$GRID"
 for arm in "${ARMS[@]}"; do
   name="${arm%%=*}"
   rest="${arm#*=}"
-  # #31: items "daily:NAME=VALUE" go to DAILY_SET, the rest to the fork.
+  # #31: items "ref:NAME=VALUE" go to REF_SET, the rest to the fork.
   args=""
-  dset="${DAILY_SET:-}"
+  dset="${REF_SET:-}"
   IFS=',' read -r -a items <<< "$rest"
   for it in "${items[@]}"; do
     case "$it" in
-      daily:*) dset="${dset:+$dset,}${it#daily:}" ;;
+      ref:*) dset="${dset:+$dset,}${it#ref:}" ;;
       *) args="${args:+$args,}$it" ;;
     esac
   done
   dir="$OUT/arm-$name"
   mkdir -p "$dir"
-  echo "== arm $name: ${args:-default} daily_set: ${dset:-none}" | tee -a "$OUT/grid.txt"
+  echo "== arm $name: ${args:-default} ref_set: ${dset:-none}" | tee -a "$OUT/grid.txt"
   r=0
-  AJOB_OUT="$dir" PROBE_SPEED=1 PROBE_EXTRA_ARGS="${args//,/ }" DAILY_SET="$dset" \
+  AJOB_OUT="$dir" PROBE_SPEED=1 PROBE_EXTRA_ARGS="${args//,/ }" REF_SET="$dset" \
     bash "$HERE/probe-step3.sh" "$KO" > "$dir/probe.log" 2>&1 || r=$?
   echo "probe exit $r" | tee -a "$OUT/grid.txt"
   [ "$r" = 0 ] || RC=1
