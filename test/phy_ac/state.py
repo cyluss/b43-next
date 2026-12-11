@@ -24,7 +24,7 @@ P = re.compile(r'cpu\d+\s+((?:PHY|RAD)\.WRW?)\s+(?:addr|off)=0x([0-9a-f]+)\s+val
 
 # PHY table access port (table id, offset, data low, data high): its last
 # value shows only which table access came last, not PHY state (#67).
-TABLE_PORT = {('PHY', 0x000d), ('PHY', 0x000e), ('PHY', 0x000f), ('PHY', 0x0011)}
+TABLE_PORT = {('PHY', 0x000d), ('PHY', 0x000e), ('PHY', 0x000f), ('PHY', 0x0010), ('PHY', 0x0011)}
 
 
 def kind(op):
