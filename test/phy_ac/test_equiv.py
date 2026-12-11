@@ -1,0 +1,177 @@
+"""Unit tests of equiv.py on small synthetic ops.
+
+  python3 -m unittest discover -s test/phy_ac -p 'test_*.py'
+"""
+import contextlib
+import io
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import equiv  # noqa: E402
+
+
+def vendor(lines):
+    """Numbered vendor-style op lines (#N cpu0 ...)."""
+    return [f"0.0 #{i + 1} cpu0 {s}" for i, s in enumerate(lines)]
+
+
+def port(lines):
+    return [f"cpu1 {s}" for s in lines]
+
+
+class MaskedWrites(unittest.TestCase):
+    def test_wr_then_mod_keeps_all_bits_known(self):
+        m = equiv.replay(port(['PHY.WR addr=0x0400 val=0x1234',
+                               'PHY.MOD addr=0x0400 val=0x00f0 mask=0x00ff']))
+        self.assertEqual(m.reg[('PHY', 0x400)], (0x12f0, 0xffff))
+
+    def test_mod_only_knows_masked_bits(self):
+        m = equiv.replay(port(['PHY.MOD addr=0x0400 val=0x0f00 mask=0x3f00']))
+        self.assertEqual(m.reg[('PHY', 0x400)], (0x0f00, 0x3f00))
+
+    def test_or_and_known_bits(self):
+        m = equiv.replay(port(['PHY.OR addr=0x0401 val=0x0011',
+                               'PHY.AND addr=0x0401 val=0xfffe',
+                               'RAD.MOD addr=0x0010 val=0x0002 mask=0x0006']))
+        self.assertEqual(m.reg[('PHY', 0x401)], (0x0010, 0x0011))
+        self.assertEqual(m.reg[('RAD', 0x10)], (0x0002, 0x0006))
+
+    def test_classify_written_bits(self):
+        self.assertEqual(equiv.classify((0x1234, 0xffff), 0x1234), 'equal')
+        self.assertEqual(equiv.classify((0x0030, 0x00f0), 0x1234), 'equal-written-bits')
+        self.assertEqual(equiv.classify((0x0040, 0x00f0), 0x1234), 'different')
+        self.assertEqual(equiv.classify(None, 0x1234), 'missing')
+
+    def test_wr_only_mode_ignores_masked_ops(self):
+        m = equiv.replay(port(['PHY.MOD addr=0x0400 val=0x0f00 mask=0x3f00']), mods=False)
+        self.assertNotIn(('PHY', 0x400), m.reg)
+
+
+class TablePort(unittest.TestCase):
+    def test_port_registers_not_state(self):
+        for a in (0x0d, 0x0e, 0x0f, 0x10, 0x11):
+            self.assertIn(('PHY', a), equiv.TABLE_PORT)
+        m = equiv.replay(port(['PHY.WR addr=0x0010 val=0x0001']))
+        self.assertNotIn(('PHY', 0x10), m.reg)
+
+    def test_cells_by_id_and_offset(self):
+        m = equiv.replay(port(['PHY.WR addr=0x000d val=0x0004',
+                               'PHY.WR addr=0x000e val=0x0010',
+                               'PHY.WR addr=0x000f val=0x00aa',
+                               'PHY.WR addr=0x000f val=0x00bb',
+                               'PHY.WR addr=0x0010 val=0x0001',
+                               'PHY.WR addr=0x000f val=0x0002']))
+        self.assertEqual(m.tbl, {(4, 0x10): (0xaa,), (4, 0x11): (0xbb,), (4, 0x12): (1, 2)})
+
+    def test_wide_cell_words(self):
+        m = equiv.replay(port(['PHY.WR addr=0x000d val=0x0002',
+                               'PHY.WR addr=0x000e val=0x0000',
+                               'PHY.WR addr=0x0011 val=0x0001',
+                               'PHY.WRW val=0x0002',
+                               'PHY.WRW val=0x0003',
+                               'PHY.WR addr=0x0011 val=0x0004']))
+        self.assertEqual(m.tbl, {(2, 0): (1, 2, 3), (2, 1): (4,)})
+
+    def test_read_advances_offset(self):
+        m = equiv.replay(port(['PHY.WR addr=0x000d val=0x0001',
+                               'PHY.WR addr=0x000e val=0x0005',
+                               'PHY.RD addr=0x000f val=0x0000',
+                               'PHY.WR addr=0x000f val=0x0009']))
+        self.assertEqual(m.tbl, {(1, 6): (9,)})
+
+
+class Epochs(unittest.TestCase):
+    def test_reset_starts_new_epoch(self):
+        m = equiv.replay(vendor(['PHY.WR addr=0x0400 val=0x0001',
+                                 'WRAP.WR off=0x0800 val=0x00000001',
+                                 'PHY.WR addr=0x0401 val=0x0002']))
+        self.assertEqual(m.epoch, 1)
+        self.assertEqual(len(m.epochs), 2)
+        self.assertEqual(m.epochs[0].reg, {('PHY', 0x400): (1, 0xffff)})
+        self.assertEqual(m.epochs[1].reg, {('PHY', 0x401): (2, 0xffff)})
+        # the whole-range state still holds both
+        self.assertEqual(set(m.reg), {('PHY', 0x400), ('PHY', 0x401)})
+
+    def test_reset_release_is_not_epoch(self):
+        m = equiv.replay(vendor(['WRAP.WR off=0x0800 val=0x00000000']))
+        self.assertEqual(m.epoch, 0)
+
+
+class ReadAfterWrite(unittest.TestCase):
+    def test_classes(self):
+        m = equiv.replay(vendor(['PHY.WR addr=0x0400 val=0x0001',
+                                 'PHY.RD addr=0x0400 val=0x0001',
+                                 'PHY.WR addr=0x0401 val=0x0002',
+                                 'PHY.RD addr=0x0401 val=0x0003',
+                                 'PHY.WR addr=0x0402 val=0x0004',
+                                 'WRAP.WR off=0x0800 val=0x00000001',
+                                 'PHY.RD addr=0x0402 val=0x0000']))
+        self.assertEqual(equiv.raw_class(m, ('PHY', 0x400)), 'confirmed')
+        self.assertEqual(equiv.raw_class(m, ('PHY', 0x401)), 'mismatch')
+        # a read after a later reset does not confirm the write
+        self.assertEqual(equiv.raw_class(m, ('PHY', 0x402)), 'never-read')
+        self.assertEqual(m.raw[('PHY', 0x402)][3], 1)
+
+
+class ThreeWay(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        d = self.dir.name
+
+        def w(name, lines):
+            p = os.path.join(d, name)
+            with open(p, 'w') as f:
+                f.write('\n'.join(lines) + '\n')
+            return p
+        # two macOS phases (ops 1-4 and 5-8): 0x400..0x403 invariant
+        mac = vendor(['PHY.WR addr=0x0400 val=0x0001', 'PHY.WR addr=0x0401 val=0x0002',
+                      'PHY.WR addr=0x0402 val=0x0003', 'PHY.WR addr=0x0403 val=0x0004',
+                      'PHY.WR addr=0x0400 val=0x0001', 'PHY.WR addr=0x0401 val=0x0002',
+                      'PHY.WR addr=0x0402 val=0x0003', 'PHY.WR addr=0x0403 val=0x0004'])
+        self.mac = w('mac.ops', mac)
+        self.port = w('port.trace', port(['PHY.WR addr=0x0400 val=0x0001',
+                                          'PHY.MOD addr=0x0401 val=0x0002 mask=0x000f',
+                                          'PHY.WR addr=0x0402 val=0x0009']))
+        self.wl1 = w('wl1.ops', vendor(['PHY.WR addr=0x0400 val=0x0001', 'PHY.WR addr=0x0401 val=0x0005',
+                                        'PHY.WR addr=0x0402 val=0x0003']))
+        self.wl2 = w('wl2.ops', vendor(['PHY.WR addr=0x0400 val=0x0001', 'PHY.WR addr=0x0401 val=0x0005',
+                                        'PHY.WR addr=0x0402 val=0x0007']))
+        self.out = os.path.join(d, 'out')
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def run_main(self, extra):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            equiv.main([self.mac, self.port, '1:4', '5:8', '--out', self.out] + extra)
+        return buf.getvalue()
+
+    def test_register_counts(self):
+        text = self.run_main([])
+        self.assertIn('registers invariant 4: equal 1, equal-written-bits 1, different 1, missing 1', text)
+
+    def test_wl_classes(self):
+        r = equiv.analyse(self.mac, self.port, [(1, 4), (5, 8)], [self.wl1, self.wl2])
+        w = {row['reg']: row['wl'] for row in r['rows']}
+        self.assertEqual(w[('PHY', 0x400)], 'M==W')
+        self.assertEqual(w[('PHY', 0x401)], 'M!=W')
+        self.assertEqual(w[('PHY', 0x402)], 'W-varies')
+        self.assertEqual(w[('PHY', 0x403)], 'W-none')
+        text = self.run_main(['--wl', self.wl1, '--wl', self.wl2])
+        self.assertIn('M==W', text)
+
+    def test_stdout_counts_only_and_tsv(self):
+        text = self.run_main([])
+        self.assertNotIn('0x0400', text)
+        with open(os.path.join(self.out, 'triage.tsv')) as f:
+            rows = f.read().splitlines()
+        self.assertEqual(rows[0].split('\t')[0], 'register')
+        self.assertEqual(len(rows), 1 + 4)
+
+
+if __name__ == '__main__':
+    unittest.main()

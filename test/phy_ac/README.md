@@ -42,6 +42,16 @@ Invariant set: 513 registers whose last value is the same in all 8 macOS init ph
 | bcm43602 profile, no SROM | 205 | 92 | 216 | 166/303 |
 | bcm43602 profile, 512-word SROM and board files | 233 | 72 | 208 | |
 
+These rows count plain writes only, with PHY 0x0010 in the state. From #71, `equiv.py` replays masked writes (MOD, OR, AND) with a written-bits mask, leaves PHY 0x000d-0x0011 out, and compares table cells. On the 512-word SROM run (8 phases, 508 invariant registers):
+
+| Count | Equal | Equal in written bits | Different | Missing |
+|---|---|---|---|---|
+| Plain writes only | 242 | | 58 | 208 |
+| With masked writes | 253 | 76 | 73 | 106 |
+| Table cells (1186 invariant) | 1006 | | 148 | 32 |
+
+The per-register sequence comparison is gone from `equiv.py`. Register order is out of scope of #71.
+
 With the 512-word image femctrl is 2 and the femctrl==2 branch runs (#66). PHY 0x00ec-0x00f5 still differ from macOS. They do not depend on femctrl.
 
 Trace: attach, macOS 12.7.4 (21H1123), Wi-Fi driver bundle 1400.1.1. Window: ops 8683 to 29571.
