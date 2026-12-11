@@ -16,6 +16,32 @@
 #include "test_harness.h"
 
 /*
+ * The board files are not public (#75). When one is missing, the harness
+ * goes on with zero txgain and femtable tables so that op_init reaches
+ * mode_init, tables_init and init_regs. A size or SHA-256 mismatch still
+ * fails. The driver's attach is unchanged: the copy calls it
+ * b43_phy_ac_43602_attach_board().
+ */
+static int b43_phy_ac_43602_attach(struct b43_wldev *dev)
+{
+	struct b43_phy_ac_43602 *t;
+	int err, w;
+
+	err = b43_phy_ac_43602_attach_board(dev);
+	if (err != -ENOENT)
+		return err;
+	t = kzalloc(sizeof(*t), GFP_KERNEL);
+	if (!t)
+		return -ENOMEM;
+	w = b43_phy_ac_43602_otp_word16(dev);
+	t->otp_word16 = w < 0 ? 0 : w;
+	fprintf(stderr, "test: board files missing: zero txgain and femtable, OTP word 0x10 = 0x%04x\n",
+		t->otp_word16);
+	dev->phy.ac->bcm43602 = t;
+	return 0;
+}
+
+/*
  * shm 0x00cc as the BSS configuration writes it: the chain mask of the setup
  * site in bits 8:6 and the constant 0x0004; see b43_phy_ac_bss_cc_update().
  */

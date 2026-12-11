@@ -102,9 +102,16 @@ MACBW = /^static void b43_mac_bw_set\(/ { skip = 1; \
 	!skip { print } \
 	skip && /^\}/ { skip = 0 }
 
-$(SCRATCH)/phy_ac.c: $(B43)/phy_ac.c
+# b43_phy_ac_43602_attach() is renamed to b43_phy_ac_43602_attach_board()
+# in the copy: phy_ac_test.c defines the attach op_init calls, which falls
+# back to zero board tables when the board files are missing (#75).
+ATTACH = /^static int b43_phy_ac_43602_attach\(struct b43_wldev \*dev\)$$/ { \
+	print "static int b43_phy_ac_43602_attach(struct b43_wldev *dev);"; \
+	sub(/_attach\(/, "_attach_board(") }
+
+$(SCRATCH)/phy_ac.c: $(B43)/phy_ac.c Makefile
 	@mkdir -p $(SCRATCH)
-	awk '$(MACBW)' $< > $@
+	awk '$(MACBW)' $< | awk '$(ATTACH) { print }' > $@
 
 # The copies are what the objects and gdb point at: not intermediates.
 .PRECIOUS: $(SCRATCH)/%
