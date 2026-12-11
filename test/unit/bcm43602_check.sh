@@ -83,4 +83,17 @@ check "rev 12 synthetic image femctrl" "$got" "femctrl_value 2 femctrl_sub 0"
 B43_SROM=$VEC/srom_rev12_synth_upper.txt "$BIN" srom_fields bcm43602 >/dev/null 2>&1
 check "rev 12 image of 256 words refused" "$?" 1
 
+# 7. PHY 0x00ec-0x00f5 at the end of a channel setup (#67), 2.4 GHz ch1.
+# The bcm43602 gets the values seen on the bus at every channel setup of
+# its attach; the d6220 keeps the values of its own captures.
+phy_ec_f5() {
+	AC_CHANNEL=1 "$BIN" switch_channel "$1" 2>/dev/null |
+		grep -E 'PHY.WR +addr=0x00(e[c-f]|f[0-5]) ' |
+		sed 's/.*addr=0x00\(..\) val=0x\(....\)/\1=\2/' | tr '\n' ' '
+}
+check "bcm43602 PHY 0x00ec-0x00f5" "$(phy_ec_f5 bcm43602)" \
+	"ec=0edb ed=01cb ee=0003 ef=0d1d f0=0192 f1=0003 f2=0c33 f3=00f3 f4=0003 f5=0076 "
+check "d6220 PHY 0x00ec-0x00f5" "$(phy_ec_f5 d6220)" \
+	"ec=0b54 ed=0290 ee=0004 ef=0a40 f0=0290 f1=0005 f2=0a06 f3=0240 f4=0005 f5=0080 "
+
 [ "$fails" -eq 0 ]
