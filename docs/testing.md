@@ -4,7 +4,7 @@ These rules apply to tests and measurements in this repository.
 The suites themselves are described in `test/README.md`.
 
 "The reference driver" is `bcm43602_min`.
-The scripts in `scripts/bcm43602/` call it "the daily driver".
+The scripts in `scripts/bcm43602/` call it "ref" (phase names `ref-down-1` and so on).
 
 ## 1. Reference driver first
 
@@ -64,7 +64,7 @@ Each arm keeps this baseline:
 - Ping with 4 payload sizes.
 
 The route guard checks only the default route of the test device.
-Arms of the reference driver log the daily diagnostic line two times.
+Arms of the reference driver log the ref diagnostic line two times.
 The first line comes after association.
 The second line comes after the ping.
 

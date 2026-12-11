@@ -1,5 +1,5 @@
 # Test for #43: speed_run (scripts/bcm43602/speed-run.sh) gets a sniff summary
-# line in the reference driver (daily) phases and the fork phases. The sniff,
+# line in the reference driver (ref) phases and the fork phases. The sniff,
 # iperf3 and station functions are stubs.
 # Run: bash -euo pipefail test/probe_sniff_phases.sh
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -44,21 +44,21 @@ SNIFF_OUT="$tmp/sniff.txt"
 : > "$tmp/calls.txt"
 : > "$SPEED_LINES"
 SNIFF_HOST=capture
-speed_run dev-daily daily
+speed_run dev-ref ref
 speed_run dev-fork fork
 echo "speed lines:"
 cat "$SPEED_LINES"
-check "daily line" "sniff daily-down-1 tool=stub capture_s=22 pcap=deleted" "$(grep -e '^sniff daily-down-1 ' "$SPEED_LINES" || true)"
+check "ref line" "sniff ref-down-1 tool=stub capture_s=22 pcap=deleted" "$(grep -e '^sniff ref-down-1 ' "$SPEED_LINES" || true)"
 check "fork line" "sniff fork-down-1 tool=stub capture_s=22 pcap=deleted" "$(grep -e '^sniff fork-down-1 ' "$SPEED_LINES" || true)"
-check "daily up line" "sniff daily-up-3 tool=stub capture_s=12 pcap=deleted" "$(grep -e '^sniff daily-up-3 ' "$SPEED_LINES" || true)"
+check "ref up line" "sniff ref-up-3 tool=stub capture_s=12 pcap=deleted" "$(grep -e '^sniff ref-up-3 ' "$SPEED_LINES" || true)"
 check "sniff line count" "12" "$(grep -c -e '^sniff ' "$SPEED_LINES" || true)"
-check "daily ap address" "sample daily-down-1 22  ap-dev-daily" "$(sed -n 1p "$tmp/calls.txt")"
+check "ref ap address" "sample ref-down-1 22  ap-dev-ref" "$(sed -n 1p "$tmp/calls.txt")"
 check "fork ap address" "sample fork-down-1 22  ap-dev-fork" "$(sed -n 7p "$tmp/calls.txt")"
 
 SNIFF_HOST=""
 : > "$tmp/calls.txt"
 : > "$SPEED_LINES"
-speed_run dev-daily daily
+speed_run dev-ref ref
 check "no host no capture" "0" "$(grep -c -e '^sniff ' "$SPEED_LINES" || true)"
 check "no host no call" "" "$(cat "$tmp/calls.txt")"
 exit "$fail"
