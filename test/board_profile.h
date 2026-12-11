@@ -672,6 +672,32 @@ static const struct board_profile PROFILE_HP2230 = {
 	.host_core = 0x820, .sta = true, .srom = true,
 };
 
+/*
+ * BCM43602 (MacBook Pro 2015): the reads of the macOS attach trace give chip
+ * 0xaa52 rev 1, PHY version 0xcb12 (AC-PHY rev 18) and radio 2069 rev 7; PCI
+ * device 0x43ba and core rev 49 are the chip's. The SROM is rev 12 and the
+ * integration suite reads it (srom = true) from the image B43_SROM names, as
+ * B43_SROM=0:FILE with lines of "srom[N]: words". The trace holds words
+ * 0-255 only (ChipCommon 0xa00-0xbff): words 256-511 of the rev 12 layout
+ * are not in the trace and read as 0. The fields below that come from the
+ * SROM are not in the trace in decoded form: they stay 0 (not in the trace),
+ * and the unit suite runs with them at 0. num_cores, coremask and rxchain
+ * are the chip's three cores. The two board files op_init needs come from
+ * B43_FW_DIR and are never in the tree.
+ */
+static const struct board_profile PROFILE_BCM43602 = {
+	.name = "bcm43602", .chip_id = 0xaa52, .chip_rev = 0x1,
+	.pci_device = 0x43ba, .radio_ver = 0x2069, .radio_rev = 7,
+	.phy_rev = 18, .core_rev = 49,
+	/* AC-PHY, as the other AC profiles: phy_type 0, host core 0 (PCIe2). */
+	.num_cores = 3, .coremask = 0x7, .rxchain = 7,
+	/* 0xff: no field, b43's LED defaults, as on the MacBookAir6,1. */
+	.ledbh = { [0 ... 15] = 0xff },
+	/* boardflags, FEM/PA, thermal, pa5ga, maxp5ga, rxgains, rccal, mac:
+	 * not in the trace, 0. */
+	.srom = true,
+};
+
 /* One-shot mock storage. Lives for the whole run. */
 /* The profile by name, as the two suites pass it (argv or B43_BOARD). */
 static inline const struct board_profile *board_profile_lookup(const char *name)
@@ -696,6 +722,8 @@ static inline const struct board_profile *board_profile_lookup(const char *name)
 		return &PROFILE_CQ57;
 	if (name && !strcmp(name, "hp2230"))
 		return &PROFILE_HP2230;
+	if (name && !strcmp(name, "bcm43602"))
+		return &PROFILE_BCM43602;
 	return &PROFILE_D6220;
 }
 

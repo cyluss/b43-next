@@ -1,0 +1,61 @@
+#!/bin/sh
+# The bcm43602 profile in ac_trace: the chip identity the harness mounts, the
+# chip 0xaa52 branch of b43_phy_ac_post_rfseq_misc_setup(), the harness's
+# SHA-256 and the board files of op_init.
+#
+# The board files are never in the tree. With B43_FW_DIR set to a directory
+# that holds bcm43602_min/txgain_epa_5g_2069rev7.bin and
+# bcm43602_min/femtable_femctrl2_2069rev7.bin, op_init must accept them; without
+# it, the run must say that it skipped them.
+#
+# Usage: ./bcm43602_check.sh    (after make; exit 1 on a failed check)
+
+set -u
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+BIN=$HERE/ac_trace
+fails=0
+
+check() {
+	if [ "$2" = "$3" ]; then
+		echo "PASS $1"
+	else
+		echo "FAIL $1: got '$2', want '$3'"
+		fails=$((fails + 1))
+	fi
+}
+
+# 1. Identity, as the harness mounts it on the device, not as the profile has it.
+got=$("$BIN" identity bcm43602 2>/dev/null)
+check identity "$got" \
+	"chip_id=0xaa52 chip_rev=0x1 pci_device=0x43ba phy_rev=18 radio_ver=0x2069 radio_rev=7 core_rev=49"
+
+# 2. The chip 0xaa52 branch: the radar config pair on 5 GHz. The other chips
+# write 0x9c40 to 0x01ec on 5 GHz and never touch 0x02e4 there.
+out=$(AC_CHANNEL=36 "$BIN" post_rfseq bcm43602 2>/dev/null)
+n=$(printf '%s\n' "$out" | grep -c 'PHY.WR   addr=0x01ec val=0x0002')
+check "bcm43602 post_rfseq 0x01ec=0x0002" "$n" 1
+n=$(printf '%s\n' "$out" | grep -c 'addr=0x02e4')
+check "bcm43602 post_rfseq touches 0x02e4" "$([ "$n" -gt 0 ] && echo yes || echo no)" yes
+out=$(AC_CHANNEL=36 "$BIN" post_rfseq d6220 2>/dev/null)
+n=$(printf '%s\n' "$out" | grep -c 'PHY.WR   addr=0x01ec val=0x9c40')
+check "d6220 post_rfseq 0x01ec=0x9c40" "$n" 1
+n=$(printf '%s\n' "$out" | grep -c 'addr=0x02e4')
+check "d6220 post_rfseq leaves 0x02e4" "$n" 0
+
+# 3. SHA-256 known answers (FIPS 180-2 "abc", the empty string, two blocks).
+got=$("$BIN" sha256 2>/dev/null)
+check sha256 "$got" "sha256: PASS"
+
+# 4. Board files.
+if [ -n "${B43_FW_DIR:-}" ]; then
+	err=$("$BIN" op_init bcm43602 2>&1 >/dev/null)
+	n=$(printf '%s\n' "$err" | grep -c 'BCM43602: .*\(not loaded\|bytes, want\|SHA-256 mismatch\)')
+	check "board files accepted from B43_FW_DIR" "$n" 0
+else
+	err=$(env -u B43_FW_DIR "$BIN" op_init bcm43602 2>&1 >/dev/null)
+	n=$(printf '%s\n' "$err" | grep -c 'board files skipped: B43_FW_DIR is not set')
+	check "board files skipped without B43_FW_DIR" "$([ "$n" -gt 0 ] && echo yes || echo no)" yes
+	echo "SKIP board file SHA-256 check: B43_FW_DIR is not set"
+fi
+
+[ "$fails" -eq 0 ]
