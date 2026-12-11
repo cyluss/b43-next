@@ -73,4 +73,14 @@ else
 	echo "SKIP SROM image check: B43_SROM is not set"
 fi
 
+# 6. The rev 12 layout (#66), on synthetic images with made-up values.
+# femctrl is at byte 0xAA (SROM11_FEM_CFG1, bits 15:11) in rev 12 too.
+# A 256-word image holds words 256-511 only (the macOS trace's shape):
+# word 85 of it is not the FEM word, so the harness must refuse it.
+VEC=$HERE/vectors
+got=$(B43_SROM=$VEC/srom_rev12_synth.txt "$BIN" srom_fields bcm43602 2>/dev/null | grep '^femctrl_value ')
+check "rev 12 synthetic image femctrl" "$got" "femctrl_value 2 femctrl_sub 0"
+B43_SROM=$VEC/srom_rev12_synth_upper.txt "$BIN" srom_fields bcm43602 >/dev/null 2>&1
+check "rev 12 image of 256 words refused" "$?" 1
+
 [ "$fails" -eq 0 ]

@@ -2195,6 +2195,9 @@ int main(int argc, char **argv)
 	/* Which SROM fields the device carries are set: names only, no values. */
 	if (!strcmp(flow, "srom_fields")) {
 		printf("femctrl %s\n", g_sprom.femctrl ? "nonzero" : "zero");
+		/* Small enum values, not board data (#66). */
+		printf("femctrl_value %u femctrl_sub %u\n", g_sprom.femctrl,
+		       g_sprom.boardflags3 & 0x7);
 		printf("boardflags %s\n", g_sprom.boardflags_lo ||
 		       g_sprom.boardflags_hi ? "nonzero" : "zero");
 		printf("rxgains_2g %s\n", g_sprom.rxgains_2g.elnagain[0] ||

@@ -135,6 +135,21 @@ int srom_image_extract(const char *path, unsigned int rev,
 		fprintf(stderr, "test: B43_SROM: no words in %s\n", path);
 		return -1;
 	}
+	/*
+	 * #66: a rev 12 image is 512 words, and word 511 holds the revision in
+	 * its low byte. A 256-word image ending in that word is words 256-511:
+	 * its word 85 is not the FEM word (byte 0xAA), and femctrl decodes to
+	 * a value of no board.
+	 */
+	if (rev == 12 && (n != SSBN_SPROMSIZE_WORDS_R12 ||
+			  (words[n - 1] & 0xff) != rev)) {
+		fprintf(stderr,
+			"test: B43_SROM: %s: %d words, want %d with revision %u in the last word%s\n",
+			path, n, SSBN_SPROMSIZE_WORDS_R12, rev,
+			n == 256 && (words[n - 1] & 0xff) == rev ?
+			" (this looks like words 256-511 only)" : "");
+		return -1;
+	}
 	memset(&bus, 0, sizeof(bus));
 	/* The revision word is the image's last; a partial image lacks it. */
 	bus.sprom.revision = rev;
