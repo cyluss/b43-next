@@ -44,28 +44,7 @@ Invariant set: 513 registers whose last value is the same in all 8 macOS init ph
 
 The SROM FEM value decodes wrong (femctrl=24, #66), so the femctrl==2 branch does not run yet, and PHY 0x00ec-0x00f5 still differ.
 
-## First result (2026-12-11, void)
-
-Void: this run used the wrong profile (BCM4360: PHY rev 1, radio rev 4) on 5 GHz. The trace is a BCM43602 at 2.4 GHz ch1. Kept for the record only.
-
 Trace: attach, macOS 12.7.4 (21H1123), Wi-Fi driver bundle 1400.1.1. Window: ops 8683 to 29571.
-
-| Score | Matched / union | Wrong value | Only macOS | Only ours |
-|---|---|---|---|---|
-| raw | 2132 / 29931 = 7.12% | 1290 | 15971 | 8644 |
-| PHY+radio | 2637 / 16546 = 15.94% | 1461 | 3788 | 6575 |
-
-0 ops skipped, 0 skip rules. The read oracle served 3747 reads and ran out on no queue.
-
-Overlap without order (PHY and radio writes in the window):
-
-| Measure | Shared | Share of macOS | Share of ours |
-|---|---|---|---|
-| Registers written | 306 | 57.7% of 530 | 96.2% of 318 |
-| (register, value) written | 633 | 49.6% of 1275 | 40.6% of 1558 |
-
-- macOS writes 224 registers that we never write. Most of their writes fall in the radio (37 registers), PHY 0xb00 (20), PHY 0x500 (20, all of the block) and PHY 0x200 (15, all of the block).
-- Of the registers both sides write, values never meet in PHY 0x000 (10 of 17), 0x600 (10 of 12), 0x800, 0xa00 and the radio (32).
 
 ## Why the order score is low
 
