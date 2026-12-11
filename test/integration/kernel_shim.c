@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "chip_link.h"
+#include "../sha256_impl.h"
 
 /* The kernel's dynamic debug: silent. */
 void __dynamic_pr_debug(void *descriptor, const char *fmt, ...) { }
@@ -559,6 +560,14 @@ static struct shim_firmware *shim_fw_get(const char *name)
 {
 	struct shim_firmware *fw = shim_fw_load(name);
 
+	/*
+	 * The BCM43602's board files are never in the tree: without them in
+	 * B43_FW_DIR b43 refuses the minimal blob (its size), and the run says
+	 * here why.
+	 */
+	if (!fw && !strncmp(name, "bcm43602_min/", 13))
+		fprintf(stderr, "b43-integration: board files skipped: %s not in B43_FW_DIR\n",
+			name);
 	return fw ? fw : shim_fw_build(name);
 }
 
@@ -722,14 +731,13 @@ int scnprintf(char *buf, size_t size, const char *fmt, ...)
 }
 
 /*
- * Not a real digest, as in ../unit/stubs/crypto/sha2.h. b43 checks the
- * BCM43602 board files (rev 49) against a known SHA-256, so here that check
- * fails as for a wrong file: a run that needs those files needs a real
- * sha256 first.
+ * A real digest, the one ../unit/stubs/crypto/sha2.h uses: b43 checks the
+ * BCM43602 board files (rev 49) against a known SHA-256, and with the files
+ * in B43_FW_DIR that check passes here as on the hardware.
  */
 void sha256(const unsigned char *data, size_t len, unsigned char out[32])
 {
-	memset(out, 0, 32);
+	b43_test_sha256(data, len, out);
 }
 
 #ifdef __SANITIZE_ADDRESS__
