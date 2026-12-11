@@ -1,4 +1,4 @@
-# #1547 grid 1: VHT and A-MSDU against the RX stop
+# Grid 1: VHT and A-MSDU against the RX stop
 
 Written before the job. Fork commit: the one that adds `bcm43602_vht`.
 

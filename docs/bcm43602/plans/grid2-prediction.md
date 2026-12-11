@@ -1,4 +1,4 @@
-# #1547 grid 2: hardware CCMP and the RX trailer against the RX stop
+# Grid 2: hardware CCMP and the RX trailer against the RX stop
 
 Written before the job, after the commit review of the daily driver
 (625 commits, scratchpad daily-fix-vs-fork.md of 2026-12-09).
