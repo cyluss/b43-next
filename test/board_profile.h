@@ -128,6 +128,8 @@ struct board_profile {
 	bool sta;
 	/* A SROM on the chip, which bcma reads before b43 probes */
 	bool srom;
+	/* Its revision, for the unit suite's B43_SROM=FILE (0: no image read) */
+	u8 srom_rev;
 };
 
 /*
@@ -680,8 +682,10 @@ static const struct board_profile PROFILE_HP2230 = {
  * B43_SROM=0:FILE with lines of "srom[N]: words". The trace holds words
  * 0-255 only (ChipCommon 0xa00-0xbff): words 256-511 of the rev 12 layout
  * are not in the trace and read as 0. The fields below that come from the
- * SROM are not in the trace in decoded form: they stay 0 (not in the trace),
- * and the unit suite runs with them at 0. num_cores, coremask and rxchain
+ * SROM are not in the trace in decoded form: they stay 0 (not in the trace).
+ * The unit suite runs with them at 0, or with B43_SROM=FILE takes the whole
+ * SROM from the image through bcma-next/sprom.c's rev 12 extractor
+ * (unit/srom_image.c). num_cores, coremask and rxchain
  * are the chip's three cores. The two board files op_init needs come from
  * B43_FW_DIR and are never in the tree.
  */
@@ -695,7 +699,7 @@ static const struct board_profile PROFILE_BCM43602 = {
 	.ledbh = { [0 ... 15] = 0xff },
 	/* boardflags, FEM/PA, thermal, pa5ga, maxp5ga, rxgains, rccal, mac:
 	 * not in the trace, 0. */
-	.srom = true,
+	.srom = true, .srom_rev = 12,
 };
 
 /* One-shot mock storage. Lives for the whole run. */

@@ -14,6 +14,9 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BIN=$HERE/ac_trace
 fails=0
+# The SROM image is the bcm43602's: only check 5 runs with it.
+SROM_IMG=${B43_SROM:-}
+unset B43_SROM
 
 check() {
 	if [ "$2" = "$3" ]; then
@@ -56,6 +59,18 @@ else
 	n=$(printf '%s\n' "$err" | grep -c 'board files skipped: B43_FW_DIR is not set')
 	check "board files skipped without B43_FW_DIR" "$([ "$n" -gt 0 ] && echo yes || echo no)" yes
 	echo "SKIP board file SHA-256 check: B43_FW_DIR is not set"
+fi
+
+# 5. The SROM image. With B43_SROM=FILE the profile's SROM fields come from
+# bcma-next/sprom.c's rev 12 extractor run on the image: femctrl, 0 in the
+# profile, is set. Without it they stay the profile's. Prints names only.
+got=$("$BIN" srom_fields bcm43602 2>/dev/null | grep '^femctrl ')
+check "femctrl without B43_SROM" "$got" "femctrl zero"
+if [ -n "$SROM_IMG" ]; then
+	got=$(B43_SROM=$SROM_IMG "$BIN" srom_fields bcm43602 2>/dev/null | grep '^femctrl ')
+	check "femctrl from the B43_SROM image" "$got" "femctrl nonzero"
+else
+	echo "SKIP SROM image check: B43_SROM is not set"
 fi
 
 [ "$fails" -eq 0 ]

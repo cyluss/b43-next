@@ -7,3 +7,4 @@ decode_r8
 decode_r9
 decode_r10
 extract_r8_gen.c
+extract_r12_gen.c

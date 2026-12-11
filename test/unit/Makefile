@@ -66,6 +66,21 @@ SCRATCH_SRCS_FULL := $(addprefix $(SCRATCH)/, \
 SRCS := $(SCRATCH_SRCS_FULL) phy_ac_test.c wrap.c main.c
 OBJS := $(patsubst %.c,build/%.o,$(notdir $(SRCS)))
 
+# B43_SROM=FILE: the SROM image through bcma-next/sprom.c's extractor, with
+# ../sprom's loader and the extractor that ../sprom/Makefile cuts out.
+SPROM := ../sprom
+SPROM_GEN := $(SPROM)/extract_r12_gen.c $(SPROM)/ssbn_sprom_gen.h
+OBJS += build/srom_image.o build/data_load.o
+
+$(SPROM_GEN): ../../bcma-next/sprom.c ../../include/ssb-next/ssbn.h
+	$(MAKE) -C $(SPROM) $(notdir $@)
+
+build/srom_image.o: srom_image.c srom_image.h $(SPROM_GEN) $(AC_HDRS) | build
+	$(CC) $(CFLAGS) -I$(SPROM) -I../../include -MMD -MP -c $< -o $@
+
+build/data_load.o: $(SPROM)/data_load.c $(SPROM)/data_load.h | build
+	$(CC) -O0 -g -Wall -Werror -I$(SPROM) -c $< -o $@
+
 vpath %.c .
 
 BIN := ac_trace

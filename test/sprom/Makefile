@@ -44,6 +44,13 @@ extract_r11_gen.c: $(REPO)/bcma-next/sprom.c
 	     /^static void bcmn_sprom_(unpack_rxgains|extract_r11)\(/ { p = 2 } \
 	     p { print } p == 2 && /^\}/ { p = 0; print "" }' $< > $@
 
+# The rev 12 extractor, which runs the rev 11 one first, for the unit AC-PHY
+# suite's B43_SROM=FILE (../unit/srom_image.c).
+extract_r12_gen.c: $(REPO)/bcma-next/sprom.c
+	awk '/^#define SPOFF\(/ { p = 1 } /^static s8 sprom_extract_antgain\(/ { p = 0 } \
+	     /^static void bcmn_sprom_(unpack_rxgains|extract_r11|r12_maxp5ga|extract_r12)\(/ { p = 2 } \
+	     p { print } p == 2 && /^\}/ { p = 0; print "" }' $< > $@
+
 %.o: %.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
@@ -109,6 +116,6 @@ check-nvram: test_nvram
 	./test_nvram vectors/sromrev9-rxgainerr.nvram
 
 clean:
-	rm -f $(OBJS) $(NVRAM_OBJS) ssbn_sprom_gen.h extract_r11_gen.c test test_nvram \
+	rm -f $(OBJS) $(NVRAM_OBJS) ssbn_sprom_gen.h extract_r11_gen.c extract_r12_gen.c test test_nvram \
 	      extract_r8.o decode_r8.o extract_r8_gen.c decode_r8 \
 	      decode_r9.o decode_r9 decode_r10.o decode_r10

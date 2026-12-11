@@ -36,6 +36,7 @@ extern enum nl80211_band b43_test_band;
 
 #include "../board_profile.h"
 #include "../sha256_impl.h"
+#include "srom_image.h"
 #include "leds.h"
 
 /*
@@ -196,6 +197,24 @@ static void mount_board(const struct board_profile *p)
 	}
 
 	board_profile_to_sprom(p, &g_sprom);
+	/*
+	 * B43_SROM=FILE: the board's SROM image instead of the profile's
+	 * fields, decoded by the tree's extractor as bcma does on the device.
+	 */
+	{
+		const char *e = getenv("B43_SROM");
+
+		if (e && *e) {
+			if (!p->srom_rev) {
+				fprintf(stderr, "B43_SROM: profile %s has no SROM revision\n",
+					p->name);
+				exit(1);
+			}
+			memset(&g_sprom, 0, sizeof(g_sprom));
+			if (srom_image_extract(e, p->srom_rev, &g_sprom))
+				exit(1);
+		}
+	}
 	/*
 	 * phycal_tempdelta as the instance ran with, when it is not the NVRAM's:
 	 * `wl phycal_tempdelta` after the insmod. It decides whether a full
@@ -2173,6 +2192,17 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(flow, "sha256"))
 		return sha256_selftest();
+	/* Which SROM fields the device carries are set: names only, no values. */
+	if (!strcmp(flow, "srom_fields")) {
+		printf("femctrl %s\n", g_sprom.femctrl ? "nonzero" : "zero");
+		printf("boardflags %s\n", g_sprom.boardflags_lo ||
+		       g_sprom.boardflags_hi ? "nonzero" : "zero");
+		printf("rxgains_2g %s\n", g_sprom.rxgains_2g.elnagain[0] ||
+		       g_sprom.rxgains_2g.triso[0] ? "nonzero" : "zero");
+		printf("maxp2ga %s\n", g_sprom.core_pwr_info[0].maxp2ga ?
+		       "nonzero" : "zero");
+		return 0;
+	}
 	b43_test_plans_reset();
 	plan_rxiq_poll(p->name, g_wldev.phy.do_full_init);
 	g_wldev.mac_suspended = 1;
