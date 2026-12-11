@@ -1,5 +1,5 @@
-# Parsers for the daily-driver diagnostic lines (#25). Sourced by probe-step3.sh
-# and test/daily_diag.sh. Output: state words and counts only. No address and
+# Parsers for the reference driver diagnostic lines (#25). Sourced by probe-step3.sh
+# and test/ref_diag.sh. Output: state words and counts only. No address and
 # no MAC address is printed.
 
 # The neighbour state words of `ip neigh show` text in $1, comma separated,
@@ -48,10 +48,10 @@ diag_mask_mac() {
   sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g'
 }
 
-# DAILY_SET parser (#31): comma list "name=value,..." in $1. Prints one
+# REF_SET parser (#31): comma list "name=value,..." in $1. Prints one
 # "name value" line per pair. Exit 1 and no output when a pair is malformed
 # (empty name, no "=", or a name outside [A-Za-z0-9_]). Empty $1: no output.
-diag_daily_set_parse() {
+diag_ref_set_parse() {
   local list="$1" pair name val out=""
   [ -n "$list" ] || return 0
   local IFS=','
@@ -65,12 +65,12 @@ diag_daily_set_parse() {
   printf '%s' "$out"
 }
 
-# The modprobe options line for module $2 from DAILY_SET $1:
+# The modprobe options line for module $2 from REF_SET $1:
 # "options MODULE NAME=VALUE ...". Exit 1 when malformed. Empty $1: no output.
-diag_daily_set_conf() {
+diag_ref_set_conf() {
   local pairs name val line
   [ -n "$1" ] || return 0
-  pairs="$(diag_daily_set_parse "$1")" || return 1
+  pairs="$(diag_ref_set_parse "$1")" || return 1
   line="options $2"
   while read -r name val; do
     [ -n "$name" ] && line+=" $name=$val"
@@ -78,63 +78,63 @@ diag_daily_set_conf() {
   printf '%s\n' "$line"
 }
 
-# Writes the options line of DAILY_SET $1 for module $2 to file $3 and logs
-# "daily set file written". Empty $1: no file, no output. Exit 1 when malformed.
-diag_daily_set_file_write() {
+# Writes the options line of REF_SET $1 for module $2 to file $3 and logs
+# "ref set file written". Empty $1: no file, no output. Exit 1 when malformed.
+diag_ref_set_file_write() {
   local line
   [ -n "$1" ] || return 0
-  if ! line="$(diag_daily_set_conf "$1" "$2")"; then
-    echo "daily set: malformed DAILY_SET mismatch"
+  if ! line="$(diag_ref_set_conf "$1" "$2")"; then
+    echo "ref set: malformed REF_SET mismatch"
     return 1
   fi
   mkdir -p "$(dirname "$3")"
   printf '%s\n' "$line" > "$3"
-  echo "daily set file written"
+  echo "ref set file written"
 }
 
-# Removes file $1 when it exists and logs "daily set file removed".
-diag_daily_set_file_remove() {
+# Removes file $1 when it exists and logs "ref set file removed".
+diag_ref_set_file_remove() {
   if [ -e "$1" ]; then
     rm -f "$1"
-    echo "daily set file removed"
+    echo "ref set file removed"
   fi
 }
 
-# Checks DAILY_SET $1 against the module parameter directory $2 (values set
+# Checks REF_SET $1 against the module parameter directory $2 (values set
 # at load time, #31). Prints
-# "daily set NAME=VALUE readback=READ" per pair, with " mismatch" when the
-# readback differs. Last line "daily set arm_valid: yes|no". Exit 1 when the
+# "ref set NAME=VALUE readback=READ" per pair, with " mismatch" when the
+# readback differs. Last line "ref set arm_valid: yes|no". Exit 1 when the
 # list is malformed or a pair mismatches. Empty $1: no output, exit 0.
-diag_daily_set_check() {
+diag_ref_set_check() {
   local list="$1" dir="$2" pairs name val rb bad=0
   [ -n "$list" ] || return 0
-  if ! pairs="$(diag_daily_set_parse "$list")"; then
-    echo "daily set: malformed DAILY_SET mismatch"
-    echo "daily set arm_valid: no"
+  if ! pairs="$(diag_ref_set_parse "$list")"; then
+    echo "ref set: malformed REF_SET mismatch"
+    echo "ref set arm_valid: no"
     return 1
   fi
   while read -r name val; do
     [ -n "$name" ] || continue
     rb="$(cat "$dir/$name" 2>/dev/null || echo '-')"
     if [ "$rb" = "$val" ]; then
-      echo "daily set $name=$val readback=$rb"
+      echo "ref set $name=$val readback=$rb"
     else
-      echo "daily set $name=$val readback=$rb mismatch"
+      echo "ref set $name=$val readback=$rb mismatch"
       bad=1
     fi
   done <<< "$pairs"
-  if [ "$bad" = 0 ]; then echo "daily set arm_valid: yes"; return 0; fi
-  echo "daily set arm_valid: no"
+  if [ "$bad" = 0 ]; then echo "ref set arm_valid: yes"; return 0; fi
+  echo "ref set arm_valid: no"
   return 1
 }
 
-# One diagnostic line for interface $1 after step $2, daily unit $3, station
-# address $4. Format: daily diag after=STEP addr present: yes/no neigh=...
+# One diagnostic line for interface $1 after step $2, ref unit $3, station
+# address $4. Format: ref diag after=STEP addr present: yes/no neigh=...
 # authorized=... rx_packets=N tx_packets=N iwd=STATE unit=STATE
-diag_daily_line() {
+diag_ref_line() {
   local dev="$1" step="$2" unit="$3" addr="$4" a n s
   a="$(diag_addr_present "$(ip -4 addr show dev "$dev" 2>&1 || true)" "$addr")"
   n="$(diag_neigh_states "$(ip neigh show dev "$dev" 2>&1 || true)")"
   s="$(diag_station "$(iw dev "$dev" station dump 2>&1 || true)")"
-  echo "daily diag after=$step daily addr present: $a neigh=$n $s iwd=$(systemctl is-active iwd 2>&1 | head -n 1) unit=$(systemctl is-active "$unit" 2>&1 | head -n 1)"
+  echo "ref diag after=$step ref addr present: $a neigh=$n $s iwd=$(systemctl is-active iwd 2>&1 | head -n 1) unit=$(systemctl is-active "$unit" 2>&1 | head -n 1)"
 }
