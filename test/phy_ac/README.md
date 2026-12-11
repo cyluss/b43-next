@@ -22,7 +22,31 @@ Run:
 
 Only counts and scores are printed.
 
-## First result (2026-12-11)
+## Conditions
+
+| Parameter | macOS trace | Our run | Source |
+|---|---|---|---|
+| Chip | 0xaa52 rev 1 | bcm43602 profile | CC ID read, op #95 |
+| PHY | AC rev 18 | rev 18 | PHY version read, op #8593 |
+| Radio | 2069 rev 7 | 2069 rev 7 | radio id reads, ops #8683-8684 |
+| Channel | 2.4 GHz ch1, 20 MHz | ch1, 20 MHz | chanspec 0x1001, op #17242 |
+| SROM | rev 12, board words 0-255 | same image, MAC words zeroed (not in the repo) | CC reads 0xa00-0xbff |
+| Board files | loaded by the driver | `bcm43602_min` FEM and TX gain tables | `B43_FW_DIR` |
+
+## Equivalence result (2026-12-11, `equiv.py`)
+
+Invariant set: 513 registers whose last value is the same in all 8 macOS init phases.
+
+| Run | Equal | Different | Missing | Same write sequence |
+|---|---|---|---|---|
+| bcm43602 profile, no SROM | 205 | 92 | 216 | 166/303 |
+| bcm43602 profile, SROM and board files | 232 | 72 | 209 | 189/310 |
+
+The SROM FEM value decodes wrong (femctrl=24, #66), so the femctrl==2 branch does not run yet, and PHY 0x00ec-0x00f5 still differ.
+
+## First result (2026-12-11, void)
+
+Void: this run used the wrong profile (BCM4360: PHY rev 1, radio rev 4) on 5 GHz. The trace is a BCM43602 at 2.4 GHz ch1. Kept for the record only.
 
 Trace: attach, macOS 12.7.4 (21H1123), Wi-Fi driver bundle 1400.1.1. Window: ops 8683 to 29571.
 
