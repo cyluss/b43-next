@@ -1,5 +1,6 @@
-# Test for scripts/bcm43602/sniff-phase.sh (#43): the reference driver and
-# the fork phases both get a sniff summary line. The sniff functions are stubs.
+# Test for #43: speed_run (scripts/bcm43602/speed-run.sh) gets a sniff summary
+# line in the reference driver (daily) phases and the fork phases. The sniff,
+# iperf3 and station functions are stubs.
 # Run: bash -euo pipefail test/probe_sniff_phases.sh
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/../scripts/bcm43602/sniff-phase.sh"
@@ -12,6 +13,13 @@ sniff_sample() {
   echo "sniff $1 tool=stub capture_s=$2 pcap=deleted" >> "$5"
 }
 sniff_summary() { grep -e "^sniff $1 " "$2" || true; }
+sniff_link_ap() { echo "ap-$1"; }
+ap_station_sample() { :; }
+ap_station_summary() { :; }
+dut_station_sample() { :; }
+dut_station_summary() { :; }
+timeout() { shift; "$@"; }
+iperf3() { echo "[  5]   0.00-1.00 sec  10 MBytes  5.00 MBytes/sec   receiver"; }
 
 fail=0
 check() {
@@ -19,28 +27,38 @@ check() {
   if [ "$got" = "$want" ]; then echo "ok   $name"; else printf 'FAIL %s\n want %s\n got  %s\n' "$name" "$want" "$got"; fail=1; fi
 }
 
+OUT="$tmp"
+AP_ADDR=ap
+IPERF_PORT=1
+STA_ADDR=sta/24
+SPEED_LINES="$tmp/speed.txt"
+AP_STATION_DUT=""
+AP_STATION_OUT="$tmp/ap.txt"
+DUT_STATION_OUT="$tmp/dut.txt"
+PROBE_DOWN_S=20
+PROBE_UP_S=10
+. "$HERE/../scripts/bcm43602/speed-run.sh"
+
 SNIFF_OUT="$tmp/sniff.txt"
 : > "$SNIFF_OUT"
 : > "$tmp/calls.txt"
+: > "$SPEED_LINES"
 SNIFF_HOST=capture
-out=""
-for who in daily fork; do
-  SNIFF_AP=ap-$who
-  SNIFF_DUT=dut-$who
-  sniff_phase_start "$who-down-1" 22
-  sniff_phase_wait
-  out="$out$(sniff_phase_line "$who-down-1")
-"
-done
-check "daily line" "sniff daily-down-1 tool=stub capture_s=22 pcap=deleted" "$(printf '%s' "$out" | sed -n 1p)"
-check "fork line" "sniff fork-down-1 tool=stub capture_s=22 pcap=deleted" "$(printf '%s' "$out" | sed -n 2p)"
-check "daily addresses" "sample daily-down-1 22 dut-daily ap-daily" "$(sed -n 1p "$tmp/calls.txt")"
-check "fork addresses" "sample fork-down-1 22 dut-fork ap-fork" "$(sed -n 2p "$tmp/calls.txt")"
+speed_run dev-daily daily
+speed_run dev-fork fork
+echo "speed lines:"
+cat "$SPEED_LINES"
+check "daily line" "sniff daily-down-1 tool=stub capture_s=22 pcap=deleted" "$(grep -e '^sniff daily-down-1 ' "$SPEED_LINES" || true)"
+check "fork line" "sniff fork-down-1 tool=stub capture_s=22 pcap=deleted" "$(grep -e '^sniff fork-down-1 ' "$SPEED_LINES" || true)"
+check "daily up line" "sniff daily-up-3 tool=stub capture_s=12 pcap=deleted" "$(grep -e '^sniff daily-up-3 ' "$SPEED_LINES" || true)"
+check "sniff line count" "12" "$(grep -c -e '^sniff ' "$SPEED_LINES" || true)"
+check "daily ap address" "sample daily-down-1 22  ap-dev-daily" "$(sed -n 1p "$tmp/calls.txt")"
+check "fork ap address" "sample fork-down-1 22  ap-dev-fork" "$(sed -n 7p "$tmp/calls.txt")"
 
 SNIFF_HOST=""
 : > "$tmp/calls.txt"
-sniff_phase_start daily-up-1 12
-sniff_phase_wait
-check "no host no capture" "" "$(sniff_phase_line daily-up-1)"
+: > "$SPEED_LINES"
+speed_run dev-daily daily
+check "no host no capture" "0" "$(grep -c -e '^sniff ' "$SPEED_LINES" || true)"
 check "no host no call" "" "$(cat "$tmp/calls.txt")"
 exit "$fail"
