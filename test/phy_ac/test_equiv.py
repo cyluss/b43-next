@@ -162,6 +162,23 @@ class ChipReads(unittest.TestCase):
         self.assertIn('chip reads invariant 2: equal 1, different 0, missing 1', text)
         self.assertNotIn('0x0400', text)
 
+    def test_hw_epoch_with_most_reads(self):
+        # a core reset after the init (interface down) leaves an empty last epoch
+        hw = port(['PHY.RD addr=0x0400 val=0x0011', 'RAD.RD addr=0x0010 val=0x0033',
+                   'WRAP.WR off=0x0800 val=0x00000001'])
+        r = equiv.read_compare(self.mac, hw, [(1, 3), (4, 6)])
+        self.assertEqual(r['classes'], {'equal': 2, 'different': 0, 'missing': 0})
+
+    def test_port_writes_from_fullest_epoch(self):
+        with tempfile.TemporaryDirectory() as d:
+            mac = os.path.join(d, 'mac.ops')
+            with open(mac, 'w') as f:
+                f.write('\n'.join(vendor(['PHY.WR addr=0x0400 val=0x0001',
+                                          'PHY.WR addr=0x0400 val=0x0001'])) + '\n')
+            hw = port(['PHY.WR addr=0x0400 val=0x0001', 'WRAP.WR off=0x0800 val=0x00000001'])
+            r = equiv.analyse(mac, hw, [(1, 1), (2, 2)])
+        self.assertEqual(r['rows'][0]['port_class'], 'equal')
+
     def test_missing(self):
         r = equiv.read_compare(self.mac, port(['PHY.RD addr=0x0400 val=0x0011']), [(1, 3), (4, 6)])
         self.assertEqual(r['classes']['missing'], 1)

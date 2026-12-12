@@ -210,8 +210,10 @@ WL_CLASSES = ('M==W', 'M!=W', 'W-varies', 'W-none')
 def analyse(vendor_ops, port_trace, ranges, wl=()):
     phases = replay(vendor_ops, ranges)
     whole = replay(vendor_ops)
-    port = replay(port_trace).epochs[-1]
-    port_wr = replay(port_trace, mods=False).epochs[-1]
+    # a chip run resets the core again at interface down: take the epoch
+    # with the most written registers (the only one in a unit trace).
+    port = max(replay(port_trace).epochs, key=lambda e: len(e.reg))
+    port_wr = max(replay(port_trace, mods=False).epochs, key=lambda e: len(e.reg))
     last = [p.epochs[-1] for p in phases]
     regs = [full(s) for s in last]
     every = set(regs[0]).intersection(*regs[1:])
@@ -253,7 +255,9 @@ def read_compare(vendor_ops, hw_trace, ranges):
     last = [p.epochs[-1].rd for p in replay(vendor_ops, ranges)]
     every = set(last[0]).intersection(*last[1:])
     inv = {k: last[0][k] for k in every if len({r[k] for r in last}) == 1}
-    hw = replay(hw_trace).epochs[-1].rd
+    # Our run resets the core again when the interface goes down, so its
+    # last epoch is empty: take the epoch with the most reads.
+    hw = max(replay(hw_trace).epochs, key=lambda e: len(e.rd)).rd
     rows = []
     for k in sorted(inv):
         h = hw.get(k)
@@ -293,6 +297,12 @@ def main(argv=None):
         h = read_compare(a.vendor_ops, a.hw, ranges)
         print(f"chip reads invariant {h['invariant']}: "
               + ', '.join(f"{n} {h['classes'][n]}" for n in READ_CLASSES))
+        if a.out:
+            os.makedirs(a.out, exist_ok=True)
+            with open(os.path.join(a.out, 'chip_reads.tsv'), 'w') as f:
+                f.write('register\tclass\n')
+                for r in h['rows']:
+                    f.write(f"{r['reg'][0]} 0x{r['reg'][1]:04x}\t{r['class']}\n")
     r = analyse(a.vendor_ops, a.port_trace, ranges, a.wl)
     rows = r['rows']
     print(f"phases {r['phases']}, core resets inside phases {r['resets']}")

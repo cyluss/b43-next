@@ -27,6 +27,8 @@ cp "$KO" "$R/lib/modules/b43-next.ko"
 python3 "$HERE/../convert-brcmsmac-ucode.py" \
   "$SRCFW/d11ucode48.bin" "$SRCFW/d11ac8initvals48.bin" "$SRCFW/d11ac8bsinitvals48.bin" "$R/lib/firmware/b43-1539"
 ls "$R"/lib/firmware/b43-1539/*.fw > /dev/null
+# board files that the driver asks for at core init (bmc params, FEM, TX gain).
+cp -r /lib/firmware/bcm43602_min "$R/lib/firmware/"
 (cd "$R" && find . | cpio -o -H newc --quiet | gzip -9) > "$OUT/initrd.cpio.gz"
 sha256sum "$KO" "$HERE/guest_init.sh" > "$OUT/inputs_sha256.txt"
 
