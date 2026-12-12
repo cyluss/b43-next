@@ -286,8 +286,13 @@ def main(argv=None):
     ap.add_argument('ranges', nargs='+', metavar='START:END')
     ap.add_argument('--wl', action='append', default=[], metavar='OPS')
     ap.add_argument('--out', metavar='DIR')
+    ap.add_argument('--hw', metavar='OPS', help='our driver on the chip (#79)')
     a = ap.parse_args(argv)
     ranges = [tuple(int(x) for x in r.split(':')) for r in a.ranges]
+    if a.hw:
+        h = read_compare(a.vendor_ops, a.hw, ranges)
+        print(f"chip reads invariant {h['invariant']}: "
+              + ', '.join(f"{n} {h['classes'][n]}" for n in READ_CLASSES))
     r = analyse(a.vendor_ops, a.port_trace, ranges, a.wl)
     rows = r['rows']
     print(f"phases {r['phases']}, core resets inside phases {r['resets']}")

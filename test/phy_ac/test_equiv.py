@@ -148,6 +148,20 @@ class ChipReads(unittest.TestCase):
         self.assertEqual(c[('PHY', 0x400)], 'equal')
         self.assertEqual(c[('RAD', 0x10)], 'different')
 
+    def test_cli_counts_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            mac, hw = os.path.join(d, 'mac.ops'), os.path.join(d, 'hw.ops')
+            with open(mac, 'w') as f:
+                f.write('\n'.join(self.mac) + '\n')
+            with open(hw, 'w') as f:
+                f.write('\n'.join(port(['PHY.RD addr=0x0400 val=0x0011'])) + '\n')
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                equiv.main([mac, hw, '1:3', '4:6', '--hw', hw])
+        text = buf.getvalue()
+        self.assertIn('chip reads invariant 2: equal 1, different 0, missing 1', text)
+        self.assertNotIn('0x0400', text)
+
     def test_missing(self):
         r = equiv.read_compare(self.mac, port(['PHY.RD addr=0x0400 val=0x0011']), [(1, 3), (4, 6)])
         self.assertEqual(r['classes']['missing'], 1)
