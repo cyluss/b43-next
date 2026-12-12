@@ -64,6 +64,25 @@ static bool modparam_bcm43602_est_pwr_r12 = true;
 module_param_named(bcm43602_est_pwr_r12, modparam_bcm43602_est_pwr_r12, bool, 0444);
 MODULE_PARM_DESC(bcm43602_est_pwr_r12, "AC-PHY: build the 5 GHz TSSI est_pwr tables from the SROM rev 12 PA coefficients when the SROM revision is 12 or higher (default on; 0 = rev 11 path, default coefficients on rev 12)");
 
+/*
+ * Test arms of #82 (BCM43602 only). bcm43602_agc_sprom=1 takes the rx gain
+ * words of 0x06dc/0x06dd from the SROM computation, not the d6220 words.
+ * bcm43602_afe728 is the 0x3800 field of 0x0728 written after RC-cal:
+ * 0x0800 is the d6220 router value, 0x3800 the macOS capture value.
+ */
+#ifndef B43_ARM_AGC_SPROM	/* build-time default, KCFLAGS=-DB43_ARM_AGC_SPROM=1 */
+#define B43_ARM_AGC_SPROM 0
+#endif
+#ifndef B43_ARM_AFE728
+#define B43_ARM_AFE728 0x3800	/* #82: the macOS value; 0x0800 is d6220 */
+#endif
+static bool modparam_bcm43602_agc_sprom = B43_ARM_AGC_SPROM;
+module_param_named(bcm43602_agc_sprom, modparam_bcm43602_agc_sprom, bool, 0444);
+MODULE_PARM_DESC(bcm43602_agc_sprom, "AC-PHY BCM43602: rx gain words of 0x06dc/0x06dd from the SROM (default 0 = d6220 words)");
+static ushort modparam_bcm43602_afe728 = B43_ARM_AFE728;
+module_param_named(bcm43602_afe728, modparam_bcm43602_afe728, ushort, 0444);
+MODULE_PARM_DESC(bcm43602_afe728, "AC-PHY BCM43602: 0x3800 field of PHY 0x0728 after RC-cal (default 0x0800)");
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -5419,7 +5438,13 @@ b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
 	 * 5 GHz. This board's 5 GHz rx gains (2, 6, 1) are outside the
 	 * combinations the SROM computation was fitted on.
 	 */
-	bool d6220 = dev->dev->chip_id == 0xaa52;
+	/*
+	 * #82: on 2.4 GHz the SROM computation gives the macOS words (chip
+	 * reads equal in all three cores, ajob 13952/13960). 5 GHz keeps the
+	 * d6220 words: no macOS capture checks it there.
+	 */
+	bool d6220 = dev->dev->chip_id == 0xaa52 && !modparam_bcm43602_agc_sprom &&
+		     b43_current_band(dev->wl) != NL80211_BAND_2GHZ;
 	u16 cur;
 
 	for (i = 0; i < 5; i++) {
@@ -7525,7 +7550,8 @@ static void b43_phy_ac_op_software_rfkill(struct b43_wldev *dev, bool blocked)
 	 * Per-core AFE / radio-LPF stage, right after RC-cal, after the 0x08ea
 	 * RCCAL_EN cleanup and before the op_init analog reset.
 	 */
-	b43_radio_2069_afe_lpf_stage(dev, 0x0800);
+	b43_radio_2069_afe_lpf_stage(dev, dev->dev->chip_id == 0xaa52 ?
+				     (modparam_bcm43602_afe728 & 0x3800) : 0x0800);
 }
 
 /*
