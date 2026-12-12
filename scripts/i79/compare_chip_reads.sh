@@ -11,6 +11,8 @@ REPO=$(cd "$HERE/../.." && pwd)
 . "$REPO/test/paths.sh"
 OUT=${AJOB_OUT_DIR:-$PWD/out}; mkdir -p "$OUT"
 T=$RUN/decode; mkdir -p "$T"
+# MAC_OPS: a macOS ops file decoded by an earlier run, used instead of a new decode
+if [ -n "${MAC_OPS:-}" ] && [ ! -s "$T/mac.ops" ]; then ln -s "$MAC_OPS" "$T/mac.ops"; fi
 if [ ! -s "$T/mac.ops" ]; then
   # the macOS capture is not in the traces repo on this host: MAC_TRACE names it
   MAC=${MAC_TRACE:-/home/kang/qemu-macos/vfio-trace.log}
