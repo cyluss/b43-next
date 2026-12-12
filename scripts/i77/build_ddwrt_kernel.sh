@@ -72,11 +72,18 @@ if [ "${VARIANT:-ns}" = virt ]; then
     --enable SERIAL_AMBA_PL011_CONSOLE --enable VIRTIO_MMIO --enable VIRTIO_BLK \
     --enable HND --enable SHMEM --enable TMPFS --enable DEVTMPFS --enable DEVTMPFS_MOUNT \
     --disable BCM_CTF --disable ET --disable DHDAP --disable WL \
-    --disable B53 --disable B53_SRAB_DRIVER
+    --disable B53 --disable B53_SRAB_DRIVER \
+    --enable BLK_DEV_INITRD --enable RD_GZIP --enable PRINTK_TIME \
+    --disable CMDLINE_FORCE --enable CMDLINE_FROM_BOOTLOADER --set-str CMDLINE "" \
+    --enable VFP --enable VFPv3 --enable NEON
+  # The guest busybox is armv7 hard-float. Without kernel VFP support its first
+  # FP instruction raises SIGILL and /init dies (exitcode 0x4, job 13654).
+  # .config_northstar forces "console=ttyS0 ... noinitrd" and ignores the
+  # QEMU -append line: virt has no ttyS0 and the initramfs is skipped.
 fi
 make -C "$K" ARCH=arm CROSS_COMPILE="$CC" olddefconfig > "$OUT/olddefconfig.log" 2>&1
 cp "$O/.config" "$OUT/config"
-grep -E '^(CONFIG_(ARCH_BRCM|MACH_BRCM_NS|ARCH_MULTIPLATFORM|ARCH_VIRT|PCI_HOST_GENERIC|HND|SMP|BCM47XX|ET|BCM_CTF|DHDAP|WL)=|# CONFIG_(ARCH_VIRT|HND|PCI_HOST_GENERIC|ARCH_MULTIPLATFORM) is not set)' "$O/.config" > "$OUT/config_key.txt" || true
+grep -E '^(CONFIG_(ARCH_BRCM|MACH_BRCM_NS|ARCH_MULTIPLATFORM|ARCH_VIRT|PCI_HOST_GENERIC|HND|SMP|BCM47XX|ET|BCM_CTF|DHDAP|WL|BLK_DEV_INITRD|RD_GZIP|SERIAL_AMBA_PL011_CONSOLE|SERIAL_EARLYCON)=|# CONFIG_(BLK_DEV_INITRD|RD_GZIP) is not set|# CONFIG_(ARCH_VIRT|HND|PCI_HOST_GENERIC|ARCH_MULTIPLATFORM) is not set)' "$O/.config" > "$OUT/config_key.txt" || true
 rc=0
 make -C "$K" ARCH=arm CROSS_COMPILE="$CC" -j"$(nproc)" -k all > "$W/build.log" 2>&1 || rc=$?
 echo "build exit $rc" | tee "$OUT/build_exit.txt"

@@ -4,14 +4,11 @@ set -uo pipefail
 OUT=${AJOB_OUT:-$PWD/out}
 mkdir -p "$OUT"
 {
-  echo "host $(hostname)"
-  for b in qemu-system-arm qemu-system-aarch64; do
-    p=$(command -v "$b" || true)
-    echo "$b: ${p:-missing}"
-    if [ -n "$p" ]; then "$p" --version | head -1; fi
-  done
-  echo "nproc $(nproc)"
-  grep -E 'MemTotal|MemAvailable' /proc/meminfo
+  echo "host $(cat /etc/hostname)"
+  pacman -Q qemu-system-arm qemu-system-arm-firmware || true
+  ls -l /usr/bin/qemu-system-arm || true
+  grep -h 'qemu-system-arm' /var/log/pacman.log | tail -3 || true
+  ls -ld /home/kang/ajob/jobs/13632 /home/kang/ajob/jobs/13632/out || true
 } > "$OUT/qemu_arm.txt" 2>&1
 cat "$OUT/qemu_arm.txt"
 exit 0
