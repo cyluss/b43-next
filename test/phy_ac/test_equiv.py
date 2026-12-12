@@ -116,6 +116,43 @@ class ReadAfterWrite(unittest.TestCase):
         self.assertEqual(m.raw[('PHY', 0x402)][3], 1)
 
 
+class ChipReads(unittest.TestCase):
+    """#79: reads of our driver on the chip against the macOS reads."""
+
+    def setUp(self):
+        # two macOS phases (ops 1-3 and 4-6)
+        self.mac = vendor(['PHY.RD addr=0x0400 val=0x0011', 'PHY.RD addr=0x0401 val=0x0022',
+                           'RAD.RD addr=0x0010 val=0x0033',
+                           'PHY.RD addr=0x0400 val=0x0011', 'PHY.RD addr=0x0401 val=0x0029',
+                           'RAD.RD addr=0x0010 val=0x0033'])
+
+    def test_last_read_of_last_epoch(self):
+        m = equiv.replay(vendor(['PHY.RD addr=0x0400 val=0x0001',
+                                 'WRAP.WR off=0x0800 val=0x00000001',
+                                 'PHY.RD addr=0x0400 val=0x0002',
+                                 'PHY.RD addr=0x0400 val=0x0003']))
+        self.assertEqual(m.epochs[-1].rd, {('PHY', 0x400): 3})
+        self.assertEqual(m.epochs[0].rd, {('PHY', 0x400): 1})
+
+    def test_table_port_reads_not_state(self):
+        m = equiv.replay(port(['PHY.RD addr=0x000f val=0x0001']))
+        self.assertEqual(m.epochs[-1].rd, {})
+
+    def test_classes(self):
+        hw = port(['PHY.RD addr=0x0400 val=0x0011', 'RAD.RD addr=0x0010 val=0x0034'])
+        r = equiv.read_compare(self.mac, hw, [(1, 3), (4, 6)])
+        # 0x401 reads differ between the macOS phases: not invariant
+        self.assertEqual(r['invariant'], 2)
+        self.assertEqual(r['classes'], {'equal': 1, 'different': 1, 'missing': 0})
+        c = {row['reg']: row['class'] for row in r['rows']}
+        self.assertEqual(c[('PHY', 0x400)], 'equal')
+        self.assertEqual(c[('RAD', 0x10)], 'different')
+
+    def test_missing(self):
+        r = equiv.read_compare(self.mac, port(['PHY.RD addr=0x0400 val=0x0011']), [(1, 3), (4, 6)])
+        self.assertEqual(r['classes']['missing'], 1)
+
+
 class ThreeWay(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

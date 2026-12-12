@@ -52,6 +52,7 @@ class State:
     def __init__(self):
         self.reg = {}
         self.tbl = {}
+        self.rd = {}
 
 
 class Model(State):
@@ -96,6 +97,8 @@ class Model(State):
             self._table_port(op, addr, val)
             return
         k = (kind, addr)
+        if op == 'RD':
+            self.epochs[-1].rd[k] = val
         if op == 'WR':
             self._set_reg(k, (val, FULL))
         elif op in ('MOD', 'OR', 'AND'):
@@ -238,6 +241,27 @@ def analyse(vendor_ops, port_trace, ranges, wl=()):
         'mod_only': sum(1 for k in inv if k in port.reg and k not in port_wr.reg),
         'rows': rows, 'wl': len(wls),
     }
+
+
+READ_CLASSES = ('equal', 'different', 'missing')
+
+
+def read_compare(vendor_ops, hw_trace, ranges):
+    """#79: the last read of each register in the last reset epoch.
+    Registers that every macOS phase reads with the same last value are
+    invariant. Our chip read on each: equal, different or missing."""
+    last = [p.epochs[-1].rd for p in replay(vendor_ops, ranges)]
+    every = set(last[0]).intersection(*last[1:])
+    inv = {k: last[0][k] for k in every if len({r[k] for r in last}) == 1}
+    hw = replay(hw_trace).epochs[-1].rd
+    rows = []
+    for k in sorted(inv):
+        h = hw.get(k)
+        cls = 'missing' if h is None else ('equal' if h == inv[k] else 'different')
+        rows.append({'reg': k, 'macos': inv[k], 'hw': h, 'class': cls})
+    c = collections.Counter(r['class'] for r in rows)
+    return {'invariant': len(inv), 'rows': rows,
+            'classes': {n: c[n] for n in READ_CLASSES}}
 
 
 def counts(rows, field, names):
