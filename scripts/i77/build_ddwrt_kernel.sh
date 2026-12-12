@@ -81,11 +81,21 @@ if [ "${VARIANT:-ns}" = virt ]; then
   # .config_northstar forces "console=ttyS0 ... noinitrd" and ignores the
   # QEMU -append line: virt has no ttyS0 and the initramfs is skipped.
 fi
+if [ "${PCICFG_LOG:-1}" = 1 ]; then
+  # Run 5 arm B (hyp_run5.md): log the BAR0 window writes and the stack of the last one wl.ko makes.
+  bash "$JOBSRC/scripts/i77/pcicfg_log.sh" "$K" "$OUT"
+fi
 make -C "$K" ARCH=arm CROSS_COMPILE="$CC" olddefconfig > "$OUT/olddefconfig.log" 2>&1
 cp "$O/.config" "$OUT/config"
 grep -E '^(CONFIG_(ARCH_BRCM|MACH_BRCM_NS|ARCH_MULTIPLATFORM|ARCH_VIRT|PCI_HOST_GENERIC|HND|SMP|BCM47XX|ET|BCM_CTF|DHDAP|WL|BLK_DEV_INITRD|RD_GZIP|SERIAL_AMBA_PL011_CONSOLE|SERIAL_EARLYCON)=|# CONFIG_(BLK_DEV_INITRD|RD_GZIP) is not set|# CONFIG_(ARCH_VIRT|HND|PCI_HOST_GENERIC|ARCH_MULTIPLATFORM) is not set)' "$O/.config" > "$OUT/config_key.txt" || true
 rc=0
 make -C "$K" ARCH=arm CROSS_COMPILE="$CC" -j"$(nproc)" -k all > "$W/build.log" 2>&1 || rc=$?
+if [ "${NVRAM_LOG:-1}" = 1 ]; then
+  # The linked nvram_get is not where a grep finds it (job 13698): ask nm which
+  # object defines it, patch that source, and build again.
+  bash "$JOBSRC/scripts/i77/nvram_log.sh" "$O" "$K" "$OUT" "$CC"
+  make -C "$K" ARCH=arm CROSS_COMPILE="$CC" -j"$(nproc)" -k all >> "$W/build.log" 2>&1 || rc=$?
+fi
 echo "build exit $rc" | tee "$OUT/build_exit.txt"
 cp "$W/build.log" "$OUT/build.log"
 grep -n -E 'error:|Error [0-9]|undefined!' "$W/build.log" | head -100 > "$OUT/build_errors.txt" || true
