@@ -2,7 +2,7 @@
 
 ## What it is
 
-BAR0 MMIO accesses of the stock macOS driver while it brings up a BCM43602, with the values read and written. Eight init phases, 135163 lines.
+BAR0 MMIO accesses of the stock macOS driver while it brings up a BCM43602, with the values read and written. Eight init phases and one 5 GHz txgain table write, 135554 lines.
 
 ## How it was captured
 
@@ -45,6 +45,7 @@ BAR0 MMIO accesses of the stock macOS driver while it brings up a BCM43602, with
 | 6 | 262586-279366 |
 | 7 | 316787-333583 |
 | 8 | 354139-370941 |
+| txgain | 375173-375563: after phase 8, the 5 GHz txgain table write (PHY table 0x20, 128 cells of 3 words). It is the last table 0x20 write after phase 8 that equals the port's table. Radio writes on all three cores follow it. |
 
 ## Limits
 
