@@ -959,6 +959,22 @@ Verdicts:
 
 Next: find where the macOS trace pulses RFCTL_CMD bit 0x0001 before mac #56033, and compare that place with the fork's init order.
 
+## RFCTL_CMD bit 0 pulses (2026-12-13)
+
+Job 14408 (`check_rfctl_pulses.sh`, commit 0beb653). Each trace is read up to its first RAD 0x025 read in the comparison window.
+
+| trace | stop op | PHY 0x0408 writes | bit 0 0->1 | last 1->0 | distance to stop |
+|---|---|---|---|---|---|
+| macOS (i79-x86-1213-0033) | #56033 | 15 | 2 | #48007 | 8026 ops |
+| fork r0 (172046) | #44212 | 8 | 1 | #9144 | 35068 ops |
+| fork r2 (172152, Y2B) | #43934 | 10 | 2 | #43725 | 209 ops |
+
+- macOS pulses bit 0 twice before the 0x025 read. The fork base pulses it once, early in init.
+- The fork lacks the second pulse. Y2B adds one pulse, and then 0x025 reads equal.
+- In macOS the second pulse ends about 8000 ops before the read. Y2B ends it 209 ops before. So the place differs, and only the count is matched (observation; the position effect is not tested).
+
+Next: read the macOS ops around #48007 (in a job on mbp, as addresses only) and find which fork function matches that place. Then move the pulse there instead of the wd-body arm.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
