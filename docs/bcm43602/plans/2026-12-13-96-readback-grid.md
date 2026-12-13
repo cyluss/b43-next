@@ -422,6 +422,21 @@ Builds 14222-14223, chip runs 14224-14225 (run dirs 145759, 145832), checks 1422
 - H12 is still not tested: no arm has put the pulses between the two calls.
 - Next: find which fork path makes tempsense call 2 (watchdog `b43_phy_ac_wd_body()` or a second tune), and put the pulses there only.
 
+## Grid 6 (96R)
+
+Op patterns put tempsense call 2 in the watchdog, `b43_phy_ac_wd_body()`: a counter-block stats poll, then MAC suspend, then the tempsense (f1 #44042-#44185). No log marker confirms it.
+
+96R runs the 96M pulses once, after `b43_mac_suspend()` and before the tempsense in `b43_phy_ac_wd_body()`. A function-static flag limits it to the first watchdog tempsense. Each run loads the module once.
+
+| arm | flags |
+|---|---|
+| f0 (baseline, run again) | 96E 96L 96M 96N 96O |
+| g1 | f0 + 96R |
+
+- H12: with the pulses between the calls, RAD 0x?25 bits 8-7 equal macOS at mac #56033. Refuted if the pulses arrive between the calls and the bits still differ.
+- H12-none: then the next arm is the PLL block before call 2.
+- Arrival: g1 has 4 more PHY 0x0001 and 8 more PHY 0x019e writes than f0, all after the call 1 restore of RAD 0x0025 and before the call 2 save read. Otherwise g1 is void.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

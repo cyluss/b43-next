@@ -36,6 +36,8 @@ case "$1" in
   # grid 5: e1 plus the pulses before the per-tune tempsense (96Q)
   f0) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O" ;;
   f1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96Q" ;;
+  # grid 6: f0 plus the pulses once before watchdog tempsense call 2 (96R)
+  g1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96R" ;;
   *) echo "unknown arm $1" >&2; exit 2 ;;
 esac
 HERE=$(cd "$(dirname "$0")" && pwd)

@@ -6704,7 +6704,7 @@ static void b43_phy_ac_pwr_report(struct b43_wldev *dev)
  * Nothing to do on a channel without the radar duty, where the switch
  * already calibrated.
  */
-#if defined(B43_ARM_96M) || defined(B43_ARM_96P) || defined(B43_ARM_96Q)
+#if defined(B43_ARM_96M) || defined(B43_ARM_96P) || defined(B43_ARM_96Q) || defined(B43_ARM_96R)
 /*
  * issue 96: the two PHY 0x0001 reset pulses of the macOS capture, each
  * inside the forced clock and the 0x019e gate (bit 1 set, then bit 0;
@@ -10359,6 +10359,17 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 
 	if (tempsense) {
 		b43_mac_suspend(dev);
+#ifdef B43_ARM_96R
+		{
+			/* issue 96: the 96M pulses once, before tempsense call 2 */
+			static bool i96r_pulsed;
+
+			if (!i96r_pulsed) {
+				i96r_pulsed = true;
+				b43_phy_ac_reset_pulses(dev);
+			}
+		}
+#endif
 		b43_phy_ac_tempsense(dev);
 		b43_mac_enable(dev);
 		b43_phy_ac_temp_recal(dev);
