@@ -660,6 +660,30 @@ Arrival. `scripts/i96/arrival7.py` counts RAD writes only, so it cannot see U or
 
 An arm whose counts do not match m0 plus this table did not arrive. Its verdict is void.
 
+## Grid 9 results (2026-12-13)
+
+Builds 14320-14323, chip runs 14324-14327 (m0-m3, in that order), checks 14328-14331, arrival 14332 (`check_arrival9.sh`). Run dirs: scratchpad `i96-grid9-order.txt`.
+
+| arm | U | V | equal /280 | 0x025 | PHY 0x0408 | PHY 0x0417 | PHY 0x0728 | RAD 0x40c |
+|---|---|---|---|---|---|---|---|---|
+| m0 | - | - | 225 | differs (mac #56033) | 0 | 0 | 18 | 0 |
+| m1 | + | - | 225 | differs (mac #56033) | 1 | 1 | 20 | 0 |
+| m2 | - | + | 192 | differs (mac #56033) | 1 | 1 | 18 | 2 |
+| m3 | + | + | 225 | differs (mac #56033) | 2 | 2 | 20 | 2 |
+
+- Arrival: every arm matches m0 plus the table above exactly. U and V arrived.
+- 0x033 differs first at mac #51518 (mask 0xc000) in all four arms, as in Grids 7 and 8.
+- m0 repeats Grid 8 k0 (0x025 differs at the same op). The grid is valid.
+
+Verdicts:
+- H18 is refuted: U arrived (m1) and 0x025 differs.
+- H19 is refuted: V arrived (m2) and 0x025 differs.
+- H20 is refuted: both arrived (m3) and 0x025 differs.
+- H21 holds by elimination: the effect of the full init (Grid 8) comes from another part of it, the per-core loop or the inittab upload.
+- m2 has 33 fewer equal reads than m0. The pulse changes other reads. Which ones is not checked.
+
+Next: split the per-core loop (phy_ac.c about 1183-1192) and the inittab upload (`r2069_upload_inittabs()`) into two arms, same place and guard.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
