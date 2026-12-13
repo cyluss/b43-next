@@ -933,6 +933,32 @@ An arm whose counts do not match r0 plus this table did not arrive. Its verdict 
 
 Limit: r3 (delay only) has no extra writes. Its arrival check is "no extra writes" against r0. This check cannot confirm that the delay ran. The trace has no timestamp per op that this tool reads. So a differing r3 alone does not refute H32 with arrival. Record this limit with the r3 verdict.
 
+## Grid 12 results (2026-12-13)
+
+Builds 14377-14382, chip runs 14385-14390 (r0-r5, in that order), checks 14393-14398, arrival 14403 (`check_arrival10.sh`). Run dirs: scratchpad `i96-grid12-order.txt`.
+
+| arm | Y2A | Y2B | Y2C | equal /280 | 0x025 | PHY 0x0408 | 0x0415 0x040e 0x040c 0x0417 0x0416 0x0728 0x0720 |
+|---|---|---|---|---|---|---|---|
+| r0 | - | - | - | 225 | differs (mac #56033) | 0 | +0 each |
+| r1 | + | - | - | 187 | differs (mac #56033) | 2 | +1 each |
+| r2 | - | + | - | 184 | equal | 2 | +0 each |
+| r3 | - | - | + | 225 | differs (mac #56033) | 0 | +0 each |
+| r4 | - | + | + | 176 | equal | 2 | +0 each |
+| r5 | + | + | + | 188 | equal | 4 | +1 each |
+
+- Arrival: every arm matches r0 plus the count table above exactly. RAD writes total is 416 in all six arms.
+- Void checks pass: r0 repeats q0 (0x025 differs at the same op), r5 repeats q1 (0x025 equal).
+- 0x033 differs first at mac #51518 (mask 0xc000) in all six arms.
+
+Verdicts:
+- Y2B alone (r2) makes 0x025 equal to macOS. Y2B is the RFCTL_CMD (PHY 0x0408) set of 0x0001 at phy_ac.c 1148 and its clear at 1151.
+- The 1032 us hold is not needed: r2 has no hold and 0x025 is equal.
+- Y2A alone (r1) arrived and 0x025 differs. The static prologue writes do not set 0x025.
+- r3 (hold alone) differs. Limit: arrival cannot confirm that the hold ran (see above). This verdict does not change the r2 result.
+- r1 and r2 each have about 40 fewer equal reads than r0. Both groups change other reads. Which ones is not checked.
+
+Next: find where the macOS trace pulses RFCTL_CMD bit 0x0001 before mac #56033, and compare that place with the fork's init order.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
