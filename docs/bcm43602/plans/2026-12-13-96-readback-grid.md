@@ -1009,6 +1009,59 @@ Reading (inference, not tested): after block 1 macOS resets the d11 core through
 
 Next: decide which to test first. (a) Keep Y2B as the minimal fix candidate and check that RX/TX and the other different reads do not get worse. (b) Build an arm that runs the fork's whole init again after a d11 core reset, to match macOS's two-pass order. The equal-read count (about 225 now) is the measure for both.
 
+## Grid 13 (plan)
+
+Option (b) above. The fork runs its whole core, PHY and radio init a second time, once, in `b43_op_start()` (main.c) right after the first `b43_wireless_core_init()` returns. This is before `b43_wireless_core_start()` and before the first RAD 0x025 read in the watchdog. Helper `b43_i96t2_second_init()`, guarded by a static flag and by the device status (it runs only when the status is INITIALIZED).
+
+- 96T2: `b43_wireless_core_exit()` tears pass 1 down. Exit disables the d11 core and may power the bus down. `b43_wireless_core_init()` then powers up and resets the core (the core is disabled), and runs the full init again.
+- 96T2_NORESET: only the status, the PCI host down, and the init allocations (RX A-MSDU, DMA, PIO, beacon) are undone. The core stays enabled, so pass 2 skips the core reset and the PHY down sequence.
+
+### Arms
+
+All arms are f0 plus the flags below (`build_arm.sh t0`..`t5`).
+
+| arm | flags | role |
+|---|---|---|
+| t0 | none | baseline, same as r0 |
+| t1 | 96Y2B | pulse-only control, same as r2 |
+| t2 | 96T2 | second pass with core reset |
+| t3 | 96T2 + 96Y2B | second pass plus the wd-body pulse |
+| t4 | 96T2 + 96T2_NORESET | second pass without core reset |
+| t5 | 96T2 + 96Y2A | second pass plus the static prologue writes |
+
+### Hypotheses
+
+- H30: the second pass alone makes the RAD 0x025 read equal to macOS (t2 equal).
+- H31: the second pass raises the equal-read count above r0's 225 (t2 > 225). The pulse-only arm r2 lowered it to 184.
+- H32: the d11 core reset is needed. t4 differs from t2 in 0x025 or in the equal-read count.
+
+### Predictions per arm
+
+- t0: 225 equal, 0x025 differs at mac #56033 (repeats r0). Otherwise void.
+- t1: 184 equal, 0x025 equal (repeats r2). Otherwise void.
+- t2: H30 predicts 0x025 equal. H31 predicts more than 225 equal reads.
+- t3: if H30 holds, 0x025 stays equal. The extra pulse adds 2 PHY 0x0408 writes against t2.
+- t4: H32 predicts a result different from t2. If t4 equals t2, the reset is not needed for these reads.
+- t5: tests whether the extra static writes change the count after a second pass. Prediction: 0x025 as in t2, count lower than t2 (r1 was 38 below r0).
+
+### Refutation rules
+
+- H30 is refuted if t2 arrived and 0x025 differs.
+- H31 is refuted if t2 arrived and the equal count is 225 or less.
+- H32 is refuted if t2 and t4 both arrived and give the same 0x025 result and an equal count within 5.
+- An arm whose t0 or t1 control does not repeat r0 or r2 makes the grid void.
+
+### Arrival checks (fork trace)
+
+- The second pass ran: before the first RAD 0x025 read there are 2 RFCTL_CMD (PHY 0x0408) bit 0 pulses from init (t3: 3) and 2 inittab uploads (RAD 0x063a write runs). The log line `i96t2: second init pass` is present.
+- t2 against t4: t2 has wrapper reset writes (WRAP 0x0800) between the two inittab uploads. t4 has none there.
+- t5: PHY 0x0415, 0x040e, 0x040c, 0x0417, 0x0416, 0x0728, 0x0720 have one write more than t2 each.
+- An arm without these counts is void.
+
+Risks: pass 2 runs `setup_struct_wldev_for_init()` and DMA allocation again. The NORESET teardown must free every pass 1 allocation, or memory leaks. IRQs are not yet requested at this place (`b43_wireless_core_start()` requests them), so the IRQ state is not touched. Firmware upload runs twice.
+
+Results are not claimed here.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

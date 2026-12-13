@@ -7973,6 +7973,48 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	mutex_unlock(&wl->mutex);
 }
 
+#ifdef B43_ARM_96T2
+/*
+ * issue 96 grid 13: run the whole core, PHY and radio init a second time,
+ * once per module load, as the two init passes of the reference trace.
+ * 96T2 tears the first pass down with b43_wireless_core_exit(), which
+ * disables the core, so b43_wireless_core_init() resets the d11 core
+ * again. 96T2_NORESET frees only the init allocations and keeps the core
+ * enabled, so the second pass skips the core reset.
+ */
+static int b43_i96t2_second_init(struct b43_wldev *dev)
+{
+	static bool i96t2_done;
+
+	if (i96t2_done || b43_status(dev) != B43_STAT_INITIALIZED)
+		return 0;
+	i96t2_done = true;
+#ifdef B43_ARM_96T2_NORESET
+	b43_set_status(dev, B43_STAT_UNINIT);
+	switch (dev->dev->bus_type) {
+#ifdef CONFIG_B43_NEXT_BCMA
+	case B43_BUS_BCMA:
+		bcmn_host_pci_down(dev->dev->bdev->bus);
+		break;
+#endif
+#ifdef CONFIG_B43_NEXT_SSB
+	case B43_BUS_SSB:
+		break;
+#endif
+	}
+	b43_rx_amsdu_free(dev);
+	b43_dma_free(dev);
+	b43_pio_free(dev);
+	b43_beacon_release(dev->wl);
+#else
+	/* exit disables the core: init powers up and runs the core reset */
+	b43_wireless_core_exit(dev);
+#endif
+	b43info(dev->wl, "i96t2: second init pass\n");
+	return b43_wireless_core_init(dev);
+}
+#endif
+
 static int b43_op_start(struct ieee80211_hw *hw)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
@@ -7998,6 +8040,11 @@ static int b43_op_start(struct ieee80211_hw *hw)
 		if (err)
 			goto out_mutex_unlock;
 		did_init = 1;
+#ifdef B43_ARM_96T2
+		err = b43_i96t2_second_init(dev);
+		if (err)
+			goto out_mutex_unlock;
+#endif
 	}
 
 	if (b43_status(dev) < B43_STAT_STARTED) {
