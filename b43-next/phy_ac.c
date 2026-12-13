@@ -6304,6 +6304,13 @@ static void b43_phy_ac_prog_bank_0910(struct b43_wldev *dev)
 
 	B43_AC_FN();
 
+#if defined(B43_ARM_96CRS)
+	/* issue 96: ring fill and per-chain ladder index at the bank write */
+	for (core = 0; core < dev->phy.ac->num_cores; core++)
+		pr_info("b43-next: i96crs ring_len=%u core=%u index=%u ref=%u\n",
+			dev->phy.ac->crs_ring_len, core,
+			b43_phy_ac_crs_index(dev, core), ref);
+#endif
 	for_each_set_bit(core, &others, dev->phy.ac->num_cores) {
 		u16 base = 0x0710 + core * 0x200;
 		s16 off = (s16)row[b43_phy_ac_crs_index(dev, core)] - (s16)ref;

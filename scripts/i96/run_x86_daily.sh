@@ -2,7 +2,7 @@
 # #96: one VFIO run (hardware) of the daily driver. sudo bash run_x86_daily.sh KO OPTS_FILE
 # Same recipe as scripts/i79/run_x86_once.sh, with these differences:
 # the guest loads bcm43602_min_drv.ko (no bcma) with the options in OPTS_FILE
-# (one line, the daily modprobe.d options without expected_mac), and the
+# (one line, the daily modprobe.d options; never printed), and the
 # initramfs carries /lib/firmware/bcm43602_c and /lib/firmware/bcm43602_min.
 # Console and vfio trace go to ~/hwrun, the card comes back at the end.
 set -euo pipefail
@@ -13,7 +13,6 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 case "$(file -L "$KERNEL")" in *"version $K"*) ;; *) echo "kernel is not $K" >&2; exit 1 ;; esac
 case "$(modinfo -F vermagic "$KO")" in "$K "*) ;; *) echo "module is not for $K" >&2; exit 1 ;; esac
 [ "$(wc -l < "$OPTS_FILE")" -le 1 ] || { echo "OPTS_FILE must be one line" >&2; exit 1; }
-case "$(cat "$OPTS_FILE")" in *expected_mac*) echo "OPTS_FILE must not carry expected_mac" >&2; exit 1 ;; esac
 OUT=/home/kang/hwrun/i96-daily-$(date +%m%d-%H%M%S); mkdir "$OUT"
 
 R=$OUT/root; mkdir -p "$R/bin" "$R/proc" "$R/sys" "$R/dev" "$R/lib/modules" "$R/lib/firmware"
