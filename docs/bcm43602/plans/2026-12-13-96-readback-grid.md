@@ -1305,6 +1305,26 @@ macOS queue shape (same job): `mac.ops` has 33 groups of RAD 0x025 accesses (RD,
 
 Second macOS capture (job 14496, `compare_mac_captures.sh`): `/home/kang/qemu-macos/vfio-trace-093541.log` is a separate attach (10 phases, write values differ in all 8 compared phases). All 280 invariant reads are fixed across the two captures, RAD 0x025 and RAD 0x033 included. The self-compare (job 14495) gave 280 fixed. So the 0x025 target holds in two macOS captures (n=2).
 
+## macOS capture series (2026-12-13)
+
+One mbp boot (2026-12-10 05:35 KST), card passed to the macOS Recovery VM once per job (`invoke_vm_vfio_recapture.sh`, bcm43602-driver 61c192d0baa9). The test AP on z83-arch was moved between jobs and read back each time. The user stopped the series after 7 good captures.
+
+| job | AP channel | trace stamp | result |
+|---|---|---|---|
+| 14515 | 40 | 20261213-195949 | ok |
+| 14518 | 40 | 20261213-200619 | ok |
+| 14524 | 40 | 20261213-202452 | ok |
+| 14526 | 1 | 20261213-203329 | no association, boot and sta traces only |
+| 14528 | 36 | 20261213-204441 | ok |
+| 14531 | 36 | 20261213-205206 | ok |
+| 14532 | 149 | 20261213-205856 | ok |
+| 14536 | 149 | 20261213-211234 | ok |
+
+Each boot trace was compared against the 12-10 boot trace 232351 with the new trace as A (`compare_mac_captures.sh`): jobs 14522 (195949), 14523 (200619), 14535 (202452), 14527 (203329), 14533 (204441), 14534 (205206), 14543 (205856), 14544 (211234). In each finished compare all 280 invariant reads are fixed, RAD 0x025 and RAD 0x033 included. The write order is the same per phase and the write values differ per phase.
+
+- The macOS target holds over 11-28, 12-10 and 12-13 and over AP channels 40, 36 and 1 at boot. The difference in the fork is on the fork side.
+- The ch1 failure: the join helper returned 0 and the guest got no address. Channel 1 is allowed in KR. The cause is not known. The guest result file was not read.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
