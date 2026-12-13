@@ -975,6 +975,21 @@ Job 14408 (`check_rfctl_pulses.sh`, commit 0beb653). Each trace is read up to it
 
 Next: read the macOS ops around #48007 (in a job on mbp, as addresses only) and find which fork function matches that place. Then move the pulse there instead of the wd-body arm.
 
+## Pulse context (2026-12-13)
+
+Jobs 14412 (macOS, pulses at #16502 and #48007) and 14413 (fork r0, pulse at #9144). Script `check_pulse_context.sh` (commit a3376a3), addresses only, radius 60.
+
+- Both macOS pulses sit in the same op pattern, op for op:
+  - shared-memory OBJ writes (0x0062, 0x0078, 0x00d4, then 0x000c-0x0a46)
+  - REG 0x0686, 0x0680, 0x0682, 0x0700, 0x0684, then OBJ 0x00a0
+  - the radio 2069 init prologue (PHY 0x0728, 0x0415, 0x040e, 0x040c, 0x0408, 0x0417, 0x0416, 0x0728, 0x0720, then the 0x0408 pulse)
+  - the inittab upload (RAD 0x063a ... 0x055e), then RAD 0x0885 ... 0x0972, the 0x096b/0x096c sets, 0x0407, 0x055e and the per-core loop (0x0126, 0x0127, 0x006f, 0x0065, then core 1 at 0x0326 ...)
+- The 2000 ops before each pulse have the same address histogram (chipcommon 0x0620/0x0624 polling, the same REG and PCI config counts).
+- The fork's single pulse (#9144) sits in the same pattern: shared-memory OBJ writes, OBJ 0x00a0, the same prologue, pulse, inittab upload. The fork also has wrapper and PHY 0x000b accesses in the prologue that macOS has not (observation, not checked further).
+- Reading: macOS runs the whole core and radio init block twice before the first RAD 0x025 read. The fork runs it once. Y2B only replays the pulse from the second block. This is an inference from the op pattern. Which macOS step causes the second run (for example a second up after attach) is not checked.
+
+Next: list the macOS ops between the end of the first block (about #16560) and the start of the second (#47946) as address classes, and find what the fork does once where macOS does it twice. Then test "run the fork init block a second time" as one arm against "pulse only" (r2).
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
