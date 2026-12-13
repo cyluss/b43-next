@@ -85,6 +85,39 @@ The exact placement and field values of 96E and 96G come from the macOS capture.
 - The best arm runs a second time before a fix is chosen.
 - 0x024 and 0x01a are compared by step, not by index, in every arm. A difference there in a matched step is reported as a new finding.
 
+## Results (2026-12-13)
+
+Builds 14113-14120 (b0-b7), chip runs 14121 and 14131-14137, checks 14139-14146, arrival check 14147 (`scripts/i96/check_arrival.sh`).
+
+| arm | 96E | 96F | 96G | chip reads equal /280 | 0x025 | 0x033 |
+|---|---|---|---|---|---|---|
+| b0 | - | - | - | 211 | different | different |
+| b1 | + | - | - | 217 | different | different |
+| b2 | - | + | - | 211 | different | different |
+| b3 | + | + | - | 217 | different | different |
+| b4 | - | - | + | 199 | different | different |
+| b5 | + | - | + | 217 | different | different |
+| b6 | - | + | + | 211 | different | different |
+| b7 | + | + | + | 217 | different | different |
+
+In every arm the first difference of 0x025 (mask 0x0180) and 0x033 (mask 0x0100) is at the same access as in b0.
+
+Arrival (counts of writes with the arm's bit state):
+
+| check | b0 | b1 | b7 |
+|---|---|---|---|
+| 96E 0x?3c bit 1 set | 0 of 0 | 3 of 3 | 3 of 3 |
+| 96E 0x?16e bit 3 set | 0 of 54 | 57 of 57 | 57 of 57 |
+| 96F PHY 0x5a0 bit 0 clear | 0 of 0 | 0 of 0 | 1 of 1 |
+| 96G PHY 0x?728 [13:11] set | 3 of 83 | 3 of 83 | 21 of 83 |
+
+All three arms arrived. So:
+
+- H5 is refuted: 0x025 differs in b1, b3, b5, b7. H6 (the fork's txcal path between the two tempsense calls) is the working hypothesis.
+- H7 and H8 are refuted: 0x033 differs in b2-b7. H9 (a step before the fork's first read sets bit 8) holds.
+- 96E makes 6 more chip reads equal in all four arms with it. Two of them are first reads: PHY 0x013 and PHY 0x403. With 96E every later fork write of 0x?16e keeps bit 3 (57 of 57). Whether macOS keeps bit 3 in all its later writes is not checked.
+- b4 (96G alone) has 12 fewer equal reads than b0. b6 (96F and 96G) has as many as b0. The cause is not checked. It can be the #82 noise registers.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
