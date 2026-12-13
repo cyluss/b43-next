@@ -485,6 +485,35 @@ Arrival (`scripts/i96/arrival7.py`). The window starts at the 2nd RAD write to 0
 
 Risk: the tune or the link can fail after call 2. The run reads only the init order, so this is acceptable for this experiment. A link loss after call 2 is reported, not void.
 
+## Grid 7 results (2026-12-13)
+
+Builds 14244-14246 (h1-h3), h0 reuses build 14222. Chip runs 14247 (h0), 14250 (h1), 14253 (h2), 14254 (h3); 14251 and 14252 failed because they started before their builds ended. Checks 14255-14258, arrival 14259.
+
+| arm | 96S | 96T | chip reads equal /280 | 0x025 | 0x033 first difference |
+|---|---|---|---|---|---|
+| h0 | - | - | 221 | differs at mac #56033, mask 0x0180 | mac #51518, mask 0xc000 |
+| h1 | + | - | 228 | equal | mac #51518, mask 0xc000 |
+| h2 | - | + | 224 | differs at mac #56033, mask 0x0180 | mac #51518, mask 0xc000 |
+| h3 | + | + | 227 | equal | mac #51518, mask 0xc000 |
+
+Arrival, in the window from the call 1 restore to the call 2 save read:
+
+| check | h0 | h1 | h2 | h3 |
+|---|---|---|---|---|
+| RAD 0x?3c writes | 0 | 3 | 0 | 3 |
+| RAD 0x?16e writes | 2 | 5 | 2 | 5 |
+| RAD 0x?0b writes | 2 | 5 | 2 | 5 |
+| RAD 0x8xx writes | 0 | 13 | 41 | 54 |
+| PLL-only writes | 0 | 0 | 37 | 37 |
+
+- Both arms arrived in the window.
+- H13 holds: with 96S, RAD 0x?25 is equal to macOS at tempsense call 2 (h1, h3). Without 96S it differs (h0, h2).
+- H14 is refuted for 0x025: 96T alone does not change it.
+- 0x025 now has no differing access in h1 and h3.
+- h0 repeats the f0 flags and gives 221, where f0 gave 225 in grids 5 and 6. So equal chip reads vary by about 4 between runs of the same build. Differences below 4 are not significant.
+- 96S is a fix candidate: the radio init sequence must run again before the second tempsense, as macOS does in its re-init. The exact sub-step (init, pwron, rccal or afe_lpf_stage) is not isolated yet.
+- 0x033 still first differs at mac #51518 (mask 0xc000) in all arms.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
