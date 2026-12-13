@@ -1194,7 +1194,8 @@ Risks: the replay runs before `b43_wireless_core_start()`, so no IRQ or watchdog
 - H35 refuted: u4 is below u2.
 - The rerun u2 gave 220, the same as run 1 u2. The grid 4 code had no visible effect here (n = 1 each).
 - Only the Y2B pulse inside the watchdog makes RAD 0x025 equal so far.
-- Open: u0 gave 221 where grid 13 t0 (same flags) gave 225. Run-to-run spread is not measured yet.
+- Run-to-run spread (same ko run again, `scripts/i96/run_grid.sh` validation, ajob 14487): u0 225 (before: 225 grid 13 t0, 221 grid 14), u1 184 (before: 188, 188). RAD 0x025 class did not change. So the equal count moves by about 4 reads between runs (n = 3 per arm). The 1 to 4 read differences of u2, u3 and u5 against u0 are inside this spread. Only the RAD 0x025 class and the larger drops (u4, u1) carry the verdicts above.
+- Next grids run each arm 3 times in one `run_grid.sh` job.
 
 ## Measurement
 
