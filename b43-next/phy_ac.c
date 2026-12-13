@@ -670,6 +670,22 @@ static u16 b43_radio_2069_cal_066d(u16 freq)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   478-567, 833-922]
  */
+/* #86 test arms, build-time: KCFLAGS=-DB43_ARM_R49_SET=1 -DB43_ARM_R33_HI=0xa000 */
+#ifdef B43_ARM_86D	/* arm D: both, one flag for one KCFLAGS word */
+#define B43_ARM_R49_SET 1
+#define B43_ARM_R33_HI 0xa000
+#endif
+#ifdef B43_ARM_86F	/* arm F: arm E table block and 0x049 bit 7 set */
+#define B43_ARM_86E
+#define B43_ARM_R49_SET 1
+#endif
+#ifndef B43_ARM_R49_SET
+#define B43_ARM_R49_SET 0
+#endif
+#ifndef B43_ARM_R33_HI
+#define B43_ARM_R33_HI 0x4000
+#endif
+
 static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 {
 	B43_AC_FN();
@@ -689,8 +705,17 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 		u16 co = core * 0x200;
 
 		b43_radio_set(dev, 0x0045 + co, 0x0080);
-		for (k = 0; k < ARRAY_SIZE(clr49); k++)
-			b43_radio_mask(dev, 0x0049 + co, (u16)~clr49[k]);
+		for (k = 0; k < ARRAY_SIZE(clr49); k++) {
+			/*
+			 * #86: on BCM43602 the macOS capture sets bit 7 in the
+			 * last step instead of clearing it (H1).
+			 */
+			if (k == ARRAY_SIZE(clr49) - 1 &&
+			    dev->dev->chip_id == 0xaa52 && B43_ARM_R49_SET)
+				b43_radio_set(dev, 0x0049 + co, clr49[k]);
+			else
+				b43_radio_mask(dev, 0x0049 + co, (u16)~clr49[k]);
+		}
 	}
 }
 
@@ -1111,8 +1136,12 @@ void b43_radio_2069_init(struct b43_wldev *dev)
 	fsleep(1032);
 	b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0000);
 
+#ifdef B43_ARM_86E	/* #86 arm E: table block for every radio rev */
+	r2069_upload_inittabs(dev);
+#else
 	if (dev->phy.radio_rev == 4)
 		r2069_upload_inittabs(dev);
+#endif
 
 	/* --- Body: the stock driver's for acphychipid 0x4360 and 0x4352 --- */
 	b43_radio_set(dev, 0x096b, 0x0800);
@@ -7079,7 +7108,10 @@ static void b43_phy_ac_pre_init_frontend(struct b43_wldev *dev)
 
 		b43_phy_maskset(dev, 0x0729 + stride, (u16)~0x1000, 0x1000);
 		b43_phy_maskset(dev, 0x0721 + stride, (u16)~0x1000, 0x1000);
-		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0xf000, 0x4000);
+		/* #86 H3: the 0xf000 field the macOS capture reads back */
+		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0xf000,
+				  dev->dev->chip_id == 0xaa52 ?
+				  B43_ARM_R33_HI : 0x4000);
 	}
 
 	b43_phy_maskset(dev, 0x01b0, (u16)~0x8000, 0x8000);
