@@ -47,9 +47,14 @@ awk '$3 == "reset" && $4 == "off" && $7 > 0 { print $2 }' "$T/phases.txt" \
 	> "$T/ranges.txt"
 echo "init phases: $(grep -c . "$T/ranges.txt")"
 
-make -s -C ../unit ac_trace || exit 2
+# AC_TRACE_BIN: an ac_trace built elsewhere (the build host); else build here.
+BIN=${AC_TRACE_BIN:-}
+if [ -z "$BIN" ]; then
+	make -s -C ../unit ac_trace || exit 2
+	BIN=../unit/ac_trace
+fi
 B43_FW_DIR= B43_SROM=$T/srom.txt AC_READ_ORACLE=$ops AC_CHANNEL=1 AC_BW=20 \
-	AC_FIRST_INIT=1 ../unit/ac_trace full bcm43602 \
+	AC_FIRST_INIT=1 "$BIN" full bcm43602 \
 	> "$T/port.full.trace" 2> "$T/ac_trace.err"
 rc=$?
 echo "ac_trace exit $rc"
