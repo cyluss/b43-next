@@ -322,12 +322,19 @@ static bool b43_tx_rate_get(struct b43_wldev *dev,
 	}
 
 	memset(r, 0, sizeof(*r));
+	r->bw = min(b43_tx_rate_bw(t), b43_tx_chan_bw(dev));
 	if (t->flags & IEEE80211_TX_RC_VHT_MCS) {
 		if (!b43_tx_vht_ok(band, t))
 			return false;
 		r->enc = B43_TX_VHT;
 		r->rate = ieee80211_rate_get_vht_mcs(t);
 		r->nss = ieee80211_rate_get_vht_nss(t);
+		/* VHT-MCS table exceptions for the AC PHY's 1-3 streams.
+		 * The channel or thermal throttling can narrow a valid rate.
+		 */
+		if ((!r->bw && r->nss <= 2 && r->rate == 9) ||
+		    (r->bw == 2 && r->nss == 3 && r->rate == 6))
+			r->rate--;
 		r->ofdm = b43_mcs_ofdm_rate(r->rate);
 	} else {
 		if (!b43_tx_ht_ok(band, t))
@@ -337,7 +344,6 @@ static bool b43_tx_rate_get(struct b43_wldev *dev,
 		r->nss = t->idx / 8 + 1;
 		r->ofdm = b43_mcs_ofdm_rate(t->idx % 8);
 	}
-	r->bw = min(b43_tx_rate_bw(t), b43_tx_chan_bw(dev));
 	r->sgi = t->flags & IEEE80211_TX_RC_SHORT_GI;
 	/* One stream as two space-time streams, one per TX core */
 	r->stbc = fh && fh->tx_stbc && r->enc == B43_TX_HT && r->nss == 1 &&
@@ -804,8 +810,8 @@ static u16 b43_txhdr_ac_subband(const struct b43_phy_ac *ac, unsigned int bw)
 
 /*
  * Under thermal throttling TX has one chain (b43_phy_ac_temp_throttle()),
- * which carries one stream: each MCS goes out on one at the same index,
- * and its status reports that rate.
+ * which carries one stream. b43_tx_rate_get() checks the VHT MCS at
+ * the resulting stream count and channel width.
  */
 static void b43_txhdr_ac_one_stream(struct ieee80211_tx_rate *rates)
 {
@@ -1260,8 +1266,19 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	txhdr->cookie = cpu_to_le16(cookie);
 	txhdr->seq = wlhdr->seq_ctrl;
 
-	for (i = 0; i < n; i++)
+	for (i = 0; i < n; i++) {
 		b43_txhdr_ac_block(ac, &txhdr->rate[i], &t[i], len);
+		if (t[i].enc == B43_TX_VHT) {
+			/* TX status uses the rate chain left in the skb. */
+			ieee80211_rate_set_vht(&rates[i], t[i].rate, t[i].nss);
+			if (t[i].bw < 2)
+				rates[i].flags &= ~IEEE80211_TX_RC_80_MHZ_WIDTH;
+			if (!t[i].bw)
+				rates[i].flags &= ~IEEE80211_TX_RC_40_MHZ_WIDTH;
+			else if (t[i].bw == 1)
+				rates[i].flags |= IEEE80211_TX_RC_40_MHZ_WIDTH;
+		}
+	}
 	if (c49 && t[0].enc == B43_TX_OFDM)
 		b43_txhdr_ac_legacy49(&txhdr->rate[0]);	/* BCM43602 (#1542) */
 	if (t[0].enc == B43_TX_HT || t[0].enc == B43_TX_VHT)
@@ -1816,14 +1833,15 @@ static bool b43_ht_sig_crc_valid(const u8 *plcp)
 
 /*
  * Whether the HT-SIG's own CRC, not PHY RX status 0, judges the PLCP of an
- * HT frame: where the microcode gave no PHY RX status, and on the LCN-PHY,
- * which sets PLCPFV on intact HT frames too (HT-SIG CRC good, the frame
- * acknowledged and decrypted by the microcode).
+ * HT frame: where the microcode gave no PHY RX status, and on the LCN and
+ * LCN40 PHYs, which set PLCPFV on intact HT frames too (HT-SIG CRC good, the
+ * frame acknowledged and decrypted by the microcode).
  */
 static bool b43_rx_ht_sig_by_crc(struct b43_wldev *dev, u32 macstat)
 {
 	return !(macstat & B43_RX_MAC_RXST_VALID) ||
-	       dev->phy.type == B43_PHYTYPE_LCN;
+	       dev->phy.type == B43_PHYTYPE_LCN ||
+	       dev->phy.type == B43_PHYTYPE_LCN40;
 }
 
 static const u8 *b43_rx_ht_plcp(struct b43_wldev *dev, const u8 *plcp,
@@ -2024,13 +2042,14 @@ static unsigned int b43_rx_amsdu_len(const struct sk_buff *head,
  * The BCM43227 does the same outside A-MPDUs, but each of its pieces has
  * padding of its own, and only the last one carries the status of the
  * whole frame. There the MPDU goes on under the last piece's receive
- * header, if it is as long as its PLCP header says. The LCN-PHY's are taken
- * as the BCM43227's: its first piece carries neither the PHY RX status nor
- * the response bit.
+ * header, if it is as long as its PLCP header says. The LCN and LCN40 PHYs'
+ * are taken as the BCM43227's: the LCN-PHY's first piece carries neither the
+ * PHY RX status nor the response bit.
  */
 static bool b43_rx_amsdu_by_last(struct b43_wldev *dev)
 {
-	return dev->phy.nphy_ht || dev->phy.type == B43_PHYTYPE_LCN;
+	return dev->phy.nphy_ht || dev->phy.type == B43_PHYTYPE_LCN ||
+	       dev->phy.type == B43_PHYTYPE_LCN40;
 }
 
 static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
@@ -2186,7 +2205,8 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	}
 	if (fh->rx_amsdu &&
 	    (b43_nphy_ht_enabled(dev) || dev->phy.type == B43_PHYTYPE_HT ||
-	     (dev->phy.type == B43_PHYTYPE_LCN && ht) ||
+	     ((dev->phy.type == B43_PHYTYPE_LCN ||
+	       dev->phy.type == B43_PHYTYPE_LCN40) && ht) ||
 	     !fh->rx_amsdu_ht_only) &&
 	    (get_unaligned_le32(b43_rxhdr_at(rxhdr, fh->rx_mac_status)) &
 	     B43_RX_MAC_AMSDU)) {
