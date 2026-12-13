@@ -9,9 +9,12 @@ K=6.18.62-1-lts; M=/usr/lib/modules/$K; KERNEL=/boot/vmlinuz-linux-lts
 SRCFW=/lib/firmware/bcm43602_c
 BDF=0000:03:00.0; D=/sys/bus/pci/devices/$BDF
 HERE=$(cd "$(dirname "$0")" && pwd)
-OUT=/home/kang/hwrun/i79-x86-$(date +%m%d-%H%M); mkdir -p "$OUT"
 file -L "$KERNEL" | grep -q "version $K" || { echo "kernel is not $K" >&2; exit 1; }
 modinfo -F vermagic "$KO" | grep -q "^$K " || { echo "module is not for $K" >&2; exit 1; }
+# #87: one directory per run. Seconds in the name, and no -p: a clash stops
+# the run instead of replacing the trace of an earlier run. Made after the
+# input checks, so a run that fails them leaves no empty directory.
+OUT=/home/kang/hwrun/i79-x86-$(date +%m%d-%H%M%S); mkdir "$OUT"
 
 # initramfs: static busybox, the modules (decompressed), the ucode, /init.
 R=$OUT/root; mkdir -p "$R/bin" "$R/proc" "$R/sys" "$R/dev" "$R/lib/modules" "$R/lib/firmware/b43-1539"
