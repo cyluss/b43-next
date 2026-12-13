@@ -698,6 +698,10 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 		b43_phy_maskset(dev, 0x0728 + co, (u16)~0x3800, afe_728);
 		b43_phy_maskset(dev, 0x0721 + co, (u16)~0x4000, 0x4000);
 	}
+#ifdef B43_ARM_96K
+	/* issue 96: macOS brackets this step with a PHY 0x05a0 RMW (H9) */
+	b43_phy_maskset(dev, 0x05a0, 0xffff, 0x0000);
+#endif
 	for (core = 0; core < num_cores; core++) {
 		u16 co = core * 0x200;
 
@@ -713,7 +717,15 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 			else
 				b43_radio_mask(dev, 0x0049 + co, (u16)~clr49[k]);
 		}
+#ifdef B43_ARM_96K
+		/* issue 96: macOS writes RAD 0x?2c after each core's 0x?49 */
+		b43_radio_maskset(dev, 0x002c + co, (u16)~0xc000, 0x8000);
+#endif
 	}
+#ifdef B43_ARM_96K
+	/* issue 96: closing PHY 0x05a0 write of the macOS bracket */
+	b43_phy_maskset(dev, 0x05a0, 0x0000, 0xfffd);
+#endif
 }
 
 /* [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
@@ -8528,10 +8540,16 @@ static void b43_phy_ac_cal_chain_restore(struct b43_wldev *dev, bool with_tune)
 	for_each_set_bit(core, &dev->phy.ac->coremask, dev->phy.ac->num_cores) {
 		u16 stride = (u16)(core * 0x200);
 
-		for (k = 0; k < ARRAY_SIZE(b43_phy_ac_chain_range_regs); k++)
+		for (k = 0; k < ARRAY_SIZE(b43_phy_ac_chain_range_regs); k++) {
+#ifdef B43_ARM_96H
+			/* issue 96: skip the RAD 0x?24 write-back only (H6) */
+			if (b43_phy_ac_chain_range_regs[k] == 0x0024)
+				continue;
+#endif
 			b43_radio_write(dev,
 					b43_phy_ac_chain_range_regs[k] + stride,
 					dev->phy.ac->chain_range_saved[core][k]);
+		}
 	}
 
 	/*
@@ -9059,6 +9077,11 @@ static void b43_phy_ac_loopback_radio_setup(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
+
+#ifdef B43_ARM_96I
+	/* issue 96: skip the loopback radio setup block (alternate H6) */
+	return;
+#endif
 
 	const struct b43_phy_ac_rad_mod_op *configs =
 		b43_current_band(dev->wl) == NL80211_BAND_2GHZ ?
@@ -9795,6 +9818,11 @@ static void b43_phy_ac_loopback_radio_restore(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
+
+#ifdef B43_ARM_96I
+	/* issue 96: skip the loopback radio restore (pairs with setup) */
+	return;
+#endif
 
 	unsigned int c, i;
 

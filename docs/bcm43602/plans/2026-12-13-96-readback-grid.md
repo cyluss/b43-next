@@ -118,6 +118,69 @@ All three arms arrived. So:
 - 96E makes 6 more chip reads equal in all four arms with it. Two of them are first reads: PHY 0x013 and PHY 0x403. With 96E every later fork write of 0x?16e keeps bit 3 (57 of 57). Whether macOS keeps bit 3 in all its later writes is not checked.
 - b4 (96G alone) has 12 fewer equal reads than b0. b6 (96F and 96G) has as many as b0. The cause is not checked. It can be the #82 noise registers.
 
+## Grid 2 (96K, 96H, 96I)
+
+Written before the chip runs. Source: the read-only trace analysis after grid 1 (session scratchpad, not in the repository). 96E is on in every arm of grid 2. 96F and 96G are off.
+
+### Hypotheses
+
+- H9-via-0x2c (0x033): macOS writes RAD 0x?2c in every core after the 0x?49 step. The step has a PHY 0x05a0 write before and after it. The fork never writes 0x?2c. This step sets the 0x033 bit 8 state before the first read.
+- H9-other (0x033): bit 8 comes from a different step. Candidates are the PHY 0x05a1-0x05ae block and PHY 0x0419. 96K does not change bit 8.
+- H6-via-0x24 (0x025): the write-back of RAD 0x?24 in the cal chain restore changes the radio state. Then the second tempsense call does not react.
+- H6-loopback (0x025): the loopback radio setup block (RAD 0x?20-0x?23, 0x?3a, 0x?3d) changes the radio state. This is the alternate H6 branch.
+- H6-other (0x025): a different step in the txcal path, or the missing re-init before the second call, is the cause. 96H and 96I do not change 0x025.
+
+### Arms
+
+- `B43_ARM_96K`: in the afe/lpf stage, a PHY 0x05a0 write before the per-core loop, a RAD 0x?2c write after each core's 0x?49 steps, and a PHY 0x05a0 write after the loop. The masks and the operation kind come from the macOS capture (H9-via-0x2c).
+- `B43_ARM_96H`: in the cal chain restore, skip the RAD 0x?24 write-back only. The other chain range registers are written back as before (H6-via-0x24).
+- `B43_ARM_96I`: skip the loopback radio setup and its restore (H6-loopback).
+
+| arm | 96E | 96K | 96H | 96I | KCFLAGS |
+|---|---|---|---|---|---|
+| c0 | + | - | - | - | `-DB43_ARM_96E` |
+| c1 | + | + | - | - | `-DB43_ARM_96E -DB43_ARM_96K` |
+| c2 | + | - | + | - | `-DB43_ARM_96E -DB43_ARM_96H` |
+| c3 | + | + | + | - | `-DB43_ARM_96E -DB43_ARM_96K -DB43_ARM_96H` |
+| c4 | + | - | - | + | `-DB43_ARM_96E -DB43_ARM_96I` |
+| c5 | + | + | - | + | `-DB43_ARM_96E -DB43_ARM_96K -DB43_ARM_96I` |
+| c6 | + | - | + | + | `-DB43_ARM_96E -DB43_ARM_96H -DB43_ARM_96I` |
+| c7 | + | + | + | + | all four |
+
+`scripts/i96/build_arm.sh c0..c7` sets these flags.
+
+### Predictions per arm
+
+| arm | 0x025 | 0x033 |
+|---|---|---|
+| c0 | different | different |
+| c1 | different | equal (H9-via-0x2c) |
+| c2 | equal (H6-via-0x24) | different |
+| c3 | equal | equal |
+| c4 | equal only if H6-loopback | different |
+| c5 | equal only if H6-loopback | equal |
+| c6 | equal | different |
+| c7 | equal | equal |
+
+"equal" has the same meaning as in grid 1. c0 is the grid 2 baseline. It is expected to give the b1 counts.
+
+### Refutation rules
+
+- H9-via-0x2c is refuted if 0x033 stays different in c1, c3, c5 and c7. H9-other is then the working hypothesis. The next arm is the PHY 0x05a1-0x05ae block or PHY 0x0419.
+- H6-via-0x24 is refuted if 0x025 stays different in c2, c3, c6 and c7.
+- H6-loopback is refuted if 0x025 stays different in c4 and c5.
+- If 0x025 is equal only in c6 or c7, both 96H and 96I are needed (interaction).
+- If 0x025 differs in all eight arms, H6-other holds.
+- 96K writes PHY 0x05a0 before the first 0x033 read. If 0x033 becomes equal in K arms, also compare the PHY 0x05a0 reads. A difference there is reported.
+- A flag that changes a register outside its prediction is reported as an interaction.
+- The void rules of grid 1 apply: link up, full trace, arrival, #82 noise registers, a second run of the best arm.
+
+### Arrival checks (fork trace)
+
+- 96K: RAD 0x002c, 0x022c, 0x042c writes, one per core per call of the afe/lpf stage. Bit 15 set and bit 14 clear in each write. PHY 0x05a0 writes: two per call, the second one with bit 1 clear. In arms without 96K these counts are 0.
+- 96H: RAD 0x0024, 0x0224, 0x0424 writes go down by one per core per cal chain restore call. The 0x?1b and 0x?1c write counts stay the same.
+- 96I: RAD 0x?20-0x?23, 0x?3a and 0x?3d writes from the loopback block are absent. In arms without 96I they are present.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
