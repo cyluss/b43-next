@@ -840,6 +840,32 @@ Arrival. `scripts/i96/arrival10.py` now also counts RAD writes to 0x096b and 0x0
 
 An arm whose counts do not match q0 plus this table did not arrive. Its verdict is void.
 
+## Grid 11 results (2026-12-13)
+
+Builds 14357-14362, chip runs 14363-14367 and 14369 (q0-q5, in that order), checks 14370-14375, arrival 14376 (`check_arrival10.sh`). Run dirs: scratchpad `i96-grid11-order.txt`.
+
+| arm | Y2 | Y3 | Y4 | equal /280 | 0x025 | RAD total | PHY 0x0408 | 0x096b | 0x?3c |
+|---|---|---|---|---|---|---|---|---|---|
+| q0 | - | - | - | 225 | differs (mac #56033) | 416 | 0 | 0 | 0 |
+| q1 | + | - | - | 188 | equal | 416 | 4 | 0 | 0 |
+| q2 | - | + | - | 221 | differs (mac #56033) | 424 | 0 | 5 | 0 |
+| q3 | - | - | + | 222 | differs (mac #56033) | 422 | 0 | 0 | 3 |
+| q4 | + | + | - | 186 | equal | 424 | 4 | 5 | 0 |
+| q5 | + | + | + | 177 | equal | 430 | 4 | 5 | 3 |
+
+- Arrival: every arm matches q0 plus the count table above exactly. Y2, Y3 and Y4 arrived.
+- Void checks pass: q0 repeats p0 (0x025 differs at the same op), q5 repeats p4 (0x025 equal).
+- 0x033 differs first at mac #51518 (mask 0xc000) in all six arms.
+
+Verdicts:
+- H26 holds: Y2 alone (q1) makes 0x025 equal to macOS.
+- H27 is refuted: Y3 arrived (q2) and 0x025 differs.
+- H28 is refuted: Y4 arrived (q3) and 0x025 differs.
+- H29 is refuted: Y2 does not need Y3.
+- The arms with Y2 have about 37 fewer equal reads than q0. Y2 changes other reads too. Which ones is not checked.
+
+Next: split Y2 (phy_ac.c 1136-1151) into its PHY writes and the 1032 us hold, each as one arm.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
