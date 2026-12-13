@@ -10536,21 +10536,84 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 							(u16)~0x03c7, 0x0000);
 #endif
 #ifdef B43_ARM_96Y2B
+					/* closed after the clear below (grid 15) */
+					{
+#if defined(B43_ARM_96G15R)
+					u16 i96g15_408;
+#endif
+#if defined(B43_ARM_96G15K)
+					/*
+					 * grid 15 K: the 8 per-core RF control offsets
+					 * that Y2B moves (plan, "Reads that Y2B moves")
+					 */
+					static const u16 i96g15_rfc[] = {
+						0x0720, 0x0721, 0x0722, 0x0724,
+						0x0727, 0x0729, 0x0736, 0x073c,
+					};
+					u16 i96g15_save[3][ARRAY_SIZE(i96g15_rfc)];
+					unsigned int i96g15_c, i96g15_i;
+					unsigned int i96g15_n =
+						min_t(unsigned int,
+						      dev->phy.ac->num_cores, 3);
+
+					for (i96g15_c = 0; i96g15_c < i96g15_n;
+					     i96g15_c++)
+						for (i96g15_i = 0;
+						     i96g15_i < ARRAY_SIZE(i96g15_rfc);
+						     i96g15_i++)
+							i96g15_save[i96g15_c][i96g15_i] =
+								b43_phy_read(dev,
+									i96g15_rfc[i96g15_i] +
+									i96g15_c * 0x200);
+#endif
+#if defined(B43_ARM_96G15R)
+					/* grid 15 R: keep the value before the pulse */
+					i96g15_408 = b43_phy_read(dev,
+							B43_PHY_AC_RFCTL_CMD);
+#endif
 					/*
 					 * Y2B: init line 1148 arms RFCTL_CMD, line 1151
 					 * clears it again: a set/clear pair, kept
 					 * together
 					 */
+#if defined(B43_ARM_96G15B)
+					/* grid 15 B: bit 0 only, other bits kept */
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x0001, 0x0001);
+#else
 					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
 							(u16)~0x03c7, 0x0001);
+#endif
 #endif
 #ifdef B43_ARM_96Y2C
 					/* Y2C: init line 1150, the 1032 us hold */
 					fsleep(1032);
 #endif
 #ifdef B43_ARM_96Y2B
+#if defined(B43_ARM_96G15R)
+					/* grid 15 R: write back, not clear */
+					b43_phy_write(dev, B43_PHY_AC_RFCTL_CMD,
+						      i96g15_408);
+#elif defined(B43_ARM_96G15B)
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x0001, 0x0000);
+#else
 					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
 							(u16)~0x03c7, 0x0000);
+#endif
+#if defined(B43_ARM_96G15K)
+					/* grid 15 K: write the RF control blocks back */
+					for (i96g15_c = 0; i96g15_c < i96g15_n;
+					     i96g15_c++)
+						for (i96g15_i = 0;
+						     i96g15_i < ARRAY_SIZE(i96g15_rfc);
+						     i96g15_i++)
+							b43_phy_write(dev,
+								i96g15_rfc[i96g15_i] +
+								i96g15_c * 0x200,
+								i96g15_save[i96g15_c][i96g15_i]);
+#endif
+					}
 #endif
 				}
 #endif
@@ -10616,6 +10679,26 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 		}
 #endif
 		b43_phy_ac_tempsense(dev);
+#ifdef B43_ARM_96G15A
+		{
+			/*
+			 * issue 96 grid 15 A: the Y2B pulse (0x0728 read, set,
+			 * clear), once, after this tempsense call instead of
+			 * before it
+			 */
+			static bool i96g15a_done;
+
+			if (!i96g15a_done && dev->phy.ac->num_cores &&
+			    dev->phy.ac->coremask) {
+				i96g15a_done = true;
+				b43_phy_read_log(dev, 0x0728);
+				b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+						(u16)~0x03c7, 0x0001);
+				b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+						(u16)~0x03c7, 0x0000);
+			}
+		}
+#endif
 		b43_mac_enable(dev);
 		b43_phy_ac_temp_recal(dev);
 		b43_phy_ac_temp_throttle(dev);

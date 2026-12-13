@@ -1197,6 +1197,78 @@ Risks: the replay runs before `b43_wireless_core_start()`, so no IRQ or watchdog
 - Run-to-run spread (same ko run again, `scripts/i96/run_grid.sh` validation, ajob 14487): u0 225 (before: 225 grid 13 t0, 221 grid 14), u1 184 (before: 188, 188). RAD 0x025 class did not change. So the equal count moves by about 4 reads between runs (n = 3 per arm). The 1 to 4 read differences of u2, u3 and u5 against u0 are inside this spread. Only the RAD 0x025 class and the larger drops (u4, u1) carry the verdicts above.
 - Next grids run each arm 3 times in one `run_grid.sh` job.
 
+## Grid 15 (plan)
+
+Grid 15 splits the Y2B effect into two questions. Why does Y2B make RAD 0x025 equal? Why does it make the 40 other reads different?
+
+Facts from the fork code:
+- The Y2B pulse runs once (static flag `i96wxy_done`), in the first watchdog turn with tempsense, before `b43_phy_ac_tempsense()` (tempsense call 2). So "first turn only against every turn" is already fixed. Grid 15 does not test it.
+- The Y2B pulse is `maskset(RFCTL_CMD, ~0x03c7, 0x0001)`, then `maskset(RFCTL_CMD, ~0x03c7, 0)`. Init ends with the field 0x03c7 at 0x0002 (`b43_radio_2069_init()` epilogue, line 1211). So after Y2B the field is 0, not the value that init left. The trace value before the pulse is not checked here.
+
+### Arms
+
+All arms are f0 plus the flags below (`build_arm.sh v0`..`v5`). The 96G15 macros are new (`rg -w` found no other use).
+
+| arm | flags | content |
+|---|---|---|
+| v0 | none | baseline, same as u0 |
+| v1 | 96Y2B | wd-body pulse control, same as u1 |
+| v2 | 96Y2B + 96G15R | Y2B, but the clear writes back the full RFCTL_CMD value read before the set |
+| v3 | 96Y2B + 96G15B | Y2B with bit 0 only: set bit 0, clear bit 0, the other bits are kept |
+| v4 | 96Y2B + 96G15K | Y2B, then write back the 8 per-core RF control offsets (0x0720, 0x0721, 0x0722, 0x0724, 0x0727, 0x0729, 0x0736, 0x073c, cores 0-2) read before the set |
+| v5 | 96G15A | the Y2B ops (0x0728 read, set, clear), once, after tempsense call 2 instead of before it |
+
+Each arm runs 3 times in one `run_grid.sh` job. The verdicts use the median equal count.
+
+### Hypotheses
+
+- H36 (end state): the 40 reads differ because Y2B leaves the RFCTL_CMD field 0x03c7 at 0 and not at its value before the pulse. The 0x025 match needs only the bit 0 pulse.
+- H37 (RF control reload): the 40 reads differ because the pulse changes the per-core RF control registers, and the other reads follow from them. The RFCTL_CMD end value is not the cause.
+- H38 (field 0 at tempsense): the RAD 0x025 match needs the field 0x03c7 to be 0 at tempsense call 2, not the pulse edge.
+- H39 (order): the RAD 0x025 match needs the pulse before the call 2 read of 0x025. A pulse after the read does not change that read.
+
+### Predictions per arm
+
+"Recovers" means the median equal count is at least 20 above v1 (half of the 40 reads), and the reads that move back are in the classes of "Reads that Y2B moves".
+
+| arm | H36 | H37 | H38 | H39 |
+|---|---|---|---|---|
+| v0 | about 225, 0x025 differs | same | same | same |
+| v1 | about 186, 0x025 equal | same | same | same |
+| v2 | recovers, 0x025 equal | near v1, 0x025 equal | 0x025 differs | - |
+| v3 | recovers, 0x025 equal | near v1, 0x025 equal | 0x025 differs | - |
+| v4 | near v1 (within 8) | recovers, the 24 per-core reads equal | 0x025 equal | - |
+| v5 | - | - | - | 0x025 differs at call 2 |
+
+### Refutation rules
+
+- Void: v0 is not 225 +/- 5 with 0x025 different, or v1 is not 186 +/- 5 with 0x025 equal. An arm without arrival is void.
+- H36 is refuted if v2 and v3 arrived and neither recovers.
+- H37 is refuted if v4 arrived and does not recover, or the 24 per-core RF control reads stay different in v4.
+- H38 is refuted if v2 or v3 arrived and 0x025 is equal.
+- H39 is refuted if v5 arrived and 0x025 is equal at the call 2 read.
+- If v2 recovers but v3 does not, the cause is in the bits 0x03c6 during the set (v3 keeps them). Then the next grid splits those bits.
+- A difference of 4 or fewer equal reads between arms is spread and decides nothing (Grid 14 results).
+
+### Arrival checks (fork trace)
+
+`scripts/i96/arrival10.py` now also prints PHY writes to the 8 per-core RF control offsets (one total over cores 0-2 per offset, lines `PHY 0x0720 all cores writes` and so on) and a post region from the window end to the 4th RAD 0x025 read (lines that start with `post `). A maskset counts as one write. Extra writes against v0, from the code:
+
+| counter | v1 | v2 | v3 | v4 | v5 |
+|---|---|---|---|---|---|
+| window PHY 0x0408 | +2 | +2 | +2 | +2 | +0 |
+| window PHY 0x0720 ... 0x073c all cores, each offset | +0 | +0 | +0 | +1 per core (+3 on a 3-core chip) | +0 |
+| post PHY 0x0408 | +0 | +0 | +0 | +0 | +2 |
+| window RAD writes total | +0 | +0 | +0 | +0 | +0 |
+
+- The window PHY 0x0720 line also counts core 0 of the per-core offset. In v4 it must be +1 and the all-cores 0x0720 line +3.
+- v2 and v3 have the same counts as v1. Their difference is in the written value, and values are not printed. Arrival for v2 and v3 is the count, and the code review that the build used the 96G15 flag (the build log `KCFLAGS` line). This is a limit: the count cannot tell v1, v2 and v3 apart.
+- v5: the post region must exist (a 4th RAD 0x025 read or the trace end). The window count for PHY 0x0408 must equal v0.
+
+Risks: v4 writes 24 PHY registers, which can change more reads than the 24 it targets. The v2 and v3 reads of RFCTL_CMD and the v4 reads of the per-core offsets add fork reads that macOS has not. The compare uses invariant reads, so these extra reads are expected not to shift the classes (not checked). The macOS RFCTL_CMD value at the same place is not read, so H36 rests on the fork's init end value only.
+
+Results are not claimed here.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
