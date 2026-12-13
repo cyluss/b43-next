@@ -1269,6 +1269,36 @@ Risks: v4 writes 24 PHY registers, which can change more reads than the 24 it ta
 
 Results are not claimed here.
 
+## Grid 15 results (2026-12-13)
+
+Builds 14488-14493 (v0-v5). One hw job 14494 ran each arm 3 times: round a v0..v5, round b v5..v0, round c v0..v5. The job wrote `summary.tsv` and `arrival10.txt`.
+
+| arm | equal of 280 (a / b / c) | RAD 0x025 |
+|---|---|---|
+| v0 | 225 / 225 / 225 | different |
+| v1 | 188 / 188 / 188 | equal |
+| v2 | 221 / 225 / 225 | equal |
+| v3 | 213 / 221 / 225 | equal |
+| v4 | 184 / 188 / 188 | equal |
+| v5 | 224 / 224 / 224 | different |
+
+Arrival (`arrival10.txt`, 18 run dirs):
+
+- v1-v4: window PHY 0x0408 writes 2 in all 12 runs. v0: 0 in all 3.
+- v4: each per-core RF control offset has 1 more window write than v1-v3 in all 3 runs.
+- v5: window PHY 0x0408 writes 0 and post PHY 0x0408 writes 0 in all 3 runs. The pulse did not arrive. v5 is invalid.
+
+Verdicts:
+
+- H36 holds. v2 and v3 arrived, keep 0x025 equal, and recover to the v0 count. v1 loses about 37.
+- H37 is refuted. v4 arrived and stays at the v1 count.
+- H38 is refuted. v2 and v3 arrived and 0x025 is equal.
+- H39 is not judged. v5 did not arrive.
+
+Open: v3a (213) is below the other v2 and v3 runs by more than the run-to-run spread of 4 seen in job 14487. The cause is not known. Why the v5 code did not write PHY 0x0408 is not known. The per-address queue job 14497 (`scripts/i96/addr_queues.py`) looks at it.
+
+Second macOS capture (job 14496, `compare_mac_captures.sh`): `/home/kang/qemu-macos/vfio-trace-093541.log` is a separate attach (10 phases, write values differ in all 8 compared phases). All 280 invariant reads are fixed across the two captures, RAD 0x025 and RAD 0x033 included. The self-compare (job 14495) gave 280 fixed. So the 0x025 target holds in two macOS captures (n=2).
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
