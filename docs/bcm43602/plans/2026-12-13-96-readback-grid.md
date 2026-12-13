@@ -437,6 +437,21 @@ Op patterns put tempsense call 2 in the watchdog, `b43_phy_ac_wd_body()`: a coun
 - H12-none: then the next arm is the PLL block before call 2.
 - Arrival: g1 has 4 more PHY 0x0001 and 8 more PHY 0x019e writes than f0, all after the call 1 restore of RAD 0x0025 and before the call 2 save read. Otherwise g1 is void.
 
+## Grid 6 results (2026-12-13)
+
+Build 14232 (g1), chip runs 14233 (f0 again, run dir 150854) and 14234 (g1, 150954), checks 14235-14236, arrival 14237.
+
+| arm | chip reads equal /280 | 0x025 at mac #56033 | PHY 0x0001 / 0x019e writes after first 0x033 read | call 1 restore / call 2 RMW read (fork op) |
+|---|---|---|---|---|
+| f0 | 225 | different | 80 / 2325 | #23471 / #44214 |
+| g1 (96R) | 221 | different | 84 / 2333 | #23479 / #44580 |
+
+- 96R arrived: 4 more PHY 0x0001 and 8 more PHY 0x019e writes.
+- Placement: call 1 restore moves by 8 ops only, and call 2 RMW read moves by 366 ops. So the pulses fall between the two calls (inference from op order).
+- 0x025 bits 8-7 still differ at call 2. H12 is refuted: the reset pulses before call 2 do not make the chip react.
+- Equal chip reads drop from 225 to 221. 96R is not a fix candidate.
+- Next: H12-none branch. The other step in the macOS re-init between the calls is the RAD 0x8xx PLL block with power-on (grid 4 analysis, mac #47996-#51580).
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
