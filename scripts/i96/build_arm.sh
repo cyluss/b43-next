@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #96: build one arm of the 2^3 grid. Usage: build_arm.sh b0..b7, c0..c7, d0..d7 or e0..e3
+# #96: build one arm of the 2^3 grid. Usage: build_arm.sh b0..b7, c0..c7, d0..d7, e0..e3, f0, f1, g1 or h0..h3
 set -euo pipefail
 case "$1" in
   b0) F="" ;;
@@ -38,6 +38,11 @@ case "$1" in
   f1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96Q" ;;
   # grid 6: f0 plus the pulses once before watchdog tempsense call 2 (96R)
   g1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96R" ;;
+  # grid 7: f0 plus radio init replay (96S) and PLL replay (96T) before call 2
+  h0) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O" ;;
+  h1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96S" ;;
+  h2) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96T" ;;
+  h3) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96S -DB43_ARM_96T" ;;
   *) echo "unknown arm $1" >&2; exit 2 ;;
 esac
 HERE=$(cd "$(dirname "$0")" && pwd)

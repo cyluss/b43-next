@@ -452,6 +452,39 @@ Build 14232 (g1), chip runs 14233 (f0 again, run dir 150854) and 14234 (g1, 1509
 - Equal chip reads drop from 225 to 221. 96R is not a fix candidate.
 - Next: H12-none branch. The other step in the macOS re-init between the calls is the RAD 0x8xx PLL block with power-on (grid 4 analysis, mac #47996-#51580).
 
+## Grid 7 (96S, 96T)
+
+Between the calls, macOS does a core reset, a radio init, and a PLL program again. The fork does none of these before call 2.
+
+Both arms sit in `b43_phy_ac_wd_body()`, after `b43_mac_suspend()` and before the tempsense. A function-static flag runs each arm once. With both arms on, 96S runs first.
+
+- 96S: radio init, power-on, RC cal, and AFE/LPF stage, as in `b43_phy_ac_op_software_rfkill()`.
+- 96T: radio channel setup for `dev->phy.ac->cal_freq`, as in `b43_phy_ac_op_switch_channel()`. If the table has no entry, 96T does nothing.
+
+| arm | flags |
+|---|---|
+| h0 (= f0) | 96E 96L 96M 96N 96O |
+| h1 | h0 + 96S |
+| h2 | h0 + 96T |
+| h3 | h0 + 96S + 96T |
+
+- H13: the radio init restores the tempsense block. Refuted if 96S arrives in h1 and h3 and RAD 0x?25 bits 8-7 still differ.
+- H14: the PLL program restores the tempsense block. Refuted if 96T arrives in h2 and h3 and the bits still differ.
+- H13/H14-none: all four arms differ. Then the next arm is the core reset (WRAP 0x0800) and the PMU block.
+
+Predictions for the winning arm:
+- RAD 0x?25 bits 8-7 are set at mac #56033.
+- At call 2, RAD 0x?0e bit 0 reads clr and RAD 0x?24 bit 9 reads set, as at call 1.
+- If only h3 changes, the cause is the two steps together.
+
+Arrival (`scripts/i96/arrival7.py`). The window starts at the 2nd RAD write to 0x025 (call 1 restore). It ends at the 3rd RAD read of 0x025 (call 2 save read).
+- 96S: 3 more writes each to RAD 0x?3c, 0x?16e and 0x?0b than h0.
+- 96T: 41 more RAD writes to 0x8xx than h0. In h3, count only the PLL addresses 0x892-0x89c and 0x8c4-0x8e8. The init writes other 0x8xx addresses.
+- h0-like baseline (g1 run 150954, window #23479-#44567): 0x?3c 0, 0x?16e 2, 0x?0b 2, 0x8xx 0, PLL-only 0.
+- If an arm does not arrive in the window, that arm is void.
+
+Risk: the tune or the link can fail after call 2. The run reads only the init order, so this is acceptable for this experiment. A link loss after call 2 is reported, not void.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

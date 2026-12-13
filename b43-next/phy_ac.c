@@ -10370,6 +10370,39 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 			}
 		}
 #endif
+#ifdef B43_ARM_96S
+		{
+			/* issue 96: radio init replay as in op_software_rfkill, once */
+			static bool i96s_done;
+
+			if (!i96s_done && dev->phy.ac->num_cores &&
+			    dev->phy.ac->coremask) {
+				i96s_done = true;
+				b43_radio_2069_init(dev);
+				b43_radio_2069_pwron(dev);
+				b43_radio_2069_rccal(dev);
+				b43_radio_2069_afe_lpf_stage(dev,
+					dev->dev->chip_id == 0xaa52 ?
+					(modparam_bcm43602_afe728 & 0x3800) :
+					0x0800);
+			}
+		}
+#endif
+#ifdef B43_ARM_96T
+		{
+			/* issue 96: PLL channel setup replay at cal_freq, once */
+			static bool i96t_done;
+			const struct b43_phy_ac_channeltab_e_radio2069 *i96t_e;
+
+			if (!i96t_done) {
+				i96t_done = true;
+				i96t_e = b43_phy_ac_get_channeltab_e_r2069(dev,
+						dev->phy.ac->cal_freq);
+				if (i96t_e)
+					b43_radio_2069_channel_setup(dev, i96t_e);
+			}
+		}
+#endif
 		b43_phy_ac_tempsense(dev);
 		b43_mac_enable(dev);
 		b43_phy_ac_temp_recal(dev);
