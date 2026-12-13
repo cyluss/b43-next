@@ -48,4 +48,12 @@ cycle). w1814 is first, so a hang shows before any guest boot. The cleanup in th
 
 ## Result
 
-(empty: to fill after the run)
+Runs on mbp, kernel rebuilt by ajob 14464 (config same as 13873).
+
+- w1814 (ajob 14477, `/home/kang/hwrun/i101-vfio-1213-1837`): "i101 writable" for the write and for the restore. No hang, card back on `bcma-pci-bridge`.
+- control and m1814 (ajob 14480, `/home/kang/hwrun/i101-vfio-1213-1839`): both guests booted. Host read-back before the m1814 boot matched, and the restore after it matched.
+- Arrival: in both traces the first wl.ko 0x2120 = 0x1814 write is followed by the 0x2124 read. The control read has the original top byte, and m1814 read has the macOS top byte. Both consoles show the config 0x70 write. So both arms are valid.
+- wl.ko then writes the read value back to 0x2124 in both arms (read-modify-write of the same value).
+- Both arms end at the same place: the same stack from `si_setcore` in `wlc_bmac_attach`, then `insmod exit 0` and no interface.
+
+Verdict: H11 refuted, H12 holds. The 0x1814 top byte does not decide where R8000 wl.ko stops. Not checked: the other bytes of 0x1814 and the trace tail access by access (only the console stage was compared).
