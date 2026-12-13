@@ -866,6 +866,73 @@ Verdicts:
 
 Next: split Y2 (phy_ac.c 1136-1151) into its PHY writes and the 1032 us hold, each as one arm.
 
+## Grid 12 (split of Y2)
+
+Grid 12 splits `B43_ARM_96Y2` into three defines in the same block of `b43_phy_ac_wd_body()`. The statements keep init's order. `-DB43_ARM_96Y2` and `-DB43_ARM_96Y` still turn on all three. Every sub-group also does the 0x0728 read of Y1 (1129).
+
+| define | group | statements (`b43-next/phy_ac.c` init) |
+|---|---|---|
+| `B43_ARM_96Y2A` | static PHY writes | 1136 PHY 0x0415, 1137 0x040e, 1138 0x040c, 1139 maskset RFCTL_CMD (0x0408) to 0, 1140 0x0417, 1141 0x0416, 1143 0x0728 from the 1129 read, 1144 read 0x0720, 1145 write 0x0720, 1146 maskset RFCTL_CMD to 0 |
+| `B43_ARM_96Y2B` | RFCTL_CMD arm pair | 1148 maskset RFCTL_CMD bits to 0x0001, 1151 maskset back to 0. This is a set/clear pair, so it stays in one group |
+| `B43_ARM_96Y2C` | hold | 1150: `fsleep(1032)` only, no register access |
+
+0x0728 is written from the read in Y2A, so the read and the write stay in Y2A. The 0x0720 read and write are one read-modify-write pair in Y2A. In arms with Y2B and Y2C, the hold runs between the arm and the clear, as in init.
+
+| arm | Y2A | Y2B | Y2C |
+|---|---|---|---|
+| r0 (= f0, = q0) | - | - | - |
+| r1 | + | - | - |
+| r2 | - | + | - |
+| r3 | - | - | + |
+| r4 | - | + | + |
+| r5 (= 96Y2, = q1) | + | + | + |
+
+The limit is 6 arms, so only one pair has an arm. r4 (armed hold) is the pair that init runs as one unit.
+
+Hypotheses:
+- H30: the static PHY writes Y2A alone make RAD 0x025 equal.
+- H31: the RFCTL_CMD arm/clear pulse Y2B alone (no hold) makes RAD 0x025 equal.
+- H32: the 1032 us delay Y2C alone makes RAD 0x025 equal (time, not a write).
+- H33: the armed hold (Y2B with Y2C) is needed, and neither part alone is enough.
+
+Predictions for RAD 0x025 at tempsense call 2:
+
+| arm | H30 | H31 | H32 | H33 |
+|---|---|---|---|---|
+| r0 | differs | differs | differs | differs |
+| r1 | equal | differs | differs | differs |
+| r2 | differs | equal | differs | differs |
+| r3 | differs | differs | equal | differs |
+| r4 | differs | equal | equal | equal |
+| r5 | equal | equal | equal | equal |
+
+Refutation:
+- H30 is refuted if r1 arrives and differs, or r2, r3 or r4 is equal.
+- H31 is refuted if r2 arrives and differs, or r1 or r3 is equal.
+- H32 is refuted if r3 differs, or r1 or r2 is equal. A differing r3 refutes H32 only if r4 or r5 shows that the delay ran (see the arrival limit below).
+- H33 is refuted if r1, r2 or r3 is equal, or r4 arrives and differs.
+- If r5 is equal and r1-r4 all differ, the effect needs Y2A with Y2B or Y2C. Then the next grid crosses Y2A with them.
+
+Void check: r0 must repeat q0 (0x025 differs at mac #56033). r5 must repeat q1 (0x025 equal). If either fails, the grid is void.
+
+Arrival. `scripts/i96/arrival10.py` now also counts PHY writes to 0x0415, 0x040e, 0x0416 and 0x0720. A maskset counts as one write. Extra writes per arm against r0, from the code:
+
+| counter | r1 | r2 | r3 | r4 | r5 |
+|---|---|---|---|---|---|
+| PHY 0x0408 | 2 | 2 | 0 | 2 | 4 |
+| PHY 0x040c | 1 | 0 | 0 | 0 | 1 |
+| PHY 0x0417 | 1 | 0 | 0 | 0 | 1 |
+| PHY 0x0728 | 1 | 0 | 0 | 0 | 1 |
+| PHY 0x0415 | 1 | 0 | 0 | 0 | 1 |
+| PHY 0x040e | 1 | 0 | 0 | 0 | 1 |
+| PHY 0x0416 | 1 | 0 | 0 | 0 | 1 |
+| PHY 0x0720 | 1 | 0 | 0 | 0 | 1 |
+| RAD writes total | 0 | 0 | 0 | 0 | 0 |
+
+An arm whose counts do not match r0 plus this table did not arrive. Its verdict is void.
+
+Limit: r3 (delay only) has no extra writes. Its arrival check is "no extra writes" against r0. This check cannot confirm that the delay ran. The trace has no timestamp per op that this tool reads. So a differing r3 alone does not refute H32 with arrival. Record this limit with the r3 verdict.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

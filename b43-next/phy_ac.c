@@ -10468,8 +10468,26 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 #define B43_ARM_96Y4
 #endif
 #endif
+#ifdef B43_ARM_96Y2
+		/* issue 96 grid 12: 96Y2 is all three sub-groups Y2A-Y2C */
+#ifndef B43_ARM_96Y2A
+#define B43_ARM_96Y2A
+#endif
+#ifndef B43_ARM_96Y2B
+#define B43_ARM_96Y2B
+#endif
+#ifndef B43_ARM_96Y2C
+#define B43_ARM_96Y2C
+#endif
+#endif
+#if defined(B43_ARM_96Y2A) || defined(B43_ARM_96Y2B) || \
+	defined(B43_ARM_96Y2C)
+#ifndef B43_ARM_96Y2_ANY
+#define B43_ARM_96Y2_ANY
+#endif
+#endif
 #if defined(B43_ARM_96W) || defined(B43_ARM_96X) || \
-	defined(B43_ARM_96Y1) || defined(B43_ARM_96Y2) || \
+	defined(B43_ARM_96Y1) || defined(B43_ARM_96Y2_ANY) || \
 	defined(B43_ARM_96Y3) || defined(B43_ARM_96Y4)
 		{
 			/*
@@ -10489,7 +10507,7 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 				i96wxy_done = true;
 				(void)i96_core;
 				(void)i96_stride;
-#if defined(B43_ARM_96Y1) || defined(B43_ARM_96Y2)
+#if defined(B43_ARM_96Y1) || defined(B43_ARM_96Y2_ANY)
 				{
 					u16 i96y_728;
 
@@ -10499,8 +10517,11 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 					 */
 					i96y_728 = b43_phy_read_log(dev, 0x0728);
 					(void)i96y_728;
-#ifdef B43_ARM_96Y2
-					/* Y2: init lines 1136-1151 */
+#ifdef B43_ARM_96Y2A
+					/*
+					 * Y2A: init lines 1136-1146, the static PHY
+					 * writes (0x0728 uses the read above)
+					 */
 					b43_phy_write(dev, 0x0415, 0x0000);
 					b43_phy_write(dev, 0x040e, 0x0000);
 					b43_phy_write(dev, 0x040c, 0x2000);
@@ -10513,9 +10534,21 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 					b43_phy_write(dev, 0x0720, 0x03ff);
 					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
 							(u16)~0x03c7, 0x0000);
+#endif
+#ifdef B43_ARM_96Y2B
+					/*
+					 * Y2B: init line 1148 arms RFCTL_CMD, line 1151
+					 * clears it again: a set/clear pair, kept
+					 * together
+					 */
 					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
 							(u16)~0x03c7, 0x0001);
+#endif
+#ifdef B43_ARM_96Y2C
+					/* Y2C: init line 1150, the 1032 us hold */
 					fsleep(1032);
+#endif
+#ifdef B43_ARM_96Y2B
 					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
 							(u16)~0x03c7, 0x0000);
 #endif
