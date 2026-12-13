@@ -20,11 +20,27 @@ LIST=${LIST% }
 F=$(printf -- '-DB43_ARM_%s ' $LIST)
 F=${F% }
 # The source commit is part of the id (user 2026-12-14: "소스커밋도 넣기").
-# A tree with changes outside a commit has no commit to name, so it fails.
-COMMIT=$(git rev-parse HEAD) || { echo "no git commit in the source tree" >&2; exit 2; }
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-  echo "source tree has uncommitted changes; commit them first" >&2
-  exit 2
+# An ajob source copy has no .git. Submit with
+#   --src-ref SHA ... -- env SRC_COMMIT=SHA bash scripts/i96/build_flags.sh ...
+# --src-ref stages a clean tree of that commit, so the tree is that commit.
+# In a git checkout the commit comes from git, and a dirty tree fails.
+if [ -d .git ] || [ -f .git ]; then
+  COMMIT=$(git rev-parse HEAD)
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "source tree has uncommitted changes; commit them first" >&2
+    exit 2
+  fi
+  if [ -n "${SRC_COMMIT:-}" ] && [ "$SRC_COMMIT" != "$COMMIT" ]; then
+    echo "SRC_COMMIT $SRC_COMMIT is not HEAD $COMMIT" >&2
+    exit 2
+  fi
+else
+  COMMIT=${SRC_COMMIT:-}
+  case "$COMMIT" in
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
+    *) echo "no .git: set SRC_COMMIT to the --src-ref commit (full sha)" >&2; exit 2 ;;
+  esac
+  [ ${#COMMIT} -eq 40 ] || { echo "SRC_COMMIT must be a full 40-digit sha" >&2; exit 2; }
 fi
 ID=$(printf '%s %s' "$COMMIT" "$LIST" | sha256sum | cut -c1-10)
 OUT=${AJOB_OUT_DIR:-.}
