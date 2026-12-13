@@ -216,6 +216,75 @@ All three arms arrived. So:
 - Main effects on equal chip reads, against c0: 96K +4, 96I +4, 96H -8. The effects are not additive (c3 213, c7 205). Which reads change is not checked.
 - The remaining explanation from the trace analysis: macOS does a full re-init (two PHY 0x0001 pulses, PHY 0x0419, the PHY 0x05a1-0x05ae block) before its first 0x033 read and before its second tempsense call. The fork does not.
 
+## Grid 3 (96L, 96M, 96N)
+
+Written before the chip runs. Source: the read-only trace analysis after grid 1 and the grid 2 results. 96E is on in every arm of grid 3. 96F, 96G, 96H, 96I and 96K are off.
+
+### Hypotheses
+
+- H10 (0x033): macOS does a PHY re-init before its first 0x033 read. The fork does not. One or more of three re-init steps sets the 0x033 bit 8 state:
+  - H10-L: the PHY 0x05a1-0x05ae and 0x05c1-0x05ca block (rev >= 2 layout).
+  - H10-M: the two PHY 0x0001 reset pulses inside the forced clock and the PHY 0x019e gate.
+  - H10-N: the PHY 0x0419 write.
+- H10-none (0x033): none of the three steps changes bit 8. The cause is a different re-init step (for example the PHY table loads or the radio PLL block).
+- H6-reinit (0x025): the same re-init steps also set the state that the second tempsense call reads. The arms run only before the first 0x033 read, so this is a weak test of H6.
+
+### Arms
+
+- `B43_ARM_96L`: in the rev >= 2 branch of the pdet-on-reset step, the 0x05a1-0x05ae and 0x05c1-0x05ca writes in the macOS order. Where macOS reads and writes back the same value, the arm does the same.
+- `B43_ARM_96M`: in the pre-init frontend step, two reset pulses on PHY 0x0001 bit 14. Each pulse is inside the forced clock and the PHY 0x019e gate (bits 1 and 0), as macOS does it.
+- `B43_ARM_96N`: in the pre-init frontend step, a read and write-back of PHY 0x0419, as macOS does it.
+
+All three arms run before the per-core 0x033 loop in the pre-init frontend step. So each arm runs before the first fork 0x033 read. The macOS order is L, then M, then N. The arms keep this order.
+
+| arm | 96E | 96L | 96M | 96N | KCFLAGS |
+|---|---|---|---|---|---|
+| d0 | + | - | - | - | `-DB43_ARM_96E` |
+| d1 | + | + | - | - | `-DB43_ARM_96E -DB43_ARM_96L` |
+| d2 | + | - | + | - | `-DB43_ARM_96E -DB43_ARM_96M` |
+| d3 | + | + | + | - | `-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M` |
+| d4 | + | - | - | + | `-DB43_ARM_96E -DB43_ARM_96N` |
+| d5 | + | + | - | + | `-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96N` |
+| d6 | + | - | + | + | `-DB43_ARM_96E -DB43_ARM_96M -DB43_ARM_96N` |
+| d7 | + | + | + | + | all four |
+
+`scripts/i96/build_arm.sh d0..d7` sets these flags.
+
+### Predictions per arm
+
+| arm | 0x033 | 0x025 |
+|---|---|---|
+| d0 | different | different |
+| d1 | equal only if H10-L | different |
+| d2 | equal only if H10-M | different |
+| d3 | equal if H10-L or H10-M | different |
+| d4 | equal only if H10-N | different |
+| d5 | equal if H10-L or H10-N | different |
+| d6 | equal if H10-M or H10-N | different |
+| d7 | equal unless H10-none | different unless H6-reinit |
+
+"equal" has the same meaning as in grid 1. d0 is the grid 3 baseline. It is expected to give the c0 counts.
+
+### Refutation rules
+
+- H10-L is refuted if 0x033 stays different in d1, d3, d5 and d7.
+- H10-M is refuted if 0x033 stays different in d2, d3, d6 and d7.
+- H10-N is refuted if 0x033 stays different in d4, d5, d6 and d7.
+- If 0x033 is equal only in arms with two of the flags, the two steps are needed together (interaction).
+- If 0x033 differs in all eight arms, H10-none holds. The next arm is the PHY table loads or the radio PLL block before the first 0x033 read.
+- H6-reinit is refuted for these steps if 0x025 differs in all eight arms. This does not refute a re-init before the second tempsense call.
+- A flag that changes a register outside its prediction is reported as an interaction.
+- The void rules of grid 1 apply: link up, full trace, arrival, #82 noise registers, a second run of the best arm.
+
+### Arrival checks (fork trace)
+
+In c0 (grid 2) the fork writes none of PHY 0x05a1-0x05ae, 0x05c1-0x05ca and 0x0419 in the whole run. It writes PHY 0x0001 first after its first 0x033 read.
+
+- 96L: 28 PHY writes per call of the pdet-on-reset step: 0x05a1 x2, 0x05a2-0x05a9 x1 each, 0x05c6-0x05c9 x1 each, 0x05ca x2, 0x05ab x8, 0x05c1 x1, 0x05ac x1, 0x05ad x1, 0x05ae x1. The first set comes before the first 0x033 read. The step has two call sites. The run count is 28 times the number of calls of the step. In arms without 96L these counts are 0.
+- 96M: 4 PHY 0x0001 writes and 8 PHY 0x019e writes before the first 0x033 read. Each 0x0001 pair sets bit 14 and then clears it. In arms without 96M there is no PHY 0x0001 write before the first 0x033 read.
+- 96N: one PHY 0x0419 write before the first 0x033 read, and none in the rest of the run. In arms without 96N the count is 0.
+- For each arm, the arm's first writes come before the first 0x033 read. If an arm's write comes after the first 0x033 read, the arm is void.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

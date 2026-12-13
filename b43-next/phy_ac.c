@@ -4283,6 +4283,42 @@ static void b43_phy_ac_set_pdet_on_reset(struct b43_wldev *dev, bool full)
 	} else {
 		b43dbg(dev->wl, "AC-PHY rev %u: 0x0550 ACI-detector block skipped\n",
 		       dev->phy.rev);
+#ifdef B43_ARM_96L
+		/*
+		 * issue 96: the rev >= 2 block at 0x05a1-0x05ae and 0x05c1-0x05ca,
+		 * in the order and with the writes of the macOS capture (28
+		 * writes). Where macOS reads and writes back the same value, the
+		 * mask is not visible, so the read value is written back as is.
+		 */
+		b43_phy_set(dev, 0x05a1, 0x0004);
+		b43_phy_set(dev, 0x05a1, 0x0040);
+		b43_phy_write(dev, 0x05a2, 0x0000);
+		b43_phy_write(dev, 0x05a3, 0x0000);
+		b43_phy_write(dev, 0x05a4, 0x0bb8);
+		b43_phy_write(dev, 0x05a5, 0x0bb8);
+		b43_phy_write(dev, 0x05a6, 0x03e8);
+		b43_phy_write(dev, 0x05a7, 0x03e8);
+		b43_phy_write(dev, 0x05c6, 0x0bb8);
+		b43_phy_write(dev, 0x05c7, 0x0bb8);
+		b43_phy_write(dev, 0x05c8, 0x03e8);
+		b43_phy_write(dev, 0x05c9, 0x03e8);
+		b43_phy_write(dev, 0x05a8, 0xe848);
+		b43_phy_write(dev, 0x05a9, 0x0001);
+		b43_phy_maskset(dev, 0x05ca, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ca, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
+		b43_phy_set(dev, 0x05c1, 0x0004);
+		b43_phy_set(dev, 0x05ab, 0x4000);
+		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
+		b43_phy_set(dev, 0x05ab, 0x0200);
+		b43_phy_set(dev, 0x05ab, 0x0004);
+		b43_phy_maskset(dev, 0x05ac, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ad, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
+		b43_phy_set(dev, 0x05ae, 0x001e);
+#endif
 	}
 	if (!full)
 		return;
@@ -7134,6 +7170,39 @@ static void b43_phy_ac_pre_init_frontend(struct b43_wldev *dev)
 	unsigned int core, num_cores = dev->phy.ac->num_cores;
 
 	b43_phy_ac_set_pdet_on_reset(dev, false);
+
+#ifdef B43_ARM_96M
+	/*
+	 * issue 96: the two PHY 0x0001 reset pulses of the macOS capture, each
+	 * inside the forced clock and the 0x019e gate (bit 1 set, then bit 0;
+	 * cleared in reverse order). 2 PHY 0x0001 writes and 4 PHY 0x019e
+	 * writes per pulse.
+	 */
+	{
+		unsigned int pulse;
+
+		for (pulse = 0; pulse < 2; pulse++) {
+			b43_phy_ac_force_clock(dev, true);
+			b43_phy_set(dev, 0x019e, 0x0002);
+			b43_phy_set(dev, 0x019e, 0x0001);
+			b43_phy_set(dev, 0x0001, 0x4000);
+			udelay(1);
+			b43_phy_mask(dev, 0x0001, (u16)~0x4000);
+			b43_phy_mask(dev, 0x019e, (u16)~0x0001);
+			b43_phy_mask(dev, 0x019e, (u16)~0x0002);
+			b43_phy_ac_force_clock(dev, false);
+			udelay(2);
+		}
+	}
+#endif
+
+#ifdef B43_ARM_96N
+	/*
+	 * issue 96: the PHY 0x0419 write of the macOS capture. macOS writes
+	 * back the value it reads, so the mask is not visible.
+	 */
+	b43_phy_maskset(dev, 0x0419, 0xffff, 0);
+#endif
 
 #ifdef B43_ARM_96F
 	/* macOS capture, issue 96: PHY 0x05a0 bit 0 clear before 0x033 */
