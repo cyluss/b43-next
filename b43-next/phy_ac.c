@@ -10415,6 +10415,44 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 			}
 		}
 #endif
+#if defined(B43_ARM_96U) || defined(B43_ARM_96V)
+		{
+			/*
+			 * issue 96 grid 9: replay the radio init epilogue, once.
+			 * 96V is the pulse (phy_ac.c b43_radio_2069_init lines
+			 * 1205-1210), 96U the end state (lines 1211-1214).
+			 * V runs before U, as in init.
+			 */
+			static bool i96uv_done;
+
+			if (!i96uv_done && dev->phy.ac->num_cores &&
+			    dev->phy.ac->coremask) {
+				i96uv_done = true;
+#ifdef B43_ARM_96V
+				b43_radio_mask(dev, 0x040c, (u16)~0x0010);
+				b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+						(u16)~0x03c7, 0x0006);
+				fsleep(100);
+				b43_radio_set(dev, 0x040c, 0x0010);
+				b43_phy_write(dev, 0x0417, 0x000d);
+				fsleep(100);
+#endif
+#ifdef B43_ARM_96U
+				{
+					u16 i96u_728;
+
+					/* init reads 0x0728 at its start */
+					i96u_728 = b43_phy_read_log(dev, 0x0728);
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x03c7, 0x0002);
+					b43_phy_write(dev, 0x0728, i96u_728 | 0x0180);
+					b43_phy_write(dev, 0x0417, 0x0004);
+					b43_phy_write(dev, 0x0728, i96u_728 & 0xfeff);
+				}
+#endif
+			}
+		}
+#endif
 #ifdef B43_ARM_96T
 		{
 			/* issue 96: PLL channel setup replay at cal_freq, once */

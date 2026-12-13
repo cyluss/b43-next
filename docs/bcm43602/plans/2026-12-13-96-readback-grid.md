@@ -608,6 +608,58 @@ Verdicts:
 
 Next: find which part of `b43_radio_2069_init()` sets RAD 0x025 bits 7-8 for call 2, and where macOS runs that init between the calls.
 
+## Grid 9 (init end state vs pulse)
+
+`b43_radio_2069_init()` never writes RAD 0x?25. Grid 9 replays two parts of its epilogue once, at the 96S place in `b43_phy_ac_wd_body()`, with the same once-only flag style and guard. The replays copy the statements. They do not call init.
+
+| define | part | statements (`b43-next/phy_ac.c`) |
+|---|---|---|
+| `B43_ARM_96V` | pulse | 1205-1210: clear RAD 0x40c bit 4, PHY 0x0408 field 0x03c7 = 0x0006, 100 us, set RAD 0x40c bit 4, PHY 0x0417 = 0x000d, 100 us |
+| `B43_ARM_96U` | end state | 1211-1214: PHY 0x0408 field 0x03c7 = 0x0002, PHY 0x0728 = saved \| 0x0180, PHY 0x0417 = 0x0004, PHY 0x0728 = saved & 0xfeff |
+
+The bit 4 writes of 0x40c are radio writes, not PHY writes. U reads PHY 0x0728 first, because init reads it at its start. When both run, V runs first, as in init.
+
+| arm | 96U | 96V |
+|---|---|---|
+| m0 (= f0) | - | - |
+| m1 | + | - |
+| m2 | - | + |
+| m3 | + | + |
+
+Hypotheses:
+- H18: the end state U alone makes RAD 0x025 equal.
+- H19: the pulse V alone makes RAD 0x025 equal.
+- H20: U and V are both needed.
+- H21: neither is enough. The per-core loop or the inittab upload in init matters.
+
+Predictions for RAD 0x025 at tempsense call 2:
+
+| arm | H18 | H19 | H20 | H21 |
+|---|---|---|---|---|
+| m0 | differs | differs | differs | differs |
+| m1 | equal | differs | differs | differs |
+| m2 | differs | equal | differs | differs |
+| m3 | equal | equal | equal | differs |
+
+Refutation:
+- H18 is refuted if m1 arrives and differs, or m2 is equal.
+- H19 is refuted if m2 arrives and differs, or m1 is equal.
+- H20 is refuted if m1 or m2 is equal, or m3 arrives and differs.
+- H21 is refuted if any arm that arrives is equal.
+- m0 must repeat k0 (differs). If not, the grid is void.
+
+Arrival. `scripts/i96/arrival7.py` counts RAD writes only, so it cannot see U or V. `scripts/i96/arrival9.py` (run by `check_arrival9.sh RUN_DIR ...`) uses the same window. It counts PHY writes to 0x0408, 0x040c, 0x0417, 0x0728, and RAD writes to 0x40c. Extra writes per arm against m0, from the code:
+
+| counter | U adds | V adds |
+|---|---|---|
+| PHY 0x0408 | 1 | 1 |
+| PHY 0x040c | 0 | 0 |
+| PHY 0x0417 | 1 | 1 |
+| PHY 0x0728 | 2 | 0 |
+| RAD 0x40c | 0 | 2 |
+
+An arm whose counts do not match m0 plus this table did not arrive. Its verdict is void.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

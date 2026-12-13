@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #96: build one arm of the 2^3 grid. Usage: build_arm.sh b0..b7, c0..c7, d0..d7, e0..e3, f0, f1, g1, h0..h3 or k0..k15
+# #96: build one arm of the 2^3 grid. Usage: build_arm.sh b0..b7, c0..c7, d0..d7, e0..e3, f0, f1, g1, h0..h3, k0..k15 or m0..m3
 set -euo pipefail
 case "$1" in
   b0) F="" ;;
@@ -60,6 +60,11 @@ case "$1" in
   k13) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96S_INIT -DB43_ARM_96S_RCCAL -DB43_ARM_96S_LPF" ;;
   k14) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96S_PWRON -DB43_ARM_96S_RCCAL -DB43_ARM_96S_LPF" ;;
   k15) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96S_INIT -DB43_ARM_96S_PWRON -DB43_ARM_96S_RCCAL -DB43_ARM_96S_LPF" ;;
+  # grid 9: f0 plus the init epilogue end state (96U) and pulse (96V) before call 2
+  m0) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O" ;;
+  m1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96U" ;;
+  m2) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96V" ;;
+  m3) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96U -DB43_ARM_96V" ;;
   *) echo "unknown arm $1" >&2; exit 2 ;;
 esac
 HERE=$(cd "$(dirname "$0")" && pwd)
