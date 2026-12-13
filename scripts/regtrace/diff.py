@@ -113,6 +113,30 @@ def last_read_pair(fork, mac, name):
     return last(fork), last(mac)
 
 
+BEFORE_WINDOW = 3000
+
+
+def writes_before(fork, mac, *, fork_n, mac_n, window=BEFORE_WINDOW):
+    """Writes in the window before a read pair, aligned on (kind, space,
+    addr). Rows (class, fork_n, mac_n, kind, name), class in eq, diff,
+    fork-only, mac-only. eq/diff compare value and mask only."""
+    fp, mp = _index_of(fork, fork_n), _index_of(mac, mac_n)
+    fw = [o for o in fork[max(0, fp - window):fp] if o.kind in WRITE_KINDS]
+    mw = [o for o in mac[max(0, mp - window):mp] if o.kind in WRITE_KINDS]
+    sm = difflib.SequenceMatcher(None, [(o.kind, o.space, o.addr) for o in fw],
+                                 [(o.kind, o.space, o.addr) for o in mw], autojunk=False)
+    rows = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            for a, b in zip(fw[i1:i2], mw[j1:j2]):
+                cls = "eq" if (a.val, a.mask) == (b.val, b.mask) else "diff"
+                rows.append((cls, a.n, b.n, a.kind, ops_mod.key_name(a.space, a.addr)))
+            continue
+        rows += [("fork-only", a.n, None, a.kind, ops_mod.key_name(a.space, a.addr)) for a in fw[i1:i2]]
+        rows += [("mac-only", None, b.n, b.kind, ops_mod.key_name(b.space, b.addr)) for b in mw[j1:j2]]
+    return rows
+
+
 @dataclasses.dataclass
 class Step:
     key: str

@@ -110,6 +110,31 @@ def cmd_explain(args):
     print(f"wrote {path}")
 
 
+def cmd_writes_before(args):
+    fork, mac = _sides(args)
+    lines = []
+    for name in args.regs:
+        fn, mn = diff_mod.last_read_pair(fork, mac, name)
+        if fn is None or mn is None:
+            lines.append(f"{name}: no read pair")
+            continue
+        rows = diff_mod.writes_before(fork, mac, fork_n=fn, mac_n=mn, window=args.window)
+        c = collections.Counter(r[0] for r in rows)
+        lines.append(f"{name}: last reads fork #{fn} mac #{mn}, window {args.window}: "
+                     + ", ".join(f"{k} {c[k]}" for k in ("eq", "diff", "fork-only", "mac-only")))
+        regs = collections.Counter((r[0], r[4]) for r in rows if r[0] != "eq")
+        for (cls, reg), k in sorted(regs.items(), key=lambda x: (-x[1], x[0])):
+            lines.append(f"  {cls}\t{reg}\t{k}")
+        last = [r for r in rows if r[0] != "eq"][-10:]
+        lines.append("  nearest non-eq writes before the read:")
+        lines += [f"    {r[0]}\tfork #{r[1]}\tmac #{r[2]}\t{r[3]} {r[4]}" for r in last]
+    path = os.path.join(out_dir(), "writes_before.txt")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines[:MAX_ROWS * 2]))
+    print(f"wrote {path}")
+
+
 def cmd_access(args):
     """Read and write counts per register and range. No values."""
     ranges = [tuple(int(x) for x in r.split(":")) for r in args.ranges]
@@ -156,12 +181,14 @@ def main(argv=None):
     c.add_argument("--ranges", nargs="+", required=True)
     c.add_argument("--regs", nargs="+", required=True)
     c.set_defaults(func=cmd_access)
-    for name, func in (("first-diff", cmd_first_diff), ("explain", cmd_explain)):
+    for name, func in (("first-diff", cmd_first_diff), ("explain", cmd_explain),
+                       ("writes-before", cmd_writes_before)):
         d = sub.add_parser(name)
         d.add_argument("--mac", required=True)
         d.add_argument("--fork", required=True)
         d.add_argument("--mac-range", required=True, metavar="S:E")
         d.add_argument("--fork-range", metavar="S:E")
+        d.add_argument("--window", type=int, default=diff_mod.BEFORE_WINDOW)
         d.add_argument("--regs", nargs="+", required=True, metavar="NAME")
         d.set_defaults(func=func)
     a = ap.parse_args(argv)

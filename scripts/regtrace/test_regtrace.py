@@ -49,6 +49,21 @@ def test_last_read_pair_takes_last_reads():
     assert diff.last_read_pair(fork, mac, "RAD 0x0033") == (5, 9)
 
 
+def test_writes_before_classifies_pairs():
+    fork = _ctl(["#1 cpu0 PHY.WR addr=0x0001 val=0x0001",
+                 "#2 cpu0 PHY.WR addr=0x0002 val=0x0005",
+                 "#3 cpu0 PHY.WR addr=0x0408 val=0x0001",
+                 "#4 cpu0 RAD.RD addr=0x0033 val=0x0001"])
+    mac = _ctl(["#1 cpu0 PHY.WR addr=0x0001 val=0x0001",
+                "#2 cpu0 PHY.WR addr=0x0002 val=0x0006",
+                "#3 cpu0 RAD.WR addr=0x0099 val=0x0001",
+                "#4 cpu0 RAD.RD addr=0x0033 val=0x0002"])
+    rows = diff.writes_before(fork, mac, fork_n=4, mac_n=4)
+    assert [(r[0], r[4]) for r in rows] == [
+        ("eq", "PHY 0x0001"), ("diff", "PHY 0x0002"),
+        ("fork-only", "PHY 0x0408"), ("mac-only", "RAD 0x0099")]
+
+
 def test_explain_stops_on_equal_writes():
     fork = _ctl(["#1 cpu0 RAD.WR addr=0x0033 val=0x0010",
                  "#2 cpu0 RAD.RD addr=0x0033 val=0x0012"])
