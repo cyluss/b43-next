@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # #101: VFIO runs (hardware), the i77 vfio-once recipe with a 0x1814 arm.
-# sudo env JOB=devfn/13873 bash run_vfio_1814.sh -
+# sudo env KDIR=DIR bash run_vfio_1814.sh -   (DIR from build_guest.sh, see RUN.md)
 # Arms (vfio_arms.txt next to this script, or args):
 #   w1814  host writes the macOS top byte to PCIe core 0x1814, reads back, restores. No guest boot.
 #   -      control: guest boot, no change (same as i77 run 8 arm "-").
@@ -9,8 +9,11 @@
 set -euo pipefail
 I77=$(dirname "$0")/../i77
 SET=$(dirname "$0")/set_pcie_1814.py
-J=/home/kang/ajob/jobs/${JOB:-x}/out
-[ -d "$J/kernel" ] || { echo "no kernel output at $J"; exit 2; }
+# KDIR: directory with kernel/zImage and initramfs/initramfs.cpio.gz (build_guest.sh output).
+# JOB (fallback): ajob output under /home/kang/ajob/jobs/JOB/out.
+J=${KDIR:-/home/kang/ajob/jobs/${JOB:-x}/out}
+[ -f "$J/kernel/zImage" ] || { echo "no kernel output at $J"; exit 2; }
+[ -f "$J/initramfs/initramfs.cpio.gz" ] || { echo "no initramfs at $J"; exit 2; }
 BDF=0000:03:00.0; D=/sys/bus/pci/devices/$BDF
 OUT=/home/kang/hwrun/i101-vfio-$(date +%m%d-%H%M); mkdir -p "$OUT"
 G=$I77/guest_init.sh; IRD=$OUT/initrd.cpio.gz; ov=$OUT/ov
