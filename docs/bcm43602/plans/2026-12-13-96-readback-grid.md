@@ -1084,7 +1084,22 @@ Verdicts:
 - The Y2B pulse is still the only arm part that makes 0x025 equal, with or without the second pass (t1, t3).
 - 0x033 differs at mac #51518 in every arm, as in grids 10-12.
 
-Note: the equal-read count drops from 225 to 188 with Y2B in both one-pass and two-pass runs. So the pulse fixes 0x025 but changes other reads. Which reads move is the next step.
+Note: the equal-read count drops from 225 to 188 with Y2B in both one-pass and two-pass runs. So the pulse fixes 0x025 but changes other reads.
+
+### Reads that Y2B moves (chip_reads.tsv, check 14433 t0 vs 14434 t1)
+
+Equal in t0, different in t1 (40 reads):
+- PHY 0x0393, 0x0408, 0x0464.
+- The per-core RF control blocks, the same 8 offsets in each core: PHY 0x0720, 0x0721, 0x0722, 0x0724, 0x0727, 0x0729, 0x0736, 0x073c, and the same at 0x092x/0x093x and 0x0b2x/0x0b3x (24 reads).
+- RAD 0x017, 0x144, 0x161, 0x16e in each core (12 reads), and RAD 0x40b.
+
+Different in t0, equal in t1 (3 reads): RAD 0x025 in each core.
+
+Net change 3 - 40 = -37, which matches 225 -> 188. No read moved from missing to another class.
+
+Reading (inference): the Y2B pulse runs in the watchdog body, after the RF control override registers are set. The pulse sequence (PHY 0x0728 read-modify, 0x0720 write, 0x0408 set and clear) leaves those per-core blocks and the 0x0408 state different from macOS at their later reads. In macOS the second pulse sits inside a full init block, before the inittab upload and the per-core loop (Pulse context). So the pulse count matches macOS, but its place does not, and the wrong place costs 40 reads.
+
+Next: put the pulse where macOS has it. The candidate is a second `b43_radio_2069_init`-style prologue plus pulse plus inittab upload before the watchdog starts, without a full core exit (t2 showed a full second pass does not fix 0x025, and t4 without the reset broke the run).
 
 ## Measurement
 
