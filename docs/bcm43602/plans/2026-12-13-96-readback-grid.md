@@ -572,6 +572,42 @@ Arrival (`scripts/i96/arrival7.py`, same window as grid 7, call 1 restore to cal
 - Expected per arm: 0x?3c = 3 x INIT, 0x?16e = 2 + 3 x INIT, 0x?0b = 2 + 3 x PWRON.
 - `arrival7.py` does not count the RCCAL and LPF marks. A step without a count is reported as arrival not measured. It is not void.
 
+## Grid 8 results (2026-12-13)
+
+Builds 14262-14277, chip runs 14279-14294 (k0-k15, in that order, one at a time), checks 14298-14313, arrival 14317 (first try 14297 ran before the checks wrote `decode/hw.ops` and failed). Arm, build, run and run dir map: scratchpad `i96-grid8-order.txt`.
+
+| arm | INIT | PWRON | RCCAL | LPF | equal /280 | 0x025 | 0x?3c | 0x?16e | 0x?0b | 0x8xx |
+|---|---|---|---|---|---|---|---|---|---|---|
+| k0 | - | - | - | - | 213 | differs | 0 | 2 | 2 | 0 |
+| k1 | + | - | - | - | 226 | equal | 3 | 5 | 2 | 4 |
+| k2 | - | + | - | - | 223 | differs | 0 | 2 | 5 | 8 |
+| k3 | + | + | - | - | 224 | equal | 3 | 5 | 5 | 12 |
+| k4 | - | - | + | - | 214 | differs | 0 | 2 | 2 | 1 |
+| k5 | + | - | + | - | 225 | equal | 3 | 5 | 2 | 5 |
+| k6 | - | + | + | - | 206 | differs | 0 | 2 | 5 | 9 |
+| k7 | + | + | + | - | 225 | equal | 3 | 5 | 5 | 13 |
+| k8 | - | - | - | + | 222 | differs | 0 | 2 | 2 | 0 |
+| k9 | + | - | - | + | 229 | equal | 3 | 5 | 2 | 4 |
+| k10 | - | + | - | + | 232 | differs | 0 | 2 | 5 | 8 |
+| k11 | + | + | - | + | 227 | equal | 3 | 5 | 5 | 12 |
+| k12 | - | - | + | + | 227 | differs | 0 | 2 | 2 | 1 |
+| k13 | + | - | + | + | 228 | equal | 3 | 5 | 2 | 5 |
+| k14 | - | + | + | + | 227 | differs | 0 | 2 | 5 | 9 |
+| k15 | + | + | + | + | 220 | equal | 3 | 5 | 5 | 13 |
+
+Arrival (window call 1 restore to call 2 save read):
+- INIT adds 3 to 0x?3c and 3 to 0x?16e, PWRON adds 3 to 0x?0b, in all 16 arms. This matches the code reading in Grid 8.
+- RAD 0x8xx writes are 4 x INIT + 8 x PWRON + 1 x RCCAL in all 16 arms. So RCCAL arrived too.
+- LPF adds no counted write. Its arrival is not measured.
+
+Verdicts:
+- H16 holds: INIT alone makes RAD 0x025 equal to macOS at tempsense call 2. All 8 arms with INIT are equal, all 8 without INIT differ, at the same op (mac #56033, mask 0x0180).
+- H15 is refuted: RCCAL arrived (k4) and 0x025 still differs.
+- H17 is refuted: k1 has INIT only and 0x025 is equal.
+- The equal count of chip reads spreads from 206 to 232 across arms, with no pattern by bit. This spread is wider than the about 4 seen in Grid 7. The count is not used to compare arms. Only the equal or differ verdict of 0x025 is used.
+
+Next: find which part of `b43_radio_2069_init()` sets RAD 0x025 bits 7-8 for call 2, and where macOS runs that init between the calls.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
