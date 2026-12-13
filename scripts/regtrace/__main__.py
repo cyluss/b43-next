@@ -2,6 +2,11 @@
 
   python3 -m regtrace phases --ops OPS
   python3 -m regtrace state --mac MAC_OPS --fork FORK_OPS --ranges S:E [S:E ...]
+  python3 -m regtrace first-diff --mac MAC_OPS --fork FORK_OPS --mac-range S:E --regs NAME ...
+  python3 -m regtrace explain --mac MAC_OPS --fork FORK_OPS --mac-range S:E --regs NAME ...
+
+NAME is a folded name ("RAD 0x033" covers 0x0033, 0x0233, 0x0433) or a
+plain address ("PHY 0x0408").
 
 Output in $AJOB_OUT_DIR (else ./out), a short summary on stdout. No
 register value is printed.
@@ -11,6 +16,7 @@ import argparse
 import collections
 import os
 
+from . import diff as diff_mod
 from . import ops as ops_mod
 from . import phases as phases_mod
 from . import state as state_mod
@@ -53,6 +59,57 @@ def cmd_state(args):
     print(f"wrote {path}")
 
 
+def _sides(args):
+    lo, hi = (int(x) for x in args.mac_range.split(":"))
+    flo, fhi = (int(x) for x in args.fork_range.split(":")) if args.fork_range else (None, None)
+    fork = diff_mod.control(ops_mod.read_ops(args.fork), flo, fhi)
+    mac = diff_mod.control(ops_mod.read_ops(args.mac), lo, hi)
+    return fork, mac
+
+
+def cmd_first_diff(args):
+    fork, mac = _sides(args)
+    lines = []
+    for name in args.regs:
+        for d in diff_mod.first_diff(fork, mac, name):
+            lines.append(f"{d.key}\tfork {d.fork_count}\tmac {d.mac_count}\t{d.tag}\t"
+                         f"fork_i {d.fork_index}\tmac_i {d.mac_index}\t"
+                         f"fork #{d.fork_n}\tmac #{d.mac_n}\t{d.kind}")
+            if d.tag != "equal":
+                lines.append("  fork before: " + "; ".join(d.fork_before))
+                lines.append("  mac before:  " + "; ".join(d.mac_before))
+    path = os.path.join(out_dir(), "first_diff.txt")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines[:MAX_ROWS]))
+    print(f"wrote {path}")
+
+
+def cmd_explain(args):
+    fork, mac = _sides(args)
+    lines = []
+    for name in args.regs:
+        for d in diff_mod.first_diff(fork, mac, name):
+            fn, mn = d.fork_n, d.mac_n
+            if fn is None or mn is None:
+                # one side has extra accesses: explain the last reads, the
+                # pair the 280 compare judges
+                fn, mn = diff_mod.last_read_pair(fork, mac, d.key)
+                if fn is None or mn is None:
+                    lines.append(f"{d.key}: {d.tag}, no read pair")
+                    continue
+                lines.append(f"{d.key}: {d.tag} at fork_i {d.fork_index}; last reads fork #{fn} mac #{mn}")
+            else:
+                lines.append(f"{d.key}: first diff fork #{fn} mac #{mn} {d.kind}")
+            for s in diff_mod.explain(fork, mac, fork_n=fn, mac_n=mn):
+                lines.append(f"  {s.key}\t{s.verdict}\tfork #{s.fork_n}\tmac #{s.mac_n}")
+    path = os.path.join(out_dir(), "explain.txt")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines[:MAX_ROWS]))
+    print(f"wrote {path}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="regtrace")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -65,6 +122,14 @@ def main(argv=None):
     s.add_argument("--fork", required=True)
     s.add_argument("--ranges", nargs="+", required=True)
     s.set_defaults(func=cmd_state)
+    for name, func in (("first-diff", cmd_first_diff), ("explain", cmd_explain)):
+        d = sub.add_parser(name)
+        d.add_argument("--mac", required=True)
+        d.add_argument("--fork", required=True)
+        d.add_argument("--mac-range", required=True, metavar="S:E")
+        d.add_argument("--fork-range", metavar="S:E")
+        d.add_argument("--regs", nargs="+", required=True, metavar="NAME")
+        d.set_defaults(func=func)
     a = ap.parse_args(argv)
     a.func(a)
 

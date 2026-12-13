@@ -3,7 +3,59 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from regtrace import ops, phases, state  # noqa: E402
+from regtrace import diff, ops, phases, state  # noqa: E402
+
+
+def _ctl(lines):
+    return diff.control(ops.parse_line(x) for x in lines)
+
+
+def test_control_drops_table_port_and_polling():
+    got = _ctl(["#1 cpu0 PHY.WR addr=0x000d val=0x0001",
+                "#2 cpu0 REG.RD addr=0x0160 val=0x0000",
+                "#3 cpu0 PHY.RD addr=0x0408 val=0x0001"])
+    assert [o.n for o in got] == [3]
+
+
+def test_first_diff_reports_first_differing_read_per_core():
+    fork = _ctl(["#1 cpu0 RAD.RD addr=0x0033 val=0x0001",
+                 "#2 cpu0 RAD.RD addr=0x0033 val=0x0002",
+                 "#3 cpu0 RAD.RD addr=0x0233 val=0x0001"])
+    mac = _ctl(["#10 cpu0 RAD.RD addr=0x0033 val=0x0001",
+                "#11 cpu0 RAD.RD addr=0x0033 val=0x0003",
+                "#12 cpu0 RAD.RD addr=0x0233 val=0x0001"])
+    got = diff.first_diff(fork, mac, "RAD 0x033")
+    assert [(d.key, d.tag, d.fork_n, d.mac_n) for d in got] == [
+        ("RAD 0x0033", "replace", 2, 11), ("RAD 0x0233", "equal", None, None)]
+
+
+def test_explain_follows_differing_read_before_write():
+    fork = _ctl(["#1 cpu0 PHY.RD addr=0x0408 val=0x0005",
+                 "#2 cpu0 RAD.WR addr=0x0033 val=0x0010",
+                 "#3 cpu0 RAD.RD addr=0x0033 val=0x0010"])
+    mac = _ctl(["#1 cpu0 PHY.RD addr=0x0408 val=0x0006",
+                "#2 cpu0 RAD.WR addr=0x0033 val=0x0011",
+                "#3 cpu0 RAD.RD addr=0x0033 val=0x0011"])
+    chain = diff.explain(fork, mac, fork_n=3, mac_n=3)
+    assert [(s.key, s.verdict) for s in chain] == [
+        ("RAD 0x0033", "last writes diff"),
+        ("PHY 0x0408", "no write on either side")]
+
+
+def test_last_read_pair_takes_last_reads():
+    fork = _ctl(["#1 cpu0 RAD.RD addr=0x0033 val=0x0001",
+                 "#5 cpu0 RAD.RD addr=0x0033 val=0x0002"])
+    mac = _ctl(["#9 cpu0 RAD.RD addr=0x0033 val=0x0001"])
+    assert diff.last_read_pair(fork, mac, "RAD 0x0033") == (5, 9)
+
+
+def test_explain_stops_on_equal_writes():
+    fork = _ctl(["#1 cpu0 RAD.WR addr=0x0033 val=0x0010",
+                 "#2 cpu0 RAD.RD addr=0x0033 val=0x0012"])
+    mac = _ctl(["#1 cpu0 RAD.WR addr=0x0033 val=0x0010",
+                "#2 cpu0 RAD.RD addr=0x0033 val=0x0013"])
+    chain = diff.explain(fork, mac, fork_n=2, mac_n=2)
+    assert [s.verdict for s in chain] == ["last writes eq, read differs"]
 
 
 def test_parse_line_reads_fields():
