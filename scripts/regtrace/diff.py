@@ -160,6 +160,22 @@ def _index_of(ops_list, n):
     return None
 
 
+def _write_back_source(ops_list, wp):
+    """Index of the latest earlier read of the written address whose value
+    is the plain-write value (a save/restore pair); None if there is none."""
+    w = ops_list[wp]
+    if w.kind != "WR":
+        return None
+    key = (w.space, w.addr)
+    for p in range(wp - 1, -1, -1):
+        o = ops_list[p]
+        if (o.space, o.addr) != key:
+            continue
+        if o.kind == "RD" and o.val == w.val:
+            return p
+    return None
+
+
 def _window_pairs(fork, fp, mac, mp):
     fw = fork[max(0, fp - WINDOW):fp]
     mw = mac[max(0, mp - WINDOW):mp]
@@ -200,6 +216,14 @@ def explain(fork, mac, *, fork_n, mac_n, depth=DEPTH):
             chain.append(Step(name, "last writes eq, read differs", fwo.n, mwo.n))
             break
         chain.append(Step(name, "last writes diff", fwo.n, mwo.n))
+        fb, mb = _write_back_source(fork, fw), _write_back_source(mac, mw)
+        if fb is not None and mb is not None and (key, "wb", fb) not in seen:
+            # both writes put back a value read earlier from the same
+            # address (a save/restore pair): follow the save-time reads
+            chain.append(Step(name, "write-back of an earlier read", fork[fb].n, mac[mb].n))
+            seen.add((key, "wb", fb))
+            fp, mp = fb, mb
+            continue
         nxt = None
         for a, b in _window_pairs(fork, fw, mac, mw):
             if a.kind == "RD" and a.val != b.val and (a.space, a.addr) not in seen:

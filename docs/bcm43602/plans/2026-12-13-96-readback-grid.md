@@ -1373,6 +1373,30 @@ Each arm runs 3 times in one `run_grid.sh` job.
 
 Results are not claimed here.
 
+## Grid 16 results (2026-12-13)
+
+Builds 14559-14562 (w0-w3, KCFLAGS lines checked in the job logs). One hw job 14563 ran each arm 3 times: round a w0..w3, round b w3..w0, round c w0..w3. Job 14566 (`scripts/regtrace/run_grid_reg.sh`) read the 0x033 class and the fork access counts of each run.
+
+| arm | equal of 280 (a / b / c) | RAD 0x033 cores 0-2 | 0x033 reads/writes per core |
+|---|---|---|---|
+| w0 | 225 / 225 / 225 | different | 3/3 |
+| w1 | 225 / 225 / 225 | different | 2/2 |
+| w2 | 225 / 221 / 225 | different | 2/2 |
+| w3 | 228 / 216 / 228 | equal | 1/1 |
+
+- Arrival: the counts match the prediction in all 12 runs (w0 3, w1 2, w2 2, w3 1).
+- RAD 0x025 stays different in all 12 runs.
+- w3 has 1/1 per core, the same count as macOS per phase.
+
+Verdicts:
+
+- H42 is refuted. w3 arrived and 0x033 is equal on all cores in 3 of 3 runs.
+- H41 is not refuted by its rule (w2 differs). Its w3 prediction (differs) is wrong, so H41 does not hold.
+- H40 is not refuted by its rule. Its w2 prediction (equal) is wrong: with site B off, the last read is site C and it still differs while site A runs. So the site A write changes the value that site C reads. Revised H40: macOS has only the site C access, and sites A and B are extra. Site A changes the chip state, site B moves the compared read.
+- The equal count moves by 3 in w3a and w3c (the three 0x033 reads). w3b (216) and w2b (221) are below the other runs of their arm. The cause is not known (Grid 15 v3a had the same kind of outlier).
+
+The fix is not chosen here. Site A and site B also write other fields, and their removal is not checked against the other 277 reads.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

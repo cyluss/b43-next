@@ -64,6 +64,21 @@ def test_writes_before_classifies_pairs():
         ("fork-only", "PHY 0x0408"), ("mac-only", "RAD 0x0099")]
 
 
+def test_explain_follows_write_back_to_save_read():
+    # save read, setup write, ..., restore write of the saved value, read
+    fork = _ctl(["#1 cpu0 RAD.RD addr=0x001a val=0x0011",
+                 "#2 cpu0 RAD.WR addr=0x001a val=0x00b1",
+                 "#3 cpu0 RAD.WR addr=0x001a val=0x0011",
+                 "#4 cpu0 RAD.RD addr=0x001a val=0x0011"])
+    mac = _ctl(["#1 cpu0 RAD.RD addr=0x001a val=0x0012",
+                "#2 cpu0 RAD.WR addr=0x001a val=0x00b2",
+                "#3 cpu0 RAD.WR addr=0x001a val=0x0012",
+                "#4 cpu0 RAD.RD addr=0x001a val=0x0012"])
+    chain = diff.explain(fork, mac, fork_n=4, mac_n=4)
+    assert [(s.verdict, s.fork_n) for s in chain][:2] == [
+        ("last writes diff", 3), ("write-back of an earlier read", 1)]
+
+
 def test_explain_stops_on_equal_writes():
     fork = _ctl(["#1 cpu0 RAD.WR addr=0x0033 val=0x0010",
                  "#2 cpu0 RAD.RD addr=0x0033 val=0x0012"])
