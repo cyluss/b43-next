@@ -64,6 +64,25 @@ static bool modparam_bcm43602_est_pwr_r12 = true;
 module_param_named(bcm43602_est_pwr_r12, modparam_bcm43602_est_pwr_r12, bool, 0444);
 MODULE_PARM_DESC(bcm43602_est_pwr_r12, "AC-PHY: build the 5 GHz TSSI est_pwr tables from the SROM rev 12 PA coefficients when the SROM revision is 12 or higher (default on; 0 = rev 11 path, default coefficients on rev 12)");
 
+/*
+ * Test arms of #82 (BCM43602 only). bcm43602_agc_sprom=1 takes the rx gain
+ * words of 0x06dc/0x06dd from the SROM computation, not the d6220 words.
+ * bcm43602_afe728 is the 0x3800 field of 0x0728 written after RC-cal:
+ * 0x0800 is the d6220 router value, 0x3800 the macOS capture value.
+ */
+#ifndef B43_ARM_AGC_SPROM	/* build-time default, KCFLAGS=-DB43_ARM_AGC_SPROM=1 */
+#define B43_ARM_AGC_SPROM 0
+#endif
+#ifndef B43_ARM_AFE728
+#define B43_ARM_AFE728 0x3800	/* #82: the macOS value; 0x0800 is d6220 */
+#endif
+static bool modparam_bcm43602_agc_sprom = B43_ARM_AGC_SPROM;
+module_param_named(bcm43602_agc_sprom, modparam_bcm43602_agc_sprom, bool, 0444);
+MODULE_PARM_DESC(bcm43602_agc_sprom, "AC-PHY BCM43602: rx gain words of 0x06dc/0x06dd from the SROM (default 0 = d6220 words)");
+static ushort modparam_bcm43602_afe728 = B43_ARM_AFE728;
+module_param_named(bcm43602_afe728, modparam_bcm43602_afe728, ushort, 0444);
+MODULE_PARM_DESC(bcm43602_afe728, "AC-PHY BCM43602: 0x3800 field of PHY 0x0728 after RC-cal (default 0x0800)");
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -651,6 +670,19 @@ static u16 b43_radio_2069_cal_066d(u16 freq)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   478-567, 833-922]
  */
+/* #86 test arms, build-time: KCFLAGS=-DB43_ARM_R49_SET=1 -DB43_ARM_R33_HI=0xa000 */
+#ifdef B43_ARM_86D	/* arm D: both, one flag for one KCFLAGS word */
+#define B43_ARM_R49_SET 1
+#define B43_ARM_R33_HI 0xa000
+#endif
+#ifndef B43_ARM_R49_SET
+/* #86: macOS sets 0x049 bit 7 in the last step (jobs 14073, 14078) */
+#define B43_ARM_R49_SET 1
+#endif
+#ifndef B43_ARM_R33_HI
+#define B43_ARM_R33_HI 0x4000
+#endif
+
 static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 {
 	B43_AC_FN();
@@ -670,8 +702,17 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 		u16 co = core * 0x200;
 
 		b43_radio_set(dev, 0x0045 + co, 0x0080);
-		for (k = 0; k < ARRAY_SIZE(clr49); k++)
-			b43_radio_mask(dev, 0x0049 + co, (u16)~clr49[k]);
+		for (k = 0; k < ARRAY_SIZE(clr49); k++) {
+			/*
+			 * #86: on BCM43602 the macOS capture sets bit 7 in the
+			 * last step instead of clearing it (H1).
+			 */
+			if (k == ARRAY_SIZE(clr49) - 1 &&
+			    dev->dev->chip_id == 0xaa52 && B43_ARM_R49_SET)
+				b43_radio_set(dev, 0x0049 + co, clr49[k]);
+			else
+				b43_radio_mask(dev, 0x0049 + co, (u16)~clr49[k]);
+		}
 	}
 }
 
@@ -1092,7 +1133,13 @@ void b43_radio_2069_init(struct b43_wldev *dev)
 	fsleep(1032);
 	b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0000);
 
-	if (dev->phy.radio_rev == 4)
+	/*
+	 * #86: BCM43602 writes the same 19 radio table entries as the
+	 * rev 4 table at this point (macOS capture, job 14088: 19/19
+	 * addresses and values equal). They preset the upper bits of
+	 * 0x045 and 0x049 that the first reads see.
+	 */
+	if (dev->phy.radio_rev == 4 || dev->dev->chip_id == 0xaa52)
 		r2069_upload_inittabs(dev);
 
 	/* --- Body: the stock driver's for acphychipid 0x4360 and 0x4352 --- */
@@ -5419,7 +5466,13 @@ b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
 	 * 5 GHz. This board's 5 GHz rx gains (2, 6, 1) are outside the
 	 * combinations the SROM computation was fitted on.
 	 */
-	bool d6220 = dev->dev->chip_id == 0xaa52;
+	/*
+	 * #82: on 2.4 GHz the SROM computation gives the macOS words (chip
+	 * reads equal in all three cores, ajob 13952/13960). 5 GHz keeps the
+	 * d6220 words: no macOS capture checks it there.
+	 */
+	bool d6220 = dev->dev->chip_id == 0xaa52 && !modparam_bcm43602_agc_sprom &&
+		     b43_current_band(dev->wl) != NL80211_BAND_2GHZ;
 	u16 cur;
 
 	for (i = 0; i < 5; i++) {
@@ -7054,7 +7107,10 @@ static void b43_phy_ac_pre_init_frontend(struct b43_wldev *dev)
 
 		b43_phy_maskset(dev, 0x0729 + stride, (u16)~0x1000, 0x1000);
 		b43_phy_maskset(dev, 0x0721 + stride, (u16)~0x1000, 0x1000);
-		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0xf000, 0x4000);
+		/* #86 H3: the 0xf000 field the macOS capture reads back */
+		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0xf000,
+				  dev->dev->chip_id == 0xaa52 ?
+				  B43_ARM_R33_HI : 0x4000);
 	}
 
 	b43_phy_maskset(dev, 0x01b0, (u16)~0x8000, 0x8000);
@@ -7525,7 +7581,8 @@ static void b43_phy_ac_op_software_rfkill(struct b43_wldev *dev, bool blocked)
 	 * Per-core AFE / radio-LPF stage, right after RC-cal, after the 0x08ea
 	 * RCCAL_EN cleanup and before the op_init analog reset.
 	 */
-	b43_radio_2069_afe_lpf_stage(dev, 0x0800);
+	b43_radio_2069_afe_lpf_stage(dev, dev->dev->chip_id == 0xaa52 ?
+				     (modparam_bcm43602_afe728 & 0x3800) : 0x0800);
 }
 
 /*

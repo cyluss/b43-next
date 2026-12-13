@@ -58,6 +58,11 @@ else
 	err=$(env -u B43_FW_DIR "$BIN" op_init bcm43602 2>&1 >/dev/null)
 	n=$(printf '%s\n' "$err" | grep -c 'board files skipped: B43_FW_DIR is not set')
 	check "board files skipped without B43_FW_DIR" "$([ "$n" -gt 0 ] && echo yes || echo no)" yes
+	# #75: the harness, not the driver, goes on with zero tables and says so.
+	n=$(printf '%s\n' "$err" | grep -c 'test: board files missing: zero txgain and femtable')
+	check "harness board file fallback logged" "$([ "$n" -gt 0 ] && echo yes || echo no)" yes
+	n=$(printf '%s\n' "$err" | grep -c 'test: op_init returned 0$')
+	check "op_init runs without board files" "$n" 1
 	echo "SKIP board file SHA-256 check: B43_FW_DIR is not set"
 fi
 
