@@ -368,6 +368,31 @@ Written before the chip runs. Source: the read-only trace analysis of d2 and d7 
 - 96O: count the fork 0x?33 writes with field [15:13] as b15 set, b14 clr, b13 set. In e1 and e3 all 9 writes (3 per core) have this field. In e0 and e2 the count is 0.
 - 96P: count PHY 0x0001 and PHY 0x019e writes between the end of tempsense call 1 and the start of tempsense call 2. e2 and e3 have 4 more PHY 0x0001 writes and 8 more PHY 0x019e writes there than e0. If the extra writes are not between the two calls, the arm is void. This check also confirms which fork call site gives call 2.
 
+## Grid 4 results (2026-12-13)
+
+Builds 14201-14204 (e0-e3), chip runs 14208-14211, checks 14214-14217, arrival check 14218 (`scripts/i96/check_arrival4.sh`).
+
+| arm | 96O | 96P | chip reads equal /280 | 0x033 first difference | 0x025 |
+|---|---|---|---|---|---|
+| e0 | - | - | 225 | access 1, write, mask 0xe000 | different |
+| e1 | + | - | 225 | access 2, read (mac #51518), mask 0xc000 | different |
+| e2 | - | + | 225 | access 1, write, mask 0xe000 | different |
+| e3 | + | + | 225 | access 2, read (mac #51518), mask 0xc000 | different |
+
+Arrival:
+
+| check | e0 | e1 | e2 | e3 |
+|---|---|---|---|---|
+| RAD 0x?33 writes / with 96O field | 9 / 0 | 9 / 9 | 9 / 0 | 9 / 9 |
+| PHY 0x0001 writes / after first 0x033 read | 84 / 80 | 84 / 80 | 84 / 80 | 84 / 80 |
+| PHY 0x019e writes / after first 0x033 read | 2333 / 2325 | 2333 / 2325 | 2333 / 2325 | 2333 / 2325 |
+
+- 96O arrived in e1 and e3 (9 of 9 writes). The 0x033 pre-init write is now equal to macOS. H11 holds for the write.
+- 0x033 now first differs at a later read, mac #51518, in field [15:14] (mask 0xc000). This read is inside the macOS re-init between the two tempsense calls.
+- 96P did not arrive: e2 and e3 have the same PHY 0x0001 and 0x019e counts as e0. The `b43_phy_ac_bss_up()` site did not run its pulses in this run (it returns early when `cac_pending` is false). The 96P arm is void. H12 is not tested.
+- Equal chip reads stay at 225 in all arms. 0x025 differs in all arms.
+- Next: find the fork call site of the second tempsense (line ~7113 or the watchdog), and put the 96P pulses there.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
