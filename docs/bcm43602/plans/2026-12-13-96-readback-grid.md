@@ -181,6 +181,41 @@ Written before the chip runs. Source: the read-only trace analysis after grid 1 
 - 96H: RAD 0x0024, 0x0224, 0x0424 writes go down by one per core per cal chain restore call. The 0x?1b and 0x?1c write counts stay the same.
 - 96I: RAD 0x?20-0x?23, 0x?3a and 0x?3d writes from the loopback block are absent. In arms without 96I they are present.
 
+## Grid 2 results (2026-12-13)
+
+Builds 14149-14156 (c0-c7), chip runs 14158-14165, checks 14166-14173, arrival check 14174 (`scripts/i96/check_arrival2.sh`). 96E is on in all arms.
+
+| arm | 96K | 96H | 96I | chip reads equal /280 | 0x025 | 0x033 |
+|---|---|---|---|---|---|---|
+| c0 | - | - | - | 213 | different | different |
+| c1 | + | - | - | 217 | different | different |
+| c2 | - | + | - | 205 | different | different |
+| c3 | + | + | - | 213 | different | different |
+| c4 | - | - | + | 217 | different | different |
+| c5 | + | - | + | 217 | different | different |
+| c6 | - | + | + | 217 | different | different |
+| c7 | + | + | + | 205 | different | different |
+
+The first difference of 0x025 (mask 0x0180) and 0x033 (mask 0x0100) is at the same access in all arms.
+
+Arrival (write counts in the whole run):
+
+| check | c0 | c1 (K) | c2 (H) | c4 (I) | c7 (K H I) |
+|---|---|---|---|---|---|
+| RAD 0x?2c | 0 | 6 | 0 | 0 | 6 |
+| PHY 0x05a0 | 0 | 4 | 0 | 0 | 4 |
+| RAD 0x?24 | 18 | 18 | 12 | 18 | 12 |
+| RAD 0x?3a | 27 | 27 | 27 | 0 | 0 |
+| RAD 0x?3d | 18 | 18 | 18 | 0 | 0 |
+
+All three arms arrived. So:
+
+- H9 through 0x?2c and the 0x05a0 bracket is refuted. 0x033 bit 8 differs in c1, c3, c5, c7.
+- H6 through the 0x?24 write-back is refuted. 0x025 differs in c2, c3, c6, c7.
+- The loopback branch of H6 is refuted. 0x025 differs in c4-c7.
+- Main effects on equal chip reads, against c0: 96K +4, 96I +4, 96H -8. The effects are not additive (c3 213, c7 205). Which reads change is not checked.
+- The remaining explanation from the trace analysis: macOS does a full re-init (two PHY 0x0001 pulses, PHY 0x0419, the PHY 0x05a1-0x05ae block) before its first 0x033 read and before its second tempsense call. The fork does not.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
