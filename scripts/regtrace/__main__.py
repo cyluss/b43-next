@@ -106,6 +106,11 @@ def cmd_explain(args):
                 if s.nibbles is not None:
                     names = ("[15:12]", "[11:8]", "[7:4]", "[3:0]")
                     bits += " " + " ".join(f"{k}{c}" for k, c in zip(names, s.nibbles))
+                # --show-xor (user approval 2026-12-13, #96): the XOR mask of
+                # the two writes. With a known fork constant it gives the
+                # macOS value, so it is off by default.
+                if getattr(args, "show_xor", False) and s.xor is not None:
+                    bits += f"\txor 0x{s.xor:04x}"
                 lines.append(f"  {s.key}\t{s.verdict}\tfork #{s.fork_n}\tmac #{s.mac_n}{bits}")
             if s.verdict.startswith("no differing read"):
                 fi = diff_mod._index_of(fork, s.fork_n)
@@ -182,7 +187,18 @@ def cmd_pair(args):
     a_ops = list(ops_mod.read_ops(args.a))
     b_ops = list(ops_mod.read_ops(args.b))
     lines = []
-    for n in args.a_n:
+    a_ns = list(args.a_n or [])
+    for spec in args.write_k or []:
+        # "SPACE 0xADDR:K": the K-th write (from 0) of that address in A.
+        name, k = spec.rsplit(":", 1)
+        hits = [o for o in a_ops if o.addr is not None
+                and ops_mod.key_name(o.space, o.addr) == name
+                and o.kind in diff_mod.WRITE_KINDS]
+        if int(k) < len(hits):
+            a_ns.append(hits[int(k)].n)
+        else:
+            lines.append(f"{name}\tA has {len(hits)} writes, no write {k}")
+    for n in a_ns:
         i = diff_mod._index_of(a_ops, n)
         op = a_ops[i]
         key = (op.space, op.addr)
@@ -225,7 +241,8 @@ def main(argv=None):
     q = sub.add_parser("pair")
     q.add_argument("--a", required=True)
     q.add_argument("--b", required=True)
-    q.add_argument("--a-n", type=int, nargs="+", required=True)
+    q.add_argument("--a-n", type=int, nargs="+")
+    q.add_argument("--write-k", nargs="+", metavar="NAME:K")
     q.set_defaults(func=cmd_pair)
     for name, func in (("first-diff", cmd_first_diff), ("explain", cmd_explain),
                        ("writes-before", cmd_writes_before)):
@@ -236,6 +253,7 @@ def main(argv=None):
         d.add_argument("--fork-range", metavar="S:E")
         d.add_argument("--window", type=int, default=diff_mod.BEFORE_WINDOW)
         d.add_argument("--regs", nargs="+", required=True, metavar="NAME")
+        d.add_argument("--show-xor", action="store_true")
         d.set_defaults(func=func)
     a = ap.parse_args(argv)
     a.func(a)

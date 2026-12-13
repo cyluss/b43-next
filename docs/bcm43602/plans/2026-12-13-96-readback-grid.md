@@ -1418,6 +1418,70 @@ All checks pass. RAD 0x025 stays different (separate cause).
 - In these runs the `g` (2.4 GHz) branch of `cal_radio_setup()` runs, so the fork writes 0x8 (job 14583: a build that forces 0x8 writes the same value as f0). Why `g` is true here is not checked. Estimate: macOS writes a value 2 bits from 0x8 in [7:4]. The 5 GHz value 0xb is one such value.
 - macOS does the read-modify-write of 0x01f and 0x170 per core before the next core's 0x01a. On core 0 it writes 0x054b, 0x054c and 0x040b first. The fork has no such writes at that point.
 
+## Grid 18: 0x?1a[7:4] = 0xb on the 2.4 GHz branch (plan)
+
+User approval 2026-12-13 (this window): "승인".
+
+| arm | flags | 0x?1a[7:4] in `cal_radio_setup()` |
+|---|---|---|
+| z0 | f0 (x0 module, build 14568) | 0x8 (`g` branch) |
+| z1 | f0 + `B43_ARM_96G18B` | 0xb |
+
+The macro name is new. `grep B43_ARM_96G18` finds no other use. Run order z0, z1, z1, z0, z0, z1 in one hw job.
+
+Hypotheses:
+
+- H54: macOS writes 0xb at this site. Prediction: z1 has RAD 0x?1a equal on all cores, z0 different.
+- H55: macOS writes another value 2 bits from 0x8 (0x1, 0x2, 0x4, 0xd or 0xe). Prediction: z1 and z0 both different.
+
+Arrival (before any verdict): `regtrace pair` of the 12th 0x?1a write of each z1 run against z0a gives 2 differing bits, all in [7:4], on all cores. A run without this is void and is removed from this plan.
+
+Refutation rules:
+
+- Void unless z0 has 0x?1a different in 3 of 3 runs.
+- H54 is refuted if an arrived z1 run has 0x?1a different on any core, in 2 or more runs.
+- H55 is refuted if arrived z1 runs have 0x?1a equal on all cores, in 2 or more runs.
+- Also read: equal of 280 and class changes of z1 against z0. The source comment says the 5 GHz value on 2.4 GHz makes the TX IQ/LO calibration results large and unstable. A drop of more than 4 equal reads is reported as a side effect.
+
+Results are not claimed here.
+
+## Grid 18 results (2026-12-13)
+
+HW job 14588 (6 runs, exit 0). Build 14586 (KCFLAGS has `-DB43_ARM_96G18B`).
+
+| run | z0a | z1a | z1b | z0b | z0c | z1c |
+|---|---|---|---|---|---|---|
+| equal of 280 | 224 | 228 | 228 | 228 | 228 | 216 |
+| RAD 0x?1a, cores 0-2 (job 14590) | different | different | different | different | different | different |
+
+- Arrival (job 14589, `regtrace pair --write-k`, 12th 0x?1a write against z0a): z1a, z1b and z1c have 2 differing bits in [7:4] on all cores (0x8 to 0xb). The control z0b has 0. All 3 z1 runs arrived.
+- Void check passes: z0 is different in 3 of 3 runs.
+- H54 (macOS writes 0xb) is refuted: 3 arrived z1 runs, all different.
+- H55 (another value 2 bits from 0x8) is not refuted. Candidates left: 0x1, 0x2, 0x4, 0xd, 0xe.
+- No class change beyond run spread: z1 equal 228/228/216 against z0 224/228/228.
+- Job 14592 (`regtrace explain --show-xor`, user approval "승인" 2026-12-13): z0a against the last macOS phase. The cal_radio_setup write and the later write of 0x?1a differ by XOR 0x0090 on all 3 cores. With the fork value 0x8 in [7:4], macOS writes 0x1 in [7:4]. This is one of the H55 candidates.
+
+## Grid 19 results (2026-12-13, user approval "grid 승인")
+
+HW job 14596 (6 runs, exit 0). z2 = x0 flags + `-DB43_ARM_96G19` (build 14595): 0x1 in 0x?1a[7:4] on 2.4 GHz.
+
+| run | z0a | z2a | z2b | z0b | z0c | z2c |
+|---|---|---|---|---|---|---|
+| equal of 280 | 228 | 231 | 231 | 228 | 228 | 231 |
+| RAD 0x?1a, cores 0-2 (job 14598) | different | equal | equal | different | different | equal |
+
+- Arrival (job 14599): z2a, z2b and z2c differ from z0a by 2 bits in [7:4] on all cores (0x8 to 0x1). The control z0b differs by 0.
+- RAD 0x?1a is equal on all cores in 3 of 3 z2 runs, with 18/18 accesses. z0 stays different in 3 of 3.
+- Cause confirmed: on 2.4 GHz macOS writes 0x1 in 0x?1a[7:4] where the fork writes 0x8. No other row changes class (equal +3 exactly).
+
+## RAD 0x01a fix check (2026-12-13, user approval "승인")
+
+`cal_radio_setup()` writes 0x1 in 0x?1a[7:4] on 2.4 GHz when `chip_id == 0xaa52`. Build 14601 (x0 flags), HW job 14602, 3 runs.
+
+- x1a, x1b, x1c: equal 231, different 31, missing 18 in each run.
+- Job 14603: RAD 0x?1a and RAD 0x?33 equal on all cores in 3 of 3 runs. Accesses 18/18 (0x?1a) and 1/1 (0x?33).
+- Pass.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

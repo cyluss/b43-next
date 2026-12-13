@@ -145,6 +145,7 @@ class Step:
     mac_n: int | None
     bits: int | None = None
     nibbles: list | None = None
+    xor: int | None = None
 
 
 def diff_bits(a, b):
@@ -233,7 +234,8 @@ def explain(fork, mac, *, fork_n, mac_n, depth=DEPTH):
             chain.append(Step(name, "last writes eq, read differs", fwo.n, mwo.n))
             break
         chain.append(Step(name, "last writes diff", fwo.n, mwo.n, diff_bits(fwo, mwo),
-                          diff_nibbles(fwo, mwo)))
+                          diff_nibbles(fwo, mwo),
+                          None if fwo.val is None or mwo.val is None else fwo.val ^ mwo.val))
         fb, mb = _write_back_source(fork, fw), _write_back_source(mac, mw)
         if fb is not None and mb is not None and (key, "wb", fb) not in seen:
             # both writes put back a value read earlier from the same

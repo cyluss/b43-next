@@ -8079,7 +8079,13 @@ static void b43_phy_ac_cal_radio_setup(struct b43_wldev *dev,
 	u16 s = (u16)(core * 0x200);
 
 	b43_phy_ac_chain_range_save(dev, core);
-	b43_radio_maskset(dev, 0x001a + s, (u16)~0x00f0, g ? 0x0080 : 0x00b0);
+	/*
+	 * #96 grid 19: on 2.4 GHz the BCM43602 gets 0x1 in 0x?1a[7:4], as
+	 * macOS writes it there (jobs 14592, 14596). Other chips keep 0x8.
+	 */
+	b43_radio_maskset(dev, 0x001a + s, (u16)~0x00f0,
+			  !g ? 0x00b0 :
+			  dev->dev->chip_id == 0xaa52 ? 0x0010 : 0x0080);
 	b43_radio_maskset(dev, 0x001f + s, (u16)~0x0004, g ? 0 : 0x0004);
 	b43_radio_maskset(dev, 0x0170 + s, (u16)~0x0100, g ? 0 : 0x0100);
 	b43_radio_maskset(dev, 0x0170 + s, (u16)~0x4000, g ? 0x4000 : 0);
