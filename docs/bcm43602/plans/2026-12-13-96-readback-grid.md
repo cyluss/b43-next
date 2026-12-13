@@ -1107,9 +1107,9 @@ The second bit 0 pulse moves out of the watchdog body. Helper `b43_i96p_second_p
 
 | define | statements |
 |---|---|
-| `B43_ARM_96P` | read 0x0728, write 0x0728 masked 0x7e7f, read 0x0720, write 0x0720 = 0x03ff, maskset RFCTL_CMD to 0, set 0x0001, clear, then `r2069_upload_inittabs()` (same chip guard as init) |
-| `B43_ARM_96P_NOTAB` | the same without the inittab upload |
-| `B43_ARM_96P_FULL` | `b43_radio_2069_init()` once more, nothing else |
+| `B43_ARM_96G14P` | read 0x0728, write 0x0728 masked 0x7e7f, read 0x0720, write 0x0720 = 0x03ff, maskset RFCTL_CMD to 0, set 0x0001, clear, then `r2069_upload_inittabs()` (same chip guard as init) |
+| `B43_ARM_96G14P_NOTAB` | the same without the inittab upload |
+| `B43_ARM_96G14P_FULL` | `b43_radio_2069_init()` once more, nothing else |
 
 ### Arms
 
@@ -1119,10 +1119,10 @@ All arms are f0 plus the flags below (`build_arm.sh u0`..`u5`).
 |---|---|---|
 | u0 | none | baseline, same as r0 and t0 |
 | u1 | 96Y2B | wd-body pulse control, same as r2 and t1 |
-| u2 | 96P | prologue, pulse and inittab before the watchdog |
-| u3 | 96P_NOTAB | prologue and pulse, no inittab |
-| u4 | 96P_FULL | whole radio init again |
-| u5 | 96P + 96Y2A | u2 plus the static prologue writes in the wd body |
+| u2 | 96G14P | prologue, pulse and inittab before the watchdog |
+| u3 | 96G14P_NOTAB | prologue and pulse, no inittab |
+| u4 | 96G14P_FULL | whole radio init again |
+| u5 | 96G14P + 96Y2A | u2 plus the static prologue writes in the wd body |
 
 ### Hypotheses
 
@@ -1156,6 +1156,14 @@ All arms are f0 plus the flags below (`build_arm.sh u0`..`u5`).
 - An arm whose counts do not match is void.
 
 Risks: the replay runs before `b43_wireless_core_start()`, so no IRQ or watchdog runs at the same time. u4 also reruns the per-core loop and the radio body sets, which can change more reads than the pulse. The chip guard of the inittab upload is the same as in init.
+
+### Grid 14 run 1 invalid
+
+- Jobs: builds 14447-14452, chips 14456-14462, checks 14465-14470, arrival 14473.
+- Defect 1: the first macro names `B43_ARM_96P*` collided with the grid 4 arm `B43_ARM_96P`. So u2 and u5 also compiled the grid 4 code in `phy_ac.c` (the 96M reset pulses before the second tempsense). The grid 14 macros are now `B43_ARM_96G14P`, `B43_ARM_96G14P_NOTAB` and `B43_ARM_96G14P_FULL`.
+- Defect 2: the arrival check counted writes only in the watchdog window. The pulse runs before that window, so its arrival was not measured. `arrival10.py` now also prints the same counts for the init region (lines that start with `init `).
+- Rerun grid 14 with the renamed macros and the init-region count.
+- Reference only (run invalid): equal chip reads of 280: u0 221, u1 188, u2 220, u3 217, u4 209, u5 219. RAD 0x025 was equal only in u1. u0 has the same flags as grid 13 t0 (225) and gave 221.
 
 ## Measurement
 

@@ -8015,15 +8015,15 @@ static int b43_i96t2_second_init(struct b43_wldev *dev)
 }
 #endif
 
-#if defined(B43_ARM_96P) || defined(B43_ARM_96P_NOTAB) || \
-	defined(B43_ARM_96P_FULL)
+#if defined(B43_ARM_96G14P) || defined(B43_ARM_96G14P_NOTAB) || \
+	defined(B43_ARM_96G14P_FULL)
 #include "radio_2069.h"
 /*
  * issue 96 grid 14: put the second RFCTL_CMD bit 0 pulse inside an init
  * block before the watchdog starts, as in the reference trace, without a
- * core exit. 96P replays the radio 2069 init prologue (0x0728, 0x0720,
- * 0x0408 clear), the bit 0 pulse and the inittab upload. 96P_NOTAB is
- * the same without the upload. 96P_FULL calls b43_radio_2069_init()
+ * core exit. 96G14P replays the radio 2069 init prologue (0x0728, 0x0720,
+ * 0x0408 clear), the bit 0 pulse and the inittab upload. 96G14P_NOTAB is
+ * the same without the upload. 96G14P_FULL calls b43_radio_2069_init()
  * again. Once per module load.
  */
 static void b43_i96p_second_pulse(struct b43_wldev *dev)
@@ -8036,7 +8036,7 @@ static void b43_i96p_second_pulse(struct b43_wldev *dev)
 		return;
 	i96p_done = true;
 	b43info(dev->wl, "i96p: second pulse before watchdog\n");
-#ifdef B43_ARM_96P_FULL
+#ifdef B43_ARM_96G14P_FULL
 	b43_radio_2069_init(dev);
 #else
 	{
@@ -8049,7 +8049,7 @@ static void b43_i96p_second_pulse(struct b43_wldev *dev)
 		b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0000);
 		b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0001);
 		b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0000);
-#ifndef B43_ARM_96P_NOTAB
+#ifndef B43_ARM_96G14P_NOTAB
 		if (dev->phy.radio_rev == 4 || dev->dev->chip_id == 0xaa52)
 			r2069_upload_inittabs(dev);
 #endif
@@ -8088,8 +8088,8 @@ static int b43_op_start(struct ieee80211_hw *hw)
 		if (err)
 			goto out_mutex_unlock;
 #endif
-#if defined(B43_ARM_96P) || defined(B43_ARM_96P_NOTAB) || \
-	defined(B43_ARM_96P_FULL)
+#if defined(B43_ARM_96G14P) || defined(B43_ARM_96G14P_NOTAB) || \
+	defined(B43_ARM_96G14P_FULL)
 		b43_i96p_second_pulse(dev);
 #endif
 	}

@@ -13,6 +13,8 @@ read). In the window, count:
 - PHY writes to 0x0408, 0x040c, 0x0417, 0x0728, 0x0415, 0x040e, 0x0416,
   0x0720,
 - all RAD writes.
+Grid 14 adds the same counts for the init region, from the first op of
+the trace up to the window start, on lines that start with "init ".
 Only counts and op numbers are printed, no value.
 """
 
@@ -77,32 +79,43 @@ def main():
             continue
         lo, hi = win
         print(f"window #{lo}-#{hi}")
-        tab_count = 0
-        rad_count = 0
-        core_count = {b: 0 for b in PER_CORE}
-        phy_count = {a: 0 for a in PHY_COUNTS}
-        rad_reg_count = {a: 0 for a in RAD_COUNTS}
-        for n, sp, k, a in ops:
-            if k != "WR" or not lo < n < hi:
-                continue
-            if sp == "RAD":
-                rad_count += 1
-                if a in tab:
-                    tab_count += 1
-                if a in core_of:
-                    core_count[core_of[a]] += 1
-                if a in rad_reg_count:
-                    rad_reg_count[a] += 1
-            elif a in phy_count:
-                phy_count[a] += 1
-        print(f"RAD inittab writes {tab_count}")
-        for b in PER_CORE:
-            print(f"RAD 0x?{b:03x} writes {core_count[b]}")
-        for a in RAD_COUNTS:
-            print(f"RAD 0x{a:04x} writes {rad_reg_count[a]}")
-        for a in PHY_COUNTS:
-            print(f"PHY 0x{a:04x} writes {phy_count[a]}")
-        print(f"RAD writes total {rad_count}")
+        report(ops, span=(lo, hi), tab=tab, core_of=core_of, prefix="")
+        # grid 14: the init region, from the start of the trace up to
+        # (not including) the window start op
+        first = ops[0][0] if ops else lo
+        print(f"init region #{first}-#{lo}")
+        report(ops, span=(first - 1, lo), tab=tab, core_of=core_of, prefix="init ")
+
+
+def report(ops, *, span, tab, core_of, prefix):
+    """Print write counts for ops with span[0] < op number < span[1]."""
+    lo, hi = span
+    tab_count = 0
+    rad_count = 0
+    core_count = {b: 0 for b in PER_CORE}
+    phy_count = {a: 0 for a in PHY_COUNTS}
+    rad_reg_count = {a: 0 for a in RAD_COUNTS}
+    for n, sp, k, a in ops:
+        if k != "WR" or not lo < n < hi:
+            continue
+        if sp == "RAD":
+            rad_count += 1
+            if a in tab:
+                tab_count += 1
+            if a in core_of:
+                core_count[core_of[a]] += 1
+            if a in rad_reg_count:
+                rad_reg_count[a] += 1
+        elif a in phy_count:
+            phy_count[a] += 1
+    print(f"{prefix}RAD inittab writes {tab_count}")
+    for b in PER_CORE:
+        print(f"{prefix}RAD 0x?{b:03x} writes {core_count[b]}")
+    for a in RAD_COUNTS:
+        print(f"{prefix}RAD 0x{a:04x} writes {rad_reg_count[a]}")
+    for a in PHY_COUNTS:
+        print(f"{prefix}PHY 0x{a:04x} writes {phy_count[a]}")
+    print(f"{prefix}RAD writes total {rad_count}")
 
 
 if __name__ == "__main__":
