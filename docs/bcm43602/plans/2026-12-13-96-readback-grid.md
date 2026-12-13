@@ -514,6 +514,64 @@ Arrival, in the window from the call 1 restore to the call 2 save read:
 - 96S is a fix candidate: the radio init sequence must run again before the second tempsense, as macOS does in its re-init. The exact sub-step (init, pwron, rccal or afe_lpf_stage) is not isolated yet.
 - 0x033 still first differs at mac #51518 (mask 0xc000) in all arms.
 
+## Grid 8 (96S sub-steps)
+
+Grid 8 splits 96S into four steps. Each step has its own define. The block keeps the step order and the once-only flag. `-DB43_ARM_96S` still turns on all four steps.
+
+| bit | define | step |
+|---|---|---|
+| 0 | `B43_ARM_96S_INIT` | `b43_radio_2069_init()` |
+| 1 | `B43_ARM_96S_PWRON` | `b43_radio_2069_pwron()` |
+| 2 | `B43_ARM_96S_RCCAL` | `b43_radio_2069_rccal()` |
+| 3 | `B43_ARM_96S_LPF` | `b43_radio_2069_afe_lpf_stage()` |
+
+Arm kN is f0 plus the steps of the bits of N. k0 = f0. k15 = f0 + all four (= h1).
+
+| arm | INIT | PWRON | RCCAL | LPF |
+|---|---|---|---|---|
+| k0 | - | - | - | - |
+| k1 | + | - | - | - |
+| k2 | - | + | - | - |
+| k3 | + | + | - | - |
+| k4 | - | - | + | - |
+| k5 | + | - | + | - |
+| k6 | - | + | + | - |
+| k7 | + | + | + | - |
+| k8 | - | - | - | + |
+| k9 | + | - | - | + |
+| k10 | - | + | - | + |
+| k11 | + | + | - | + |
+| k12 | - | - | + | + |
+| k13 | + | - | + | + |
+| k14 | - | + | + | + |
+| k15 | + | + | + | + |
+
+Hypotheses:
+- H15: RC cal alone makes RAD 0x025 equal.
+- H16: radio init alone makes RAD 0x025 equal.
+- H17: radio init makes RAD 0x025 equal only together with power-on or the AFE/LPF stage.
+
+Predictions for RAD 0x025 at tempsense call 2:
+- H15: equal in every arm with RCCAL (k4-k7, k12-k15). Differs in all other arms.
+- H16: equal in every arm with INIT (odd k). Differs in every even k.
+- H17: differs in k1. Equal in k3, k9, k11 and the arms that add RCCAL to these (k7, k13, k15). Differs in every arm without INIT.
+- k0 and k15 must repeat h0 (differs) and h1 (equal). If not, the grid is void.
+
+Refutation:
+- H15 is refuted if an arm with RCCAL that arrives still differs, or an arm without RCCAL is equal.
+- H16 is refuted if k1 differs, or an arm without INIT is equal.
+- H17 is refuted if k1 is equal, or k3, k9 and k11 all differ.
+- If none holds, 0x025 needs a step combination that the three hypotheses do not name. Read the full 16-arm table.
+
+Equal chip reads vary by about 4 between runs of one build (grid 7: h0 221, f0 225). Differences below 4 are not significant. The 0x025 verdict uses only the 0x025 accesses.
+
+Arrival (`scripts/i96/arrival7.py`, same window as grid 7, call 1 restore to call 2 save read). h1 gave 3/5/5 and h0 gave 0/2/2 for RAD 0x?3c, 0x?16e, 0x?0b. From the code:
+- INIT gives +3 at 0x?3c and +3 at 0x?16e. These are the 96E sets in `b43_radio_2069_init()`, one per core, 3 cores. f0 has 96E, so the sets run in the replay.
+- PWRON gives +3 at 0x?0b. `b43_radio_2069_pwron()` writes RAD 0x40b three times (clear kick, set kick, clear kick). The polls are reads.
+- RCCAL and LPF write none of the three counters. RCCAL arrival shows as RAD 0x410-0x416 and 0x8ea writes. LPF arrival shows as RAD 0x?45 and 0x?49 writes.
+- Expected per arm: 0x?3c = 3 x INIT, 0x?16e = 2 + 3 x INIT, 0x?0b = 2 + 3 x PWRON.
+- `arrival7.py` does not count the RCCAL and LPF marks. A step without a count is reported as arrival not measured. It is not void.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

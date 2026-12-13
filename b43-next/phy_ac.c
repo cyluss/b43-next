@@ -10371,20 +10371,47 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 		}
 #endif
 #ifdef B43_ARM_96S
+		/* issue 96 grid 7: 96S is all four grid 8 sub-steps */
+#ifndef B43_ARM_96S_INIT
+#define B43_ARM_96S_INIT
+#endif
+#ifndef B43_ARM_96S_PWRON
+#define B43_ARM_96S_PWRON
+#endif
+#ifndef B43_ARM_96S_RCCAL
+#define B43_ARM_96S_RCCAL
+#endif
+#ifndef B43_ARM_96S_LPF
+#define B43_ARM_96S_LPF
+#endif
+#endif
+#if defined(B43_ARM_96S_INIT) || defined(B43_ARM_96S_PWRON) || \
+	defined(B43_ARM_96S_RCCAL) || defined(B43_ARM_96S_LPF)
 		{
-			/* issue 96: radio init replay as in op_software_rfkill, once */
+			/*
+			 * issue 96: radio init replay as in op_software_rfkill,
+			 * once. Grid 8 switches each step on its own define.
+			 */
 			static bool i96s_done;
 
 			if (!i96s_done && dev->phy.ac->num_cores &&
 			    dev->phy.ac->coremask) {
 				i96s_done = true;
+#ifdef B43_ARM_96S_INIT
 				b43_radio_2069_init(dev);
+#endif
+#ifdef B43_ARM_96S_PWRON
 				b43_radio_2069_pwron(dev);
+#endif
+#ifdef B43_ARM_96S_RCCAL
 				b43_radio_2069_rccal(dev);
+#endif
+#ifdef B43_ARM_96S_LPF
 				b43_radio_2069_afe_lpf_stage(dev,
 					dev->dev->chip_id == 0xaa52 ?
 					(modparam_bcm43602_afe728 & 0x3800) :
 					0x0800);
+#endif
 			}
 		}
 #endif
