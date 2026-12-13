@@ -1101,6 +1101,62 @@ Reading (inference): the Y2B pulse runs in the watchdog body, after the RF contr
 
 Next: put the pulse where macOS has it. The candidate is a second `b43_radio_2069_init`-style prologue plus pulse plus inittab upload before the watchdog starts, without a full core exit (t2 showed a full second pass does not fix 0x025, and t4 without the reset broke the run).
 
+## Grid 14 (plan)
+
+The second bit 0 pulse moves out of the watchdog body. Helper `b43_i96p_second_pulse()` in `main.c` runs once in `b43_op_start()`, right after the first `b43_wireless_core_init()` succeeds (after the 96T2 hook) and before `b43_wireless_core_start()`. So it runs before the first watchdog. A static flag and the INITIALIZED status guard it. It runs only on an AC PHY. It logs `i96p: second pulse before watchdog`.
+
+| define | statements |
+|---|---|
+| `B43_ARM_96P` | read 0x0728, write 0x0728 masked 0x7e7f, read 0x0720, write 0x0720 = 0x03ff, maskset RFCTL_CMD to 0, set 0x0001, clear, then `r2069_upload_inittabs()` (same chip guard as init) |
+| `B43_ARM_96P_NOTAB` | the same without the inittab upload |
+| `B43_ARM_96P_FULL` | `b43_radio_2069_init()` once more, nothing else |
+
+### Arms
+
+All arms are f0 plus the flags below (`build_arm.sh u0`..`u5`).
+
+| arm | flags | role |
+|---|---|---|
+| u0 | none | baseline, same as r0 and t0 |
+| u1 | 96Y2B | wd-body pulse control, same as r2 and t1 |
+| u2 | 96P | prologue, pulse and inittab before the watchdog |
+| u3 | 96P_NOTAB | prologue and pulse, no inittab |
+| u4 | 96P_FULL | whole radio init again |
+| u5 | 96P + 96Y2A | u2 plus the static prologue writes in the wd body |
+
+### Hypotheses
+
+- H33: the pulse before the watchdog makes RAD 0x025 equal and keeps the 40 reads that Y2B moves equal. So the equal count rises above 225 (u2 equal at 0x025 and above 225).
+- H34: the inittab upload after the pulse is needed. u3 differs from u2 in 0x025 or in the equal count by more than 5.
+- H35: the whole radio init again matches better than the prologue-only replay. u4 has a higher equal count than u2 by more than 5.
+
+### Predictions per arm
+
+- u0: 225 equal, 0x025 differs at mac #56033. Otherwise void.
+- u1: about 188 equal, 0x025 equal. Otherwise void.
+- u2: H33 predicts 0x025 equal and more than 225 equal reads.
+- u3: H34 predicts a result different from u2. If H34 is false, u3 equals u2.
+- u4: H35 predicts more equal reads than u2. 0x025 equal if H33 holds.
+- u5: prediction 0x025 as in u2, count lower than u2 (r1 was 38 below r0, t5 was 33 below t2).
+
+### Refutation rules
+
+- H33 is refuted if u2 arrived and 0x025 differs, or the equal count is 225 or less.
+- H34 is refuted if u2 and u3 both arrived and give the same 0x025 result and an equal count within 5.
+- H35 is refuted if u2 and u4 both arrived and u4's equal count is not more than 5 above u2.
+- If u0 does not repeat r0, or u1 does not repeat r2, the grid is void.
+
+### Arrival checks (fork trace)
+
+- The watchdog window must exist in every arm. An arm without it is invalid, as t4 was.
+- PHY 0x0408 writes in the init window against u0, from the code: u2 +3, u3 +3 (prologue clear, set, clear), u4 +4 (init lines 1139, 1146, 1148, 1151), u5 +3 here and +2 in the wd body (Y2A).
+- PHY 0x0728 and 0x0720: +1 each in the init window for u2, u3, u4, u5.
+- RAD inittab writes (0x063a run): +24 for u2 and u5, +24 for u4 (inside init), +0 for u3. u4 also adds the rest of init's RAD writes (body and per-core loop).
+- The log line `i96p: second pulse before watchdog` is present in u2-u5.
+- An arm whose counts do not match is void.
+
+Risks: the replay runs before `b43_wireless_core_start()`, so no IRQ or watchdog runs at the same time. u4 also reruns the per-core loop and the radio body sets, which can change more reads than the pulse. The chip guard of the inittab upload is the same as in init.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
