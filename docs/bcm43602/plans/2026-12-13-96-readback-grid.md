@@ -1062,6 +1062,30 @@ Risks: pass 2 runs `setup_struct_wldev_for_init()` and DMA allocation again. The
 
 Results are not claimed here.
 
+## Grid 13 results (2026-12-13)
+
+Builds 14417-14422 (commit e0e7a2e), chips 14426-14431, checks 14433-14438, arrival 14442.
+
+| arm | run dir | 0x025 | equal / different / missing | fork read of 0x025 | arrival window |
+|---|---|---|---|---|---|
+| t0 f0 | 175136 | differs | 225 / 37 / 18 | #44391 | #23482-#44378 |
+| t1 Y2B | 175209 | equal | 188 / 74 / 18 | - | #23476-#44292, PHY 0x0408 +2 |
+| t2 96T2 | 175242 | differs | 225 / 37 / 18 | #66819 | #45286-#66806 |
+| t3 96T2+Y2B | 175315 | equal | 188 / 74 / 18 | - | #45287-#66226, PHY 0x0408 +2 |
+| t4 96T2 NORESET | 175348 | not read | 192 / 47 / 41 | none | not found (void) |
+| t5 96T2+Y2A | 175422 | differs | 192 / 70 / 18 | #66035 | #45288-#66022, Y2A regs +1 each |
+
+Arrival: in t2, t3 and t5 the watchdog window starts about 21800 ops later than in t0. So the second init pass ran. In t4 the arrival window is not found and the fork never reads 0x025. The t4 "equal" in the check is an absence, not a match. t4 is invalid for H30-H32.
+
+Verdicts:
+- H30 (the second pass alone makes 0x025 equal) is refuted: t2 differs, the same as t0.
+- H31 (the second pass raises the equal-read count above 225) is refuted: t2 has 225, t5 has 192.
+- H32 (the d11 reset is needed) cannot be judged: t4 broke the run before the watchdog.
+- The Y2B pulse is still the only arm part that makes 0x025 equal, with or without the second pass (t1, t3).
+- 0x033 differs at mac #51518 in every arm, as in grids 10-12.
+
+Note: the equal-read count drops from 225 to 188 with Y2B in both one-pass and two-pass runs. So the pulse fixes 0x025 but changes other reads. Which reads move is the next step.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
