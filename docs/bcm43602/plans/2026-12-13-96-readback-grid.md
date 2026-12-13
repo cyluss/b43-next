@@ -285,6 +285,39 @@ In c0 (grid 2) the fork writes none of PHY 0x05a1-0x05ae, 0x05c1-0x05ca and 0x04
 - 96N: one PHY 0x0419 write before the first 0x033 read, and none in the rest of the run. In arms without 96N the count is 0.
 - For each arm, the arm's first writes come before the first 0x033 read. If an arm's write comes after the first 0x033 read, the arm is void.
 
+## Grid 3 results (2026-12-13)
+
+Builds 14175-14182 (d0-d7), chip runs 14183-14190, checks 14192-14199, arrival check 14200 (`scripts/i96/check_arrival3.sh`). 96E is on in all arms.
+
+| arm | 96L | 96M | 96N | chip reads equal /280 | 0x033 first difference | 0x025 |
+|---|---|---|---|---|---|---|
+| d0 | - | - | - | 217 | access 0, read, bit 8 | different |
+| d1 | + | - | - | 224 | access 0, read, bit 8 | different |
+| d2 | - | + | - | 217 | access 1, write, mask 0xe000 | different |
+| d3 | + | + | - | 224 | access 1, write, mask 0xe000 | different |
+| d4 | - | - | + | 218 | access 0, read, bit 8 | different |
+| d5 | + | - | + | 225 | access 0, read, bit 8 | different |
+| d6 | - | + | + | 218 | access 1, write, mask 0xe000 | different |
+| d7 | + | + | + | 225 | access 1, write, mask 0xe000 | different |
+
+Arrival (PHY writes in the whole run / before the first RAD 0x033 read):
+
+| check | d0 | d1 (L) | d2 (M) | d4 (N) | d7 (L M N) |
+|---|---|---|---|---|---|
+| 0x05a1-0x05ae | 0 / 0 | 42 / 21 | 0 / 0 | 0 / 0 | 42 / 21 |
+| 0x05c1-0x05ca | 0 / 0 | 14 / 7 | 0 / 0 | 0 / 0 | 14 / 7 |
+| 0x0001 | 80 / 0 | 80 / 0 | 84 / 4 | 80 / 0 | 84 / 4 |
+| 0x019e | 2325 / 0 | 2325 / 0 | 2333 / 8 | 2325 / 0 | 2333 / 8 |
+| 0x0419 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 1 | 1 / 1 |
+
+All three arms arrived before the first 0x033 read. So:
+
+- H10-M holds: the first RAD 0x033 read is equal to macOS in all four arms with 96M and in none without it. The two PHY 0x0001 reset pulses clear bit 8.
+- H10-L and H10-N are refuted for 0x033.
+- 0x033 now first differs at the next access, the fork pre-init write: field [15:13] differs (mask 0xe000).
+- 0x025 differs in all arms. H6-reinit is refuted for these three steps.
+- Main effects on equal chip reads: 96L +7, 96N +1, 96M 0. The effects add (d7 225 = 217 + 7 + 1).
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
