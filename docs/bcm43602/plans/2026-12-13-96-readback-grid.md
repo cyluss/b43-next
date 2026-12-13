@@ -1494,6 +1494,8 @@ HW job 14596 (6 runs, exit 0). z2 = x0 flags + `-DB43_ARM_96G19` (build 14595): 
 Run 1 (hw 14613, builds 14611/14612) is void. The arm names t1 and t2 were already used by grid 13 in build_arm.sh, and the case statement took the first match: build 14611 logged `KCFLAGS=... -DB43_ARM_96Y2B`, and 14612 built the 96T2 arm. No delay arm ran. The run did show one fact for the 96Y2B arm: RAD 0x?25 equal on all cores in 3/3 runs, with 39 other registers moved from equal to different (job 14615).
 From here on, an arm's name is the hash of its macros (`scripts/i96/build_flags.sh`, user 2026-12-14: "arm 이름을 해시로 변경"). build_arm.sh is frozen.
 
+Run 2 (hw 14634, builds 14631-14633 at 36fac10, arm cache): valid. The module sha256 in arms.tsv matches the cached module of each arm in 9/9 runs. RAD 0x0025 is different in 9/9: 663ee01d03 (baseline) 3/3, 83bc7cd0fc (udelay 10) 3/3, 4676551094 (udelay 100) 3/3. H64a is refuted for 10 and 100 us. H64b is supported. The lead left is the 96Y2B arm of run 1.
+
 Arms: x0 (build 14601), the 10 us arm = x0 macros + `96G20A` (udelay 10 before the tempsense save reads), the 100 us arm = x0 macros + `96G20B` (udelay 100). Their hash ids are in each build's arm_id.txt. Order x0a t1a t2a t2b t1b x0b x0c t1c t2c.
 
 - H64a (timing): the hardware-updated bits of 0x025/0x00e depend on the time before the save read. Prediction: t1 or t2 makes RAD 0x0025 equal on all cores in >= 2 of 3 runs, or changes its class against x0.

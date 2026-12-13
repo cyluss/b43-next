@@ -41,7 +41,13 @@ for a in "$@"; do
   L=${a%%=*}; KO=${a#*=}
   echo "== arm $L"
   LOG=$OUT/$L.run.log; mkdir -p "$OUT/$L"
-  bash "$HERE/../i79/run_x86_once.sh" "$KO" > "$LOG" 2>&1 || fail "$L" "run_x86_once.sh exit $?"
+  # CAPTURE=daily: the daily driver (bcm43602_min_drv) with the options in
+  # DAILY_OPTS, through run_x86_daily.sh. Default: the fork, run_x86_once.sh.
+  if [ "${CAPTURE:-once}" = daily ]; then
+    bash "$HERE/run_x86_daily.sh" "$KO" "$DAILY_OPTS" > "$LOG" 2>&1 || fail "$L" "run_x86_daily.sh exit $?"
+  else
+    bash "$HERE/../i79/run_x86_once.sh" "$KO" > "$LOG" 2>&1 || fail "$L" "run_x86_once.sh exit $?"
+  fi
   RUN=$(sed -n 's/^out: //p' "$LOG" | tail -n 1)
   [ -n "$RUN" ] && [ -d "$RUN" ] || fail "$L" "no 'out:' run dir in $LOG"
   [ -s "$RUN/trace-1.log" ] || fail "$L" "empty trace in $RUN"
@@ -57,7 +63,8 @@ for a in "$@"; do
   RUNS+=("$RUN")
 done
 
-bash "$HERE/check_arrival10.sh" "${RUNS[@]}" > /dev/null
+# The 0x?1a arrival check is for fork arms only.
+[ "${CAPTURE:-once}" = daily ] || bash "$HERE/check_arrival10.sh" "${RUNS[@]}" > /dev/null
 
 {
   printf 'label\tequal\tdifferent\tmissing\trad_0025\n'
