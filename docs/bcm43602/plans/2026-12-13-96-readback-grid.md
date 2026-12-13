@@ -1395,7 +1395,33 @@ Verdicts:
 - H40 is not refuted by its rule. Its w2 prediction (equal) is wrong: with site B off, the last read is site C and it still differs while site A runs. So the site A write changes the value that site C reads. Revised H40: macOS has only the site C access, and sites A and B are extra. Site A changes the chip state, site B moves the compared read.
 - The equal count moves by 3 in w3a and w3c (the three 0x033 reads). w3b (216) and w2b (221) are below the other runs of their arm. The cause is not known (Grid 15 v3a had the same kind of outlier).
 
-The fix is not chosen here. Site A and site B also write other fields, and their removal is not checked against the other 277 reads.
+Class changes against w0a (job 14567, `scripts/regtrace/run_class_diff.sh`, classes only):
+
+- w3a and w3c: only RAD 0x0033, 0x0233, 0x0433 change (different to equal). The other 277 reads keep their class.
+- w3b: the same 3, plus PHY 0x0321-0x0336 (8 reads, step 3) and PHY 0x0b10-0x0b13 go equal to different.
+- w2b: PHY 0x0b10-0x0b13 go equal to different. w2a has no change.
+- w1a: no change.
+
+So removing sites A and B changes no other read in 2 of 3 runs. The w3b and w2b drops are in round b only and in reads that w2a, w3a and w3c keep equal. They are not tied to the arm (estimate: run-to-run spread of those reads; n=2 runs, cause not checked).
+
+## RAD 0x033 fix check (2026-12-13)
+
+The source now skips the 0x033 access at sites A and B when `chip_id == 0xaa52` (user choice 1: BCM43602 only, other chips unchanged). Arm x0 is f0 with this source (build 14568). HW job 14570 ran x0 3 times.
+
+| check | expected | x0a / x0b / x0c | job |
+|---|---|---|---|
+| equal of 280 | 228 ± 4 | 228 / 228 / 228 | 14570 |
+| RAD 0x033 cores 0-2 | equal | equal / equal / equal | 14572 |
+| 0x033 reads/writes per core | 1/1 | 1/1 / 1/1 / 1/1 | 14572 |
+| class changes against Grid 16 w0a | only the 3 RAD 0x033 rows | only the 3 rows | 14573 |
+
+All checks pass. RAD 0x025 stays different (separate cause).
+
+## RAD 0x01a chain (regtrace explain, job 14571)
+
+- On each core the chain is: last read, write-back of a saved read, then a write that differs from macOS by 2 bits. No differing read is in the window before that write.
+- The fork write follows the reads of `b43_phy_ac_chain_range_save()` (0x01e, 0x01f, 0x024, 0x170, 0x01a). So it is in `b43_phy_ac_cal_radio_setup()` after the save (estimate from op order, not checked line by line).
+- macOS does the read-modify-write of 0x01f and 0x170 per core before the next core's 0x01a. On core 0 it writes 0x054b, 0x054c and 0x040b first. The fork has no such writes at that point.
 
 ## Measurement
 

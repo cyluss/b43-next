@@ -102,7 +102,13 @@ def cmd_explain(args):
             else:
                 lines.append(f"{d.key}: first diff fork #{fn} mac #{mn} {d.kind}")
             for s in diff_mod.explain(fork, mac, fork_n=fn, mac_n=mn):
-                lines.append(f"  {s.key}\t{s.verdict}\tfork #{s.fork_n}\tmac #{s.mac_n}")
+                bits = "" if s.bits is None else f"\tdiff bits {s.bits}"
+                lines.append(f"  {s.key}\t{s.verdict}\tfork #{s.fork_n}\tmac #{s.mac_n}{bits}")
+            if s.verdict.startswith("no differing read"):
+                fi = diff_mod._index_of(fork, s.fork_n)
+                mi = diff_mod._index_of(mac, s.mac_n)
+                lines.append("    fork before: " + "; ".join(diff_mod._before(fork, fi)))
+                lines.append("    mac before:  " + "; ".join(diff_mod._before(mac, mi)))
     path = os.path.join(out_dir(), "explain.txt")
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")

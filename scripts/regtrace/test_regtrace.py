@@ -79,6 +79,12 @@ def test_explain_follows_write_back_to_save_read():
         ("last writes diff", 3), ("write-back of an earlier read", 1)]
 
 
+def test_diff_bits_counts_xor_bits():
+    a = ops.parse_line("#1 cpu0 RAD.WR addr=0x001a val=0x00b1")
+    b = ops.parse_line("#1 cpu0 RAD.WR addr=0x001a val=0x0011")
+    assert diff.diff_bits(a, b) == 2
+
+
 def test_explain_stops_on_equal_writes():
     fork = _ctl(["#1 cpu0 RAD.WR addr=0x0033 val=0x0010",
                  "#2 cpu0 RAD.RD addr=0x0033 val=0x0012"])

@@ -4902,6 +4902,16 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 					(u16)~0x1000, 0x1000);
 #if defined(B43_ARM_96G16A)
 			/* issue 96 grid 16: no 0x033 access at this site */
+#else
+			/*
+			 * #96 grid 16: macOS touches RAD 0x?33 once per init, at
+			 * the #86 H3 loop. This extra access changes the value
+			 * that loop reads back (jobs 14563, 14566).
+			 */
+			if (dev->dev->chip_id == 0xaa52)
+				continue;
+#endif
+#if defined(B43_ARM_96G16A)
 #elif defined(B43_ARM_96G) || defined(B43_ARM_96O)
 			/* macOS capture, issue 96 (96G or 96O) */
 			b43_radio_maskset(dev, 0x0033 + rad_stride,
@@ -5650,6 +5660,12 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x000c,
 			b43_phy_ac_agc_ee(dev, core) & 0x000c);
 #ifndef B43_ARM_96G16B
+	/*
+	 * #96 grid 16: macOS has no RAD 0x?33 access in this transition
+	 * (jobs 14563, 14566). The d6220 capture has it.
+	 */
+	if (dev->dev->chip_id == 0xaa52)
+		return;
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
 	    dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20)
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0x00f0, 0x0060);

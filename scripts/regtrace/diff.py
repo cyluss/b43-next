@@ -143,6 +143,14 @@ class Step:
     verdict: str
     fork_n: int | None
     mac_n: int | None
+    bits: int | None = None
+
+
+def diff_bits(a, b):
+    """Count of differing bits between two ops' values, None if one has none."""
+    if a.val is None or b.val is None:
+        return None
+    return bin(a.val ^ b.val).count("1")
 
 
 def _last_write(ops_list, pos, key):
@@ -215,7 +223,7 @@ def explain(fork, mac, *, fork_n, mac_n, depth=DEPTH):
         if (fwo.kind, fwo.val, fwo.mask) == (mwo.kind, mwo.val, mwo.mask):
             chain.append(Step(name, "last writes eq, read differs", fwo.n, mwo.n))
             break
-        chain.append(Step(name, "last writes diff", fwo.n, mwo.n))
+        chain.append(Step(name, "last writes diff", fwo.n, mwo.n, diff_bits(fwo, mwo)))
         fb, mb = _write_back_source(fork, fw), _write_back_source(mac, mw)
         if fb is not None and mb is not None and (key, "wb", fb) not in seen:
             # both writes put back a value read earlier from the same
