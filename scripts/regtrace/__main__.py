@@ -110,6 +110,35 @@ def cmd_explain(args):
     print(f"wrote {path}")
 
 
+def cmd_access(args):
+    """Read and write counts per register and range. No values."""
+    ranges = [tuple(int(x) for x in r.split(":")) for r in args.ranges]
+    names = set(args.regs)
+    cnt = collections.Counter()
+    for op in ops_mod.read_ops(args.ops):
+        if op.addr is None or op.space not in ("PHY", "RAD"):
+            continue
+        name = ops_mod.key_name(op.space, op.addr)
+        if name not in names and ops_mod.fold_key(op.space, op.addr)[0] not in names:
+            continue
+        kind = "RD" if op.kind == "RD" else ("WR" if op.kind in diff_mod.WRITE_KINDS else None)
+        if kind is None:
+            continue
+        for i, (s, e) in enumerate(ranges):
+            if s <= op.n <= e:
+                cnt[(name, i, kind)] += 1
+    keys = sorted({k[0] for k in cnt})
+    lines = ["register\t" + "\t".join(f"r{i} rd/wr" for i in range(len(ranges)))]
+    for k in keys:
+        lines.append(k + "\t" + "\t".join(
+            f"{cnt[(k, i, 'RD')]}/{cnt[(k, i, 'WR')]}" for i in range(len(ranges))))
+    path = os.path.join(out_dir(), "access.tsv")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines[:MAX_ROWS]))
+    print(f"wrote {path}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="regtrace")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -122,6 +151,11 @@ def main(argv=None):
     s.add_argument("--fork", required=True)
     s.add_argument("--ranges", nargs="+", required=True)
     s.set_defaults(func=cmd_state)
+    c = sub.add_parser("access")
+    c.add_argument("--ops", required=True)
+    c.add_argument("--ranges", nargs="+", required=True)
+    c.add_argument("--regs", nargs="+", required=True)
+    c.set_defaults(func=cmd_access)
     for name, func in (("first-diff", cmd_first_diff), ("explain", cmd_explain)):
         d = sub.add_parser(name)
         d.add_argument("--mac", required=True)

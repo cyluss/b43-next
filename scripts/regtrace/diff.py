@@ -165,11 +165,11 @@ def explain(fork, mac, *, fork_n, mac_n, depth=DEPTH):
         else:
             fw, mw = _last_write(fork, fp, key), _last_write(mac, mp, key)
         if fw is None and mw is None:
-            chain.append(Step(name, "no write on either side", fo.n, mo.n))
+            chain.append(Step(name, "no write before the read on either side", fo.n, mo.n))
             break
         if fw is None or mw is None:
             side = "fork" if fw is None else "macOS"
-            chain.append(Step(name, f"no write on the {side} side", fo.n, mo.n))
+            chain.append(Step(name, f"no write before the read on the {side} side", fo.n, mo.n))
             break
         fwo, mwo = fork[fw], mac[mw]
         if (fwo.kind, fwo.val, fwo.mask) == (mwo.kind, mwo.val, mwo.mask):

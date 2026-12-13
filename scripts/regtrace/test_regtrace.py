@@ -39,7 +39,7 @@ def test_explain_follows_differing_read_before_write():
     chain = diff.explain(fork, mac, fork_n=3, mac_n=3)
     assert [(s.key, s.verdict) for s in chain] == [
         ("RAD 0x0033", "last writes diff"),
-        ("PHY 0x0408", "no write on either side")]
+        ("PHY 0x0408", "no write before the read on either side")]
 
 
 def test_last_read_pair_takes_last_reads():
