@@ -7,7 +7,7 @@ BAR0 MMIO accesses of the stock macOS driver while it brings up a BCM43602, with
 ## How it was captured
 
 - Host: MacBook Pro 2015 running Linux. The card (PCI 0000:03:00.0) was handed to a QEMU guest with VFIO.
-- Guest: macOS Recovery with the stock Wi-Fi driver. The macOS version was not recorded.
+- Guest: macOS 12.7.4 (21H1123) Recovery of this MacBook, with the stock Wi-Fi driver. `SystemVersion.plist` on the Recovery volume and `sw_vers` in the guest both give this version. The version of the Wi-Fi driver itself was not recorded.
 - QEMU `vfio_region_read` and `vfio_region_write` trace events, 2026-11-28.
 - Decoded with `b43trace bus.mmio2ops --format qemu-vfio` (b43-next-trace-tools) into one line per access.
 
