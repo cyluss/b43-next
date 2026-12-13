@@ -6704,7 +6704,7 @@ static void b43_phy_ac_pwr_report(struct b43_wldev *dev)
  * Nothing to do on a channel without the radar duty, where the switch
  * already calibrated.
  */
-#if defined(B43_ARM_96M) || defined(B43_ARM_96P)
+#if defined(B43_ARM_96M) || defined(B43_ARM_96P) || defined(B43_ARM_96Q)
 /*
  * issue 96: the two PHY 0x0001 reset pulses of the macOS capture, each
  * inside the forced clock and the 0x019e gate (bit 1 set, then bit 0;
@@ -7143,6 +7143,10 @@ static void b43_phy_ac_op_channel_calibrate(struct b43_wldev *dev,
 	if (dev->radar_arm)
 		ieee80211_queue_delayed_work(dev->wl->hw, &dev->phy.work,
 				msecs_to_jiffies(B43_RADAR_POLL_MS));
+#ifdef B43_ARM_96Q
+	/* issue 96: the reset pulses of 96M again, before the per-tune tempsense */
+	b43_phy_ac_reset_pulses(dev);
+#endif
 	if (b43_phy_ac_cal_reads_temp(dev)) {
 		B43_AC_BLOCK(dev, "tempsense");
 		b43_phy_ac_tempsense(dev);

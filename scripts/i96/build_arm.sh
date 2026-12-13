@@ -33,6 +33,9 @@ case "$1" in
   e1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O" ;;
   e2) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96P" ;;
   e3) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96P" ;;
+  # grid 5: e1 plus the pulses before the per-tune tempsense (96Q)
+  f0) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O" ;;
+  f1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96Q" ;;
   *) echo "unknown arm $1" >&2; exit 2 ;;
 esac
 HERE=$(cd "$(dirname "$0")" && pwd)

@@ -393,6 +393,20 @@ Arrival:
 - Equal chip reads stay at 225 in all arms. 0x025 differs in all arms.
 - Next: find the fork call site of the second tempsense (line ~7113 or the watchdog), and put the 96P pulses there.
 
+## Grid 5 (96Q)
+
+96Q puts the 96M reset pulses in `b43_phy_ac_op_channel_calibrate()`, just before its tempsense. That is the per-tune site. The 96P site in `b43_phy_ac_bss_up()` did not run in grid 4.
+
+| arm | flags |
+|---|---|
+| f0 | 96E 96L 96M 96N 96O |
+| f1 | f0 + 96Q |
+
+- H12: the chip does not react in tempsense call 2 because the fork has no reset pulses before it. Prediction: in f1, RAD 0x?25 bits 8-7 are equal to macOS at mac #56033. Refuted if the pulses arrive and the bits still differ.
+- H12-none: the pulses do not change 0x025. Then the next arm is the PLL block before call 2.
+- Arrival: f1 has more PHY 0x0001 and 0x019e writes after the first 0x033 read than f0 (`scripts/i96/check_arrival4.sh`). If the counts are equal, f1 is void.
+- Two arms only: f0 repeats e1 as the same-session baseline.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
