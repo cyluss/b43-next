@@ -684,6 +684,71 @@ Verdicts:
 
 Next: split the per-core loop (phy_ac.c about 1183-1192) and the inittab upload (`r2069_upload_inittabs()`) into two arms, same place and guard.
 
+## Grid 10 (inittab vs per-core loop)
+
+Grid 10 replays the rest of `b43_radio_2069_init()` once, at the 96U/96V place in `b43_phy_ac_wd_body()`, with the same once-only flag style and guard. The replays copy the statements. They do not call init. Every statement of init is in exactly one of U, V, W, X, Y.
+
+| define | part | statements (`b43-next/phy_ac.c`) |
+|---|---|---|
+| `B43_ARM_96W` | inittab upload | 1159-1160: `r2069_upload_inittabs()` (24 RAD writes, `b43_r2069_prefregs_rev4` in `radio_2069.c` 1034-1044), same chip guard |
+| `B43_ARM_96X` | per-core loop | 1183-1192: per core (stride 0x200) maskset RAD 0x?126, 0x?127, 0x?06f three times, 0x?065 |
+| `B43_ARM_96Y` | rest | 1129 read PHY 0x0728, 1136-1151 PHY prologue with the 1032 us hold, 1163-1170 RAD 0x096b, 0x096c, 0x0407, 0x055e sets, 1193-1201 the 96E per-core sets of 0x?3c and 0x?16e |
+
+When several are on, they run in init's order: Y prologue, W, Y body sets, X, Y 96E sets.
+
+| arm | 96W | 96X | 96Y |
+|---|---|---|---|
+| p0 (= f0) | - | - | - |
+| p1 | + | - | - |
+| p2 | - | + | - |
+| p3 | + | + | - |
+| p4 | - | - | + |
+| p5 | + | + | + |
+
+Hypotheses:
+- H22: the inittab upload W alone makes RAD 0x025 equal.
+- H23: the per-core loop X alone makes RAD 0x025 equal.
+- H24: W and X are both needed.
+- H25: Y is needed (alone or with W and X).
+
+Predictions for RAD 0x025 at tempsense call 2:
+
+| arm | H22 | H23 | H24 | H25 |
+|---|---|---|---|---|
+| p0 | differs | differs | differs | differs |
+| p1 | equal | differs | differs | differs |
+| p2 | differs | equal | differs | differs |
+| p3 | equal | equal | equal | differs |
+| p4 | differs | differs | differs | equal or differs |
+| p5 | equal | equal | equal | equal |
+
+Refutation:
+- H22 is refuted if p1 arrives and differs, or p2 or p4 is equal.
+- H23 is refuted if p2 arrives and differs, or p1 or p4 is equal.
+- H24 is refuted if p1, p2 or p4 is equal, or p3 arrives and differs.
+- H25 is refuted if p1, p2 or p3 is equal, or p5 arrives and differs.
+- If p5 arrives and differs, the full init effect of Grid 8 is not the sum of its statements at this place. Then check the order or the state that init reads.
+- p0 must repeat m0 (0x025 differs at mac #56033). If not, the grid is void.
+
+Arrival. `scripts/i96/arrival10.py` (run by `check_arrival10.sh RUN_DIR ...`) uses the window of `arrival9.py`. It counts RAD writes to the 24 inittab addresses (read from `b43_r2069_prefregs_rev4`), RAD writes to 0x?126, 0x?127, 0x?06f, 0x?065, 0x?3c, 0x?16e (cores 0-2), PHY writes to 0x0408, 0x040c, 0x0417, 0x0728, and all RAD writes. Extra writes per arm against p0, from the code (3 cores):
+
+| counter | W adds | X adds | Y adds |
+|---|---|---|---|
+| RAD inittab addresses | 24 | 0 | 2 (0x0407, 0x055e) |
+| RAD 0x?126 | 0 | 3 | 0 |
+| RAD 0x?127 | 0 | 3 | 0 |
+| RAD 0x?06f | 0 | 9 | 0 |
+| RAD 0x?065 | 0 | 3 | 0 |
+| RAD 0x?3c | 0 | 0 | 3 |
+| RAD 0x?16e | 0 | 0 | 3 |
+| PHY 0x0408 | 0 | 0 | 4 |
+| PHY 0x040c | 0 | 0 | 1 |
+| PHY 0x0417 | 0 | 0 | 1 |
+| PHY 0x0728 | 0 | 0 | 1 |
+| RAD writes total | 24 | 18 | 14 |
+
+An arm whose counts do not match p0 plus this table did not arrive. Its verdict is void.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

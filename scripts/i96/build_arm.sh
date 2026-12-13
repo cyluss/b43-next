@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #96: build one arm of the 2^3 grid. Usage: build_arm.sh b0..b7, c0..c7, d0..d7, e0..e3, f0, f1, g1, h0..h3, k0..k15 or m0..m3
+# #96: build one arm of the 2^3 grid. Usage: build_arm.sh b0..b7, c0..c7, d0..d7, e0..e3, f0, f1, g1, h0..h3, k0..k15, m0..m3 or p0..p5
 set -euo pipefail
 case "$1" in
   b0) F="" ;;
@@ -65,6 +65,13 @@ case "$1" in
   m1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96U" ;;
   m2) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96V" ;;
   m3) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96U -DB43_ARM_96V" ;;
+  # grid 10: f0 plus the inittab upload (96W), per-core loop (96X) and the rest of init (96Y) before call 2
+  p0) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O" ;;
+  p1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96W" ;;
+  p2) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96X" ;;
+  p3) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96W -DB43_ARM_96X" ;;
+  p4) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96Y" ;;
+  p5) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96W -DB43_ARM_96X -DB43_ARM_96Y" ;;
   *) echo "unknown arm $1" >&2; exit 2 ;;
 esac
 HERE=$(cd "$(dirname "$0")" && pwd)

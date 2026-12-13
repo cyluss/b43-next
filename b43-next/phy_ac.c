@@ -10453,6 +10453,93 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 			}
 		}
 #endif
+#if defined(B43_ARM_96W) || defined(B43_ARM_96X) || defined(B43_ARM_96Y)
+		{
+			/*
+			 * issue 96 grid 10: replay the rest of b43_radio_2069_init,
+			 * once. 96W is the inittab upload (line 1159-1160), 96X the
+			 * per-core loop (lines 1183-1192), 96Y all other statements
+			 * not in 96U or 96V (1129, 1136-1151, 1163-1170, 1193-1201).
+			 * The parts run in init's order.
+			 */
+			static bool i96wxy_done;
+
+			if (!i96wxy_done && dev->phy.ac->num_cores &&
+			    dev->phy.ac->coremask) {
+				unsigned int i96_core;
+				u16 i96_stride;
+
+				i96wxy_done = true;
+				(void)i96_core;
+				(void)i96_stride;
+#ifdef B43_ARM_96Y
+				{
+					u16 i96y_728;
+
+					i96y_728 = b43_phy_read_log(dev, 0x0728);
+					b43_phy_write(dev, 0x0415, 0x0000);
+					b43_phy_write(dev, 0x040e, 0x0000);
+					b43_phy_write(dev, 0x040c, 0x2000);
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x03c7, 0x0000);
+					b43_phy_write(dev, 0x0417, 0x0000);
+					b43_phy_write(dev, 0x0416, 0x000d);
+					b43_phy_write(dev, 0x0728, i96y_728 & 0x7e7f);
+					b43_phy_read_log(dev, 0x0720);
+					b43_phy_write(dev, 0x0720, 0x03ff);
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x03c7, 0x0000);
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x03c7, 0x0001);
+					fsleep(1032);
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x03c7, 0x0000);
+				}
+#endif
+#ifdef B43_ARM_96W
+				if (dev->phy.radio_rev == 4 ||
+				    dev->dev->chip_id == 0xaa52)
+					r2069_upload_inittabs(dev);
+#endif
+#ifdef B43_ARM_96Y
+				b43_radio_set(dev, 0x096b, 0x0800);
+				b43_radio_set(dev, 0x096b, 0x4000);
+				b43_radio_set(dev, 0x096c, 0x0800);
+				b43_radio_set(dev, 0x096b, 0x8000);
+				b43_radio_set(dev, 0x096b, 0x1000);
+				b43_radio_set(dev, 0x096b, 0x0004);
+				b43_radio_set(dev, 0x0407, 0x0002);
+				b43_radio_set(dev, 0x055e, 0x0010);
+#endif
+#ifdef B43_ARM_96X
+				for (i96_core = 0;
+				     i96_core < dev->phy.ac->num_cores; i96_core++) {
+					i96_stride = (u16)(i96_core * 0x200);
+					b43_radio_maskset(dev, 0x0126 + i96_stride,
+							  (u16)~0x0300, 0x0100);
+					b43_radio_maskset(dev, 0x0127 + i96_stride,
+							  (u16)~0x0003, 0x0002);
+					b43_radio_maskset(dev, 0x006f + i96_stride,
+							  (u16)~0x0004, 0x0000);
+					b43_radio_maskset(dev, 0x006f + i96_stride,
+							  (u16)~0x0001, 0x0000);
+					b43_radio_maskset(dev, 0x006f + i96_stride,
+							  (u16)~0x0002, 0x0000);
+					b43_radio_maskset(dev, 0x0065 + i96_stride,
+							  (u16)~0x0001, 0x0000);
+				}
+#endif
+#if defined(B43_ARM_96Y) && defined(B43_ARM_96E)
+				for (i96_core = 0;
+				     i96_core < dev->phy.ac->num_cores; i96_core++) {
+					i96_stride = (u16)(i96_core * 0x200);
+					b43_radio_set(dev, 0x003c + i96_stride, 0x0002);
+					b43_radio_set(dev, 0x016e + i96_stride, 0x0008);
+				}
+#endif
+			}
+		}
+#endif
 #ifdef B43_ARM_96T
 		{
 			/* issue 96: PLL channel setup replay at cal_freq, once */
