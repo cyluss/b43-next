@@ -6915,6 +6915,12 @@ static void b43_phy_ac_tempsense_radio_setup(struct b43_wldev *dev, u8 core)
 	u16 s = (u16)(core * 0x200);
 	unsigned int i;
 
+#if defined(B43_ARM_96G20A)
+	/* issue 96 grid 20: delay before the save reads (H64a timing) */
+	udelay(10);
+#elif defined(B43_ARM_96G20B)
+	udelay(100);
+#endif
 	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_tempsense_radio_regs); i++)
 		dev->phy.ac->tempsense_radio_saved[core][i] =
 			b43_radio_read(dev,

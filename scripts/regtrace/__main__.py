@@ -187,34 +187,84 @@ def cmd_pair(args):
     a_ops = list(ops_mod.read_ops(args.a))
     b_ops = list(ops_mod.read_ops(args.b))
     lines = []
-    a_ns = list(args.a_n or [])
-    for spec in args.write_k or []:
-        # "SPACE 0xADDR:K": the K-th write (from 0) of that address in A.
-        name, k = spec.rsplit(":", 1)
-        hits = [o for o in a_ops if o.addr is not None
-                and ops_mod.key_name(o.space, o.addr) == name
-                and o.kind in diff_mod.WRITE_KINDS]
-        if int(k) < len(hits):
-            a_ns.append(hits[int(k)].n)
-        else:
-            lines.append(f"{name}\tA has {len(hits)} writes, no write {k}")
-    for n in a_ns:
+    read_kinds = {"RD"}
+    # (A op number, kinds, word): --a-n and --write-k pair writes, --read-k reads.
+    a_ns = [(n, diff_mod.WRITE_KINDS, "write") for n in args.a_n or []]
+    for specs, kinds, word in ((args.write_k, diff_mod.WRITE_KINDS, "write"),
+                               (args.read_k, read_kinds, "read")):
+        for spec in specs or []:
+            # "SPACE 0xADDR:K": the K-th access (from 0) of that address in A.
+            name, k = spec.rsplit(":", 1)
+            hits = [o for o in a_ops if o.addr is not None
+                    and ops_mod.key_name(o.space, o.addr) == name
+                    and o.kind in kinds]
+            if int(k) < len(hits):
+                a_ns.append((hits[int(k)].n, kinds, word))
+            else:
+                lines.append(f"{name}\tA has {len(hits)} {word}s, no {word} {k}")
+    for n, kinds, word in a_ns:
         i = diff_mod._index_of(a_ops, n)
         op = a_ops[i]
         key = (op.space, op.addr)
         k = sum(1 for o in a_ops[:i]
-                if (o.space, o.addr) == key and o.kind in diff_mod.WRITE_KINDS)
+                if (o.space, o.addr) == key and o.kind in kinds)
         hits = [o for o in b_ops
-                if (o.space, o.addr) == key and o.kind in diff_mod.WRITE_KINDS]
+                if (o.space, o.addr) == key and o.kind in kinds]
         name = ops_mod.key_name(op.space, op.addr)
         if k >= len(hits):
-            lines.append(f"{name}\tA #{n} write {k}\tB has {len(hits)} writes")
+            lines.append(f"{name}\tA #{n} {word} {k}\tB has {len(hits)} {word}s")
             continue
         nib = diff_mod.diff_nibbles(op, hits[k])
-        lines.append(f"{name}\tA #{n} write {k}\tB #{hits[k].n}\t"
-                     f"diff bits {sum(nib)} " + " ".join(
-                         f"{s}{c}" for s, c in zip(("[15:12]", "[11:8]", "[7:4]", "[3:0]"), nib)))
+        line = (f"{name}\tA #{n} {word} {k}\tB #{hits[k].n}\t"
+                f"diff bits {sum(nib)} " + " ".join(
+                    f"{s}{c}" for s, c in zip(("[15:12]", "[11:8]", "[7:4]", "[3:0]"), nib)))
+        # --show-xor (user approval 2026-12-13, #96, RAD 0x?1a, 0x025, 0x024).
+        if args.show_xor and op.val is not None and hits[k].val is not None:
+            line += f"\txor 0x{op.val ^ hits[k].val:04x}"
+        lines.append(line)
     path = os.path.join(out_dir(), "pair.txt")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    print(f"wrote {path}")
+
+
+def cmd_span(args):
+    """Ops A[a0..a1] and B[b0..b1] side by side: kind and register, no values.
+
+    Rows with the same kind and register on both sides also get the
+    differing bit count per nibble.
+    """
+    a_ops = list(ops_mod.read_ops(args.a))
+    b_ops = list(ops_mod.read_ops(args.b))
+
+    def cut(ops, lo, hi):
+        i = diff_mod._index_of(ops, lo)
+        j = diff_mod._index_of(ops, hi)
+        return ops[i:j + 1]
+
+    sa = cut(a_ops, args.a_from, args.a_to)
+    sb = cut(b_ops, args.b_from, args.b_to)
+
+    def label(o):
+        if o is None:
+            return "-"
+        name = ops_mod.key_name(o.space, o.addr) if o.addr is not None else o.space
+        return f"#{o.n} {o.kind} {name}"
+
+    lines = []
+    for k in range(max(len(sa), len(sb))):
+        a = sa[k] if k < len(sa) else None
+        b = sb[k] if k < len(sb) else None
+        row = f"{label(a)}\t{label(b)}"
+        if (a is not None and b is not None and a.kind == b.kind
+                and (a.space, a.addr) == (b.space, b.addr)
+                and a.val is not None and b.val is not None):
+            nib = diff_mod.diff_nibbles(a, b)
+            row += f"\tdiff bits {sum(nib)} " + " ".join(
+                f"{s}{c}" for s, c in zip(("[15:12]", "[11:8]", "[7:4]", "[3:0]"), nib))
+        lines.append(row)
+    path = os.path.join(out_dir(), "span.txt")
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")
     print("\n".join(lines))
@@ -243,7 +293,17 @@ def main(argv=None):
     q.add_argument("--b", required=True)
     q.add_argument("--a-n", type=int, nargs="+")
     q.add_argument("--write-k", nargs="+", metavar="NAME:K")
+    q.add_argument("--read-k", nargs="+", metavar="NAME:K")
+    q.add_argument("--show-xor", action="store_true")
     q.set_defaults(func=cmd_pair)
+    sp = sub.add_parser("span")
+    sp.add_argument("--a", required=True)
+    sp.add_argument("--b", required=True)
+    sp.add_argument("--a-from", type=int, required=True)
+    sp.add_argument("--a-to", type=int, required=True)
+    sp.add_argument("--b-from", type=int, required=True)
+    sp.add_argument("--b-to", type=int, required=True)
+    sp.set_defaults(func=cmd_span)
     for name, func in (("first-diff", cmd_first_diff), ("explain", cmd_explain),
                        ("writes-before", cmd_writes_before)):
         d = sub.add_parser(name)

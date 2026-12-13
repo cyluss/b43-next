@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # #96: build one arm of the 2^3 grid. Usage: build_arm.sh b0..b7, c0..c7, d0..d7, e0..e3, f0, f1, g1, h0..h3, k0..k15, m0..m3, p0..p5, q0..q5, r0..r5 or t0..t5
+# Frozen: add no new names here. New arms use build_flags.sh, which names
+# each arm by the hash of its macros (user 2026-12-14: "arm 이름을 해시로 변경").
 set -euo pipefail
 case "$1" in
   b0) F="" ;;

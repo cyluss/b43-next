@@ -1482,6 +1482,24 @@ HW job 14596 (6 runs, exit 0). z2 = x0 flags + `-DB43_ARM_96G19` (build 14595): 
 - Job 14603: RAD 0x?1a and RAD 0x?33 equal on all cores in 3 of 3 runs. Accesses 18/18 (0x?1a) and 1/1 (0x?33).
 - Pass.
 
+## RAD 0x025 and 0x00e (2026-12-14)
+
+- Job 14606: the fork's RAD 0x0025 writes equal macOS (0 bits). Job 14608: reads 0-2 equal; read 3 (the tempsense save read) differs in bits 8:7.
+- Job 14609: ops between read 2 and read 3 are the same sequence on both sides, every write equal. Only RAD 0x000e read 11 differs (1 bit in [3:0]).
+- Job 14610: RAD 0x000e writes 0-15 equal; reads 0-10 equal; read 11 differs, 8 ops after an equal read, no write between.
+- H63 (a differing write in the span) and H65 (state left by earlier writes) are refuted.
+
+## Grid 20 plan (user 2026-12-14: "네, 앞으로 mbp 그리드 승인 면제")
+
+Run 1 (hw 14613, builds 14611/14612) is void. The arm names t1 and t2 were already used by grid 13 in build_arm.sh, and the case statement took the first match: build 14611 logged `KCFLAGS=... -DB43_ARM_96Y2B`, and 14612 built the 96T2 arm. No delay arm ran. The run did show one fact for the 96Y2B arm: RAD 0x?25 equal on all cores in 3/3 runs, with 39 other registers moved from equal to different (job 14615).
+From here on, an arm's name is the hash of its macros (`scripts/i96/build_flags.sh`, user 2026-12-14: "arm 이름을 해시로 변경"). build_arm.sh is frozen.
+
+Arms: x0 (build 14601), the 10 us arm = x0 macros + `96G20A` (udelay 10 before the tempsense save reads), the 100 us arm = x0 macros + `96G20B` (udelay 100). Their hash ids are in each build's arm_id.txt. Order x0a t1a t2a t2b t1b x0b x0c t1c t2c.
+
+- H64a (timing): the hardware-updated bits of 0x025/0x00e depend on the time before the save read. Prediction: t1 or t2 makes RAD 0x0025 equal on all cores in >= 2 of 3 runs, or changes its class against x0.
+- H64b (analog state from earlier calibration): the delay has no effect. Prediction: t1 and t2 keep RAD 0x0025 different in 3 of 3 runs, like x0.
+- Arrival: `regtrace span` of t1/t2 shows the same ops as x0; the delay itself leaves no op, so arrival is the build KCFLAGS line and a longer phase time is not measured. A grid where x0 is not different in >= 2 of 3 runs is void.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
