@@ -680,7 +680,12 @@ static u16 b43_radio_2069_cal_066d(u16 freq)
 #define B43_ARM_R49_SET 1
 #endif
 #ifndef B43_ARM_R33_HI
+#ifdef B43_ARM_96O
+/* issue 96: macOS writes field [15:12] as b15 set, b14 clr, b13 set */
+#define B43_ARM_R33_HI 0xa000
+#else
 #define B43_ARM_R33_HI 0x4000
+#endif
 #endif
 
 static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
@@ -4895,8 +4900,8 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 					(u16)~0x1000, 0x1000);
 			b43_phy_maskset(dev, 0x0721 + phy_stride,
 					(u16)~0x1000, 0x1000);
-#ifdef B43_ARM_96G
-			/* macOS capture, issue 96 */
+#if defined(B43_ARM_96G) || defined(B43_ARM_96O)
+			/* macOS capture, issue 96 (96G or 96O) */
 			b43_radio_maskset(dev, 0x0033 + rad_stride,
 					  (u16)~0xf000, 0xa000);
 #else
@@ -6699,6 +6704,32 @@ static void b43_phy_ac_pwr_report(struct b43_wldev *dev)
  * Nothing to do on a channel without the radar duty, where the switch
  * already calibrated.
  */
+#if defined(B43_ARM_96M) || defined(B43_ARM_96P)
+/*
+ * issue 96: the two PHY 0x0001 reset pulses of the macOS capture, each
+ * inside the forced clock and the 0x019e gate (bit 1 set, then bit 0;
+ * cleared in reverse order). 2 PHY 0x0001 writes and 4 PHY 0x019e
+ * writes per pulse.
+ */
+static void b43_phy_ac_reset_pulses(struct b43_wldev *dev)
+{
+	unsigned int pulse;
+
+	for (pulse = 0; pulse < 2; pulse++) {
+		b43_phy_ac_force_clock(dev, true);
+		b43_phy_set(dev, 0x019e, 0x0002);
+		b43_phy_set(dev, 0x019e, 0x0001);
+		b43_phy_set(dev, 0x0001, 0x4000);
+		udelay(1);
+		b43_phy_mask(dev, 0x0001, (u16)~0x4000);
+		b43_phy_mask(dev, 0x019e, (u16)~0x0001);
+		b43_phy_mask(dev, 0x019e, (u16)~0x0002);
+		b43_phy_ac_force_clock(dev, false);
+		udelay(2);
+	}
+}
+#endif
+
 static void b43_phy_ac_bss_up(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
@@ -6716,6 +6747,10 @@ static void b43_phy_ac_bss_up(struct b43_wldev *dev)
 	 * the MAC suspended, right after the AMT row restore. The watchdog's
 	 * reading has its own cadence; see b43_phy_ac_watchdog().
 	 */
+#ifdef B43_ARM_96P
+	/* issue 96: the reset pulses of 96M again, before the second tempsense */
+	b43_phy_ac_reset_pulses(dev);
+#endif
 	if (b43_phy_ac_cal_reads_temp(dev))
 		b43_phy_ac_tempsense(dev);
 	b43_mac_enable(dev);
@@ -7172,28 +7207,8 @@ static void b43_phy_ac_pre_init_frontend(struct b43_wldev *dev)
 	b43_phy_ac_set_pdet_on_reset(dev, false);
 
 #ifdef B43_ARM_96M
-	/*
-	 * issue 96: the two PHY 0x0001 reset pulses of the macOS capture, each
-	 * inside the forced clock and the 0x019e gate (bit 1 set, then bit 0;
-	 * cleared in reverse order). 2 PHY 0x0001 writes and 4 PHY 0x019e
-	 * writes per pulse.
-	 */
-	{
-		unsigned int pulse;
-
-		for (pulse = 0; pulse < 2; pulse++) {
-			b43_phy_ac_force_clock(dev, true);
-			b43_phy_set(dev, 0x019e, 0x0002);
-			b43_phy_set(dev, 0x019e, 0x0001);
-			b43_phy_set(dev, 0x0001, 0x4000);
-			udelay(1);
-			b43_phy_mask(dev, 0x0001, (u16)~0x4000);
-			b43_phy_mask(dev, 0x019e, (u16)~0x0001);
-			b43_phy_mask(dev, 0x019e, (u16)~0x0002);
-			b43_phy_ac_force_clock(dev, false);
-			udelay(2);
-		}
-	}
+	/* issue 96: see b43_phy_ac_reset_pulses() */
+	b43_phy_ac_reset_pulses(dev);
 #endif
 
 #ifdef B43_ARM_96N

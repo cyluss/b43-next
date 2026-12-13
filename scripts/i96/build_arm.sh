@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #96: build one arm of the 2^3 grid. Usage: build_arm.sh b0..b7, c0..c7 or d0..d7
+# #96: build one arm of the 2^3 grid. Usage: build_arm.sh b0..b7, c0..c7, d0..d7 or e0..e3
 set -euo pipefail
 case "$1" in
   b0) F="" ;;
@@ -28,6 +28,11 @@ case "$1" in
   d5) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96N" ;;
   d6) F="-DB43_ARM_96E -DB43_ARM_96M -DB43_ARM_96N" ;;
   d7) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N" ;;
+  # grid 4: 96E 96L 96M 96N always on, 2^2 grid of 96O, 96P
+  e0) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N" ;;
+  e1) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O" ;;
+  e2) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96P" ;;
+  e3) F="-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N -DB43_ARM_96O -DB43_ARM_96P" ;;
   *) echo "unknown arm $1" >&2; exit 2 ;;
 esac
 HERE=$(cd "$(dirname "$0")" && pwd)

@@ -318,6 +318,56 @@ All three arms arrived before the first 0x033 read. So:
 - 0x025 differs in all arms. H6-reinit is refuted for these three steps.
 - Main effects on equal chip reads: 96L +7, 96N +1, 96M 0. The effects add (d7 225 = 217 + 7 + 1).
 
+## Grid 4 (96O, 96P)
+
+Written before the chip runs. Source: the read-only trace analysis of d2 and d7 after grid 3. 96E, 96L, 96M and 96N are on in every arm of grid 4. 96F, 96G, 96H, 96I and 96K are off.
+
+### Hypotheses
+
+- H11 (0x033): the fork writes the wrong 0x033 field [15:12]. macOS writes b15 set, b14 clr, b13 set, b12 clr in all its writes. The fork writes b15 clr, b14 set, b13 clr, b12 clr. The fork has two write sites: the pre-init frontend step and the channel setup step.
+- H11-none (0x033): the field change does not make 0x033 equal. Another step after the first write changes 0x033.
+- H12 (0x025): the radio tempsense block needs the two reset pulses before tempsense call 2. In call 1 the block reacts in the fork and in macOS. In call 2 it reacts only in macOS. macOS does a full re-init between the calls. The fork does not.
+- H12-none (0x025): the reset pulses before call 2 do not change the call 2 reaction. Another re-init step is needed (for example the radio PLL block and the power-on step).
+
+### Arms
+
+- `B43_ARM_96O`: the 0x033 field [15:12] is b15 set, b14 clr, b13 set, b12 clr at both write sites. The 96G change of the 0x?728 field is not part of this arm.
+- `B43_ARM_96P`: the two reset pulses of 96M run again in the bss-up step, just before its tempsense call. The pulses are in one helper. 96M and 96P call the same helper.
+
+| arm | 96E 96L 96M 96N | 96O | 96P | KCFLAGS |
+|---|---|---|---|---|
+| e0 | + | - | - | `-DB43_ARM_96E -DB43_ARM_96L -DB43_ARM_96M -DB43_ARM_96N` |
+| e1 | + | + | - | e0 and `-DB43_ARM_96O` |
+| e2 | + | - | + | e0 and `-DB43_ARM_96P` |
+| e3 | + | + | + | e0 and `-DB43_ARM_96O -DB43_ARM_96P` |
+
+`scripts/i96/build_arm.sh e0..e3` sets these flags.
+
+### Predictions per arm
+
+| arm | 0x033 | 0x025 |
+|---|---|---|
+| e0 | different (access 1, write) | different |
+| e1 | equal only if H11 | different |
+| e2 | different (access 1, write) | equal only if H12 |
+| e3 | equal only if H11 | equal only if H12 |
+
+"equal" has the same meaning as in grid 1. e0 is the grid 4 baseline. It is expected to give the d7 counts (225 equal chip reads). Under H12, three call 2 reactions also become equal to macOS: 0x?0e bit 0, 0x?25 bits 8 and 7, 0x?24 bit 9.
+
+### Refutation rules
+
+- H11 is refuted if 0x033 stays different at access 1 in e1 and e3 with the 96O writes arrived.
+- If 0x033 is equal at access 1 and differs at a later access, H11 holds for the write. The later access is the next step.
+- H12 is refuted if 0x025 stays different in e2 and e3 with the 96P pulses arrived. The next arm is the radio PLL block and the power-on step before tempsense call 2.
+- If 0x025 is equal only in e3, the two changes are needed together (interaction).
+- A flag that changes a register outside its prediction is reported as an interaction.
+- The void rules of grid 1 apply: link up, full trace, arrival, #82 noise registers, a second run of the best arm.
+
+### Arrival checks (fork trace)
+
+- 96O: count the fork 0x?33 writes with field [15:13] as b15 set, b14 clr, b13 set. In e1 and e3 all 9 writes (3 per core) have this field. In e0 and e2 the count is 0.
+- 96P: count PHY 0x0001 and PHY 0x019e writes between the end of tempsense call 1 and the start of tempsense call 2. e2 and e3 have 4 more PHY 0x0001 writes and 8 more PHY 0x019e writes there than e0. If the extra writes are not between the two calls, the arm is void. This check also confirms which fork call site gives call 2.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
