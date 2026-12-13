@@ -83,6 +83,7 @@ def test_diff_bits_counts_xor_bits():
     a = ops.parse_line("#1 cpu0 RAD.WR addr=0x001a val=0x00b1")
     b = ops.parse_line("#1 cpu0 RAD.WR addr=0x001a val=0x0011")
     assert diff.diff_bits(a, b) == 2
+    assert diff.diff_nibbles(a, b) == [0, 0, 2, 0]
 
 
 def test_explain_stops_on_equal_writes():

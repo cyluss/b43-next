@@ -103,6 +103,9 @@ def cmd_explain(args):
                 lines.append(f"{d.key}: first diff fork #{fn} mac #{mn} {d.kind}")
             for s in diff_mod.explain(fork, mac, fork_n=fn, mac_n=mn):
                 bits = "" if s.bits is None else f"\tdiff bits {s.bits}"
+                if s.nibbles is not None:
+                    names = ("[15:12]", "[11:8]", "[7:4]", "[3:0]")
+                    bits += " " + " ".join(f"{k}{c}" for k, c in zip(names, s.nibbles))
                 lines.append(f"  {s.key}\t{s.verdict}\tfork #{s.fork_n}\tmac #{s.mac_n}{bits}")
             if s.verdict.startswith("no differing read"):
                 fi = diff_mod._index_of(fork, s.fork_n)
@@ -170,6 +173,38 @@ def cmd_access(args):
     print(f"wrote {path}")
 
 
+def cmd_pair(args):
+    """Compare op N of trace A with the same-numbered write of its address in B.
+
+    "Same-numbered" means the k-th write to that address in both traces.
+    Prints differing bit counts per nibble. No values.
+    """
+    a_ops = list(ops_mod.read_ops(args.a))
+    b_ops = list(ops_mod.read_ops(args.b))
+    lines = []
+    for n in args.a_n:
+        i = diff_mod._index_of(a_ops, n)
+        op = a_ops[i]
+        key = (op.space, op.addr)
+        k = sum(1 for o in a_ops[:i]
+                if (o.space, o.addr) == key and o.kind in diff_mod.WRITE_KINDS)
+        hits = [o for o in b_ops
+                if (o.space, o.addr) == key and o.kind in diff_mod.WRITE_KINDS]
+        name = ops_mod.key_name(op.space, op.addr)
+        if k >= len(hits):
+            lines.append(f"{name}\tA #{n} write {k}\tB has {len(hits)} writes")
+            continue
+        nib = diff_mod.diff_nibbles(op, hits[k])
+        lines.append(f"{name}\tA #{n} write {k}\tB #{hits[k].n}\t"
+                     f"diff bits {sum(nib)} " + " ".join(
+                         f"{s}{c}" for s, c in zip(("[15:12]", "[11:8]", "[7:4]", "[3:0]"), nib)))
+    path = os.path.join(out_dir(), "pair.txt")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    print(f"wrote {path}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="regtrace")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -187,6 +222,11 @@ def main(argv=None):
     c.add_argument("--ranges", nargs="+", required=True)
     c.add_argument("--regs", nargs="+", required=True)
     c.set_defaults(func=cmd_access)
+    q = sub.add_parser("pair")
+    q.add_argument("--a", required=True)
+    q.add_argument("--b", required=True)
+    q.add_argument("--a-n", type=int, nargs="+", required=True)
+    q.set_defaults(func=cmd_pair)
     for name, func in (("first-diff", cmd_first_diff), ("explain", cmd_explain),
                        ("writes-before", cmd_writes_before)):
         d = sub.add_parser(name)

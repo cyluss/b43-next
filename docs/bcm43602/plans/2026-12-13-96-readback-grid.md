@@ -1157,14 +1157,6 @@ All arms are f0 plus the flags below (`build_arm.sh u0`..`u5`).
 
 Risks: the replay runs before `b43_wireless_core_start()`, so no IRQ or watchdog runs at the same time. u4 also reruns the per-core loop and the radio body sets, which can change more reads than the pulse. The chip guard of the inittab upload is the same as in init.
 
-### Grid 14 run 1 invalid
-
-- Jobs: builds 14447-14452, chips 14456-14462, checks 14465-14470, arrival 14473.
-- Defect 1: the first macro names `B43_ARM_96P*` collided with the grid 4 arm `B43_ARM_96P`. So u2 and u5 also compiled the grid 4 code in `phy_ac.c` (the 96M reset pulses before the second tempsense). The grid 14 macros are now `B43_ARM_96G14P`, `B43_ARM_96G14P_NOTAB` and `B43_ARM_96G14P_FULL`.
-- Defect 2: the arrival check counted writes only in the watchdog window. The pulse runs before that window, so its arrival was not measured. `arrival10.py` now also prints the same counts for the init region (lines that start with `init `).
-- Rerun grid 14 with the renamed macros and the init-region count.
-- Reference only (run invalid): equal chip reads of 280: u0 221, u1 188, u2 220, u3 217, u4 209, u5 219. RAD 0x025 was equal only in u1. u0 has the same flags as grid 13 t0 (225) and gave 221.
-
 ## Grid 14 results (2026-12-13)
 
 - Run 1 u3 and u4 had no macro collision, so they stay valid. They were checked again with the init-region count (arrival 14474).
@@ -1421,6 +1413,9 @@ All checks pass. RAD 0x025 stays different (separate cause).
 
 - On each core the chain is: last read, write-back of a saved read, then a write that differs from macOS by 2 bits. No differing read is in the window before that write.
 - The fork write follows the reads of `b43_phy_ac_chain_range_save()` (0x01e, 0x01f, 0x024, 0x170, 0x01a). So it is in `b43_phy_ac_cal_radio_setup()` after the save (estimate from op order, not checked line by line).
+- Job 14574 (bit count per nibble, no values): on all 3 cores both differing writes have their 2 differing bits in [7:4] and none elsewhere. H50 (same field, different value) holds. H51 (a different field left from before the save) is refuted.
+- The two `cal_radio_setup()` values of [7:4] are 0xb (5 GHz) and 0x8 (2.4 GHz). They differ in exactly 2 bits.
+- In these runs the `g` (2.4 GHz) branch of `cal_radio_setup()` runs, so the fork writes 0x8 (job 14583: a build that forces 0x8 writes the same value as f0). Why `g` is true here is not checked. Estimate: macOS writes a value 2 bits from 0x8 in [7:4]. The 5 GHz value 0xb is one such value.
 - macOS does the read-modify-write of 0x01f and 0x170 per core before the next core's 0x01a. On core 0 it writes 0x054b, 0x054c and 0x040b first. The fork has no such writes at that point.
 
 ## Measurement
