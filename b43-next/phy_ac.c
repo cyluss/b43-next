@@ -10453,7 +10453,24 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 			}
 		}
 #endif
-#if defined(B43_ARM_96W) || defined(B43_ARM_96X) || defined(B43_ARM_96Y)
+#ifdef B43_ARM_96Y
+		/* issue 96 grid 11: 96Y is all four groups Y1-Y4 */
+#ifndef B43_ARM_96Y1
+#define B43_ARM_96Y1
+#endif
+#ifndef B43_ARM_96Y2
+#define B43_ARM_96Y2
+#endif
+#ifndef B43_ARM_96Y3
+#define B43_ARM_96Y3
+#endif
+#ifndef B43_ARM_96Y4
+#define B43_ARM_96Y4
+#endif
+#endif
+#if defined(B43_ARM_96W) || defined(B43_ARM_96X) || \
+	defined(B43_ARM_96Y1) || defined(B43_ARM_96Y2) || \
+	defined(B43_ARM_96Y3) || defined(B43_ARM_96Y4)
 		{
 			/*
 			 * issue 96 grid 10: replay the rest of b43_radio_2069_init,
@@ -10472,11 +10489,18 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 				i96wxy_done = true;
 				(void)i96_core;
 				(void)i96_stride;
-#ifdef B43_ARM_96Y
+#if defined(B43_ARM_96Y1) || defined(B43_ARM_96Y2)
 				{
 					u16 i96y_728;
 
+					/*
+					 * Y1: init line 1129. Y2 writes 0x0728 from this
+					 * value (line 1143), so Y2 also does this read.
+					 */
 					i96y_728 = b43_phy_read_log(dev, 0x0728);
+					(void)i96y_728;
+#ifdef B43_ARM_96Y2
+					/* Y2: init lines 1136-1151 */
 					b43_phy_write(dev, 0x0415, 0x0000);
 					b43_phy_write(dev, 0x040e, 0x0000);
 					b43_phy_write(dev, 0x040c, 0x2000);
@@ -10494,6 +10518,7 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 					fsleep(1032);
 					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
 							(u16)~0x03c7, 0x0000);
+#endif
 				}
 #endif
 #ifdef B43_ARM_96W
@@ -10501,7 +10526,8 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 				    dev->dev->chip_id == 0xaa52)
 					r2069_upload_inittabs(dev);
 #endif
-#ifdef B43_ARM_96Y
+#ifdef B43_ARM_96Y3
+				/* Y3: init lines 1163-1170 */
 				b43_radio_set(dev, 0x096b, 0x0800);
 				b43_radio_set(dev, 0x096b, 0x4000);
 				b43_radio_set(dev, 0x096c, 0x0800);
@@ -10529,7 +10555,8 @@ static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 							  (u16)~0x0001, 0x0000);
 				}
 #endif
-#if defined(B43_ARM_96Y) && defined(B43_ARM_96E)
+#if defined(B43_ARM_96Y4) && defined(B43_ARM_96E)
+				/* Y4: init lines 1193-1201 */
 				for (i96_core = 0;
 				     i96_core < dev->phy.ac->num_cores; i96_core++) {
 					i96_stride = (u16)(i96_core * 0x200);

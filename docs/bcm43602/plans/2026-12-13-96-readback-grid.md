@@ -775,6 +775,71 @@ Verdicts:
 
 Next: split Y into its four groups, each as one arm: the PHY prologue with the 1032 us hold (phy_ac.c 1136-1151), the radio sets of 0x096b, 0x096c, 0x0407, 0x055e (1163-1170), the 96E per-core 0x?3c and 0x?16e sets (1193-1201), and the PHY 0x0728 read (1129).
 
+## Grid 11 (split of Y)
+
+Grid 11 splits `B43_ARM_96Y` into four defines in the same block of `b43_phy_ac_wd_body()`. Each define guards one group of init statements. The groups run in init's order. `-DB43_ARM_96Y` still turns on all four.
+
+| define | group | statements (`b43-next/phy_ac.c` init) |
+|---|---|---|
+| `B43_ARM_96Y1` | read | 1129: read PHY 0x0728 |
+| `B43_ARM_96Y2` | PHY prologue | 1136-1151, with the 1032 us hold. It writes PHY 0x0728 from the 1129 value (1143), so Y2 also does the read of Y1 |
+| `B43_ARM_96Y3` | radio body sets | 1163-1170: set RAD 0x096b (5 times), 0x096c, 0x0407, 0x055e |
+| `B43_ARM_96Y4` | 96E sets | 1193-1201: per core set RAD 0x?3c bit 1 and 0x?16e bit 3 (needs 96E, which f0 has) |
+
+Y1 alone is one PHY read. Its value is used only by Y2. A read does not change chip state, so Y1 has no arm of its own. It runs only in q5 and inside Y2.
+
+| arm | Y2 | Y3 | Y4 |
+|---|---|---|---|
+| q0 (= f0) | - | - | - |
+| q1 | + | - | - |
+| q2 | - | + | - |
+| q3 | - | - | + |
+| q4 | + | + | - |
+| q5 (= 96Y, = p4) | + | + | + |
+
+Hypotheses:
+- H26: the PHY prologue Y2 alone makes RAD 0x025 equal.
+- H27: the radio body sets Y3 alone make RAD 0x025 equal.
+- H28: the 96E sets Y4 alone make RAD 0x025 equal.
+- H29: Y2 and Y3 are both needed.
+
+Predictions for RAD 0x025 at tempsense call 2:
+
+| arm | H26 | H27 | H28 | H29 |
+|---|---|---|---|---|
+| q0 | differs | differs | differs | differs |
+| q1 | equal | differs | differs | differs |
+| q2 | differs | equal | differs | differs |
+| q3 | differs | differs | equal | differs |
+| q4 | equal | equal | differs | equal |
+| q5 | equal | equal | equal | equal |
+
+Refutation:
+- H26 is refuted if q1 arrives and differs, or q2 or q3 is equal.
+- H27 is refuted if q2 arrives and differs, or q1 or q3 is equal.
+- H28 is refuted if q3 arrives and differs, or q1, q2 or q4 is equal.
+- H29 is refuted if q1, q2 or q3 is equal, or q4 arrives and differs.
+- If q5 is equal and q1-q4 all differ, the effect needs Y4 with Y2 or Y3. Then the next grid crosses Y4 with them.
+
+Void check: q0 must repeat p0 (0x025 differs at mac #56033). q5 must repeat p4 (0x025 equal). If either fails, the grid is void.
+
+Arrival. `scripts/i96/arrival10.py` now also counts RAD writes to 0x096b and 0x096c. Extra writes per arm against q0, from the code (3 cores):
+
+| counter | q1 | q2 | q3 | q4 | q5 |
+|---|---|---|---|---|---|
+| RAD inittab addresses (0x0407, 0x055e) | 0 | 2 | 0 | 2 | 2 |
+| RAD 0x096b | 0 | 5 | 0 | 5 | 5 |
+| RAD 0x096c | 0 | 1 | 0 | 1 | 1 |
+| RAD 0x?3c | 0 | 0 | 3 | 0 | 3 |
+| RAD 0x?16e | 0 | 0 | 3 | 0 | 3 |
+| PHY 0x0408 | 4 | 0 | 0 | 4 | 4 |
+| PHY 0x040c | 1 | 0 | 0 | 1 | 1 |
+| PHY 0x0417 | 1 | 0 | 0 | 1 | 1 |
+| PHY 0x0728 | 1 | 0 | 0 | 1 | 1 |
+| RAD writes total | 0 | 8 | 6 | 8 | 14 |
+
+An arm whose counts do not match q0 plus this table did not arrive. Its verdict is void.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.

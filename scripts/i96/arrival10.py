@@ -9,6 +9,7 @@ read). In the window, count:
   in b43-next/radio_2069.c), as one total,
 - RAD writes to the per-core regs 0x?126, 0x?127, 0x?06f, 0x?065 and the
   96E regs 0x?3c, 0x?16e (cores 0-2, stride 0x200), one total per reg,
+- RAD writes to 0x096b and 0x096c (grid 11, Y3),
 - PHY writes to 0x0408, 0x040c, 0x0417, 0x0728,
 - all RAD writes.
 Only counts and op numbers are printed, no value.
@@ -26,6 +27,8 @@ CORE_COUNT = 3
 STRIDE = 0x200
 PER_CORE = (0x126, 0x127, 0x06F, 0x065, 0x03C, 0x16E)
 PHY_COUNTS = (0x0408, 0x040C, 0x0417, 0x0728)
+# grid 11: the Y3 body regs (not per core)
+RAD_COUNTS = (0x096B, 0x096C)
 
 
 def inittab_addrs(path):
@@ -76,6 +79,7 @@ def main():
         rad_count = 0
         core_count = {b: 0 for b in PER_CORE}
         phy_count = {a: 0 for a in PHY_COUNTS}
+        rad_reg_count = {a: 0 for a in RAD_COUNTS}
         for n, sp, k, a in ops:
             if k != "WR" or not lo < n < hi:
                 continue
@@ -85,11 +89,15 @@ def main():
                     tab_count += 1
                 if a in core_of:
                     core_count[core_of[a]] += 1
+                if a in rad_reg_count:
+                    rad_reg_count[a] += 1
             elif a in phy_count:
                 phy_count[a] += 1
         print(f"RAD inittab writes {tab_count}")
         for b in PER_CORE:
             print(f"RAD 0x?{b:03x} writes {core_count[b]}")
+        for a in RAD_COUNTS:
+            print(f"RAD 0x{a:04x} writes {rad_reg_count[a]}")
         for a in PHY_COUNTS:
             print(f"PHY 0x{a:04x} writes {phy_count[a]}")
         print(f"RAD writes total {rad_count}")
