@@ -1165,6 +1165,37 @@ Risks: the replay runs before `b43_wireless_core_start()`, so no IRQ or watchdog
 - Rerun grid 14 with the renamed macros and the init-region count.
 - Reference only (run invalid): equal chip reads of 280: u0 221, u1 188, u2 220, u3 217, u4 209, u5 219. RAD 0x025 was equal only in u1. u0 has the same flags as grid 13 t0 (225) and gave 221.
 
+## Grid 14 results (2026-12-13)
+
+- Run 1 u3 and u4 had no macro collision, so they stay valid. They were checked again with the init-region count (arrival 14474).
+- Rerun of u2 and u5 with the renamed macros: builds 14475 and 14476, chips 14481 (u5) and 14482 (u2), checks 14484 (u5) and 14485 (u2), arrival 14486.
+- Arrival (init region, compared with u0: PHY 0x0408 writes 8, RAD inittab writes 37):
+
+| arm | PHY 0x0408 | RAD inittab | predicted | arrived |
+|---|---|---|---|---|
+| u2 (rerun) | +3 | +24 | +3 / +24 | yes |
+| u3 | +3 | +0 | +3 / +0 | yes |
+| u4 | +6 | +26 | +4 / +24 | yes, more than predicted (the full radio init writes more) |
+| u5 (rerun) | +3 | +24 | +3 / +24 | yes |
+
+- Chip reads (equal / different / missing of 280) and RAD 0x025:
+
+| arm | content | equal | RAD 0x025 |
+|---|---|---|---|
+| u0 | baseline | 221 / 41 / 18 | different |
+| u1 | Y2B | 188 / 74 / 18 | equal |
+| u2 (rerun) | 96G14P | 220 / 42 / 18 | different |
+| u3 | 96G14P_NOTAB | 217 / 45 / 18 | different |
+| u4 | 96G14P_FULL | 209 / 53 / 18 | different |
+| u5 (rerun) | 96G14P + Y2A | 219 / 43 / 18 | different |
+
+- H33 refuted: the pulse arrived before the watchdog, but RAD 0x025 still differs and no arm is above u0.
+- H34 refuted: u2 and u3 differ by 3 reads, and RAD 0x025 differs in both. The inittab upload after the pulse does not decide RAD 0x025.
+- H35 refuted: u4 is below u2.
+- The rerun u2 gave 220, the same as run 1 u2. The grid 4 code had no visible effect here (n = 1 each).
+- Only the Y2B pulse inside the watchdog makes RAD 0x025 equal so far.
+- Open: u0 gave 221 where grid 13 t0 (same flags) gave 225. Run-to-run spread is not measured yet.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
