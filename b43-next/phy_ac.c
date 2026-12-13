@@ -313,7 +313,7 @@ static int b43_phy_ac_op_allocate(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *phy_ac;
 
-	phy_ac = kzalloc_obj(*phy_ac);
+	phy_ac = devm_kzalloc(dev->dev->dev, sizeof(*phy_ac), GFP_KERNEL);
 	if (!phy_ac)
 		return -ENOMEM;
 	dev->phy.ac = phy_ac;
@@ -338,10 +338,12 @@ static void b43_phy_ac_op_free(struct b43_wldev *dev)
 	if (phy_ac && phy_ac->chipctl_set)
 		bcmn_cc_mask32(&dev->dev->bdev->bus->drv_cc, BCMN_CC_CHIPCTL,
 			       ~phy_ac->chipctl_set);
-	if (phy_ac)
+	/* phy_ac itself is devm-allocated (op_allocate()); the BCM43602
+	 * board data is not. */
+	if (phy_ac) {
 		kfree(phy_ac->bcm43602);	/* BCM43602 (#1540) */
-	kfree(phy_ac);
-	phy->ac = NULL;
+		phy_ac->bcm43602 = NULL;
+	}
 }
 
 static void b43_phy_ac_chipctl_set(struct b43_wldev *dev, u32 bits)
@@ -454,7 +456,7 @@ static void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev)
 	 * - the PMU request that preamble leaves raised until the first
 	 *   bring-up, since no reset lowers the chipcommon bit.
 	 *
-	 * Both are zeroed by the kzalloc in op_allocate().
+	 * Both are zeroed by the devm_kzalloc in op_allocate().
 	 */
 	attached = phy_ac->attach_preamble_done;
 	pmu_req = phy_ac->status_mask & B43_PHY_AC_STATE_PMU_REQ;
@@ -620,7 +622,7 @@ static void b43_phy_ac_tx_gain_bbmult_load(struct b43_wldev *dev);
 static bool b43_phy_ac_may_calibrate_tx(struct b43_wldev *dev);
 static void b43_phy_ac_radar_thresh(struct b43_wldev *dev);
 static void b43_phy_ac_radar_arm(struct b43_wldev *dev, bool on);
-static void b43_phy_ac_calibrate(struct b43_wldev *dev);
+static bool b43_phy_ac_calibrate(struct b43_wldev *dev);
 static void b43_phy_ac_loopback_radio_restore(struct b43_wldev *dev);
 
 /*
@@ -1124,8 +1126,8 @@ void b43_radio_2069_init(struct b43_wldev *dev)
 	b43_phy_write(dev, 0x0416, 0x000d);
 
 	b43_phy_write(dev, 0x0728, saved_728 & 0x7e7f);
-	b43_phy_read_log(dev, 0x0720);
-	b43_phy_write(dev, 0x0720, 0x03ff);
+	/* bits 8:7 set, the rest as read (0x03ff in the captures): pmap #90 */
+	b43_phy_write(dev, 0x0720, b43_phy_read_log(dev, 0x0720) | 0x0180);
 	b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0000);
 
 	b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0001);
@@ -2204,18 +2206,6 @@ static unsigned int b43_phy_ac_idle_tssi_passes(struct b43_wldev *dev)
 }
 
 /*
- * RF_SEQ_MODE (0x0401) with every sequencer field on: the two high nibbles
- * are 7 on every board, the two low ones carry the coremask -- 0x7733 on
- * the d6220, 0x7777 on the agcombo and the tg789vac.
- */
-static u16 b43_phy_ac_rfseq_mode_all(struct b43_wldev *dev)
-{
-	u16 m = (u16)dev->phy.ac->coremask;
-
-	return (u16)(0x7700 | (m << 4) | m);
-}
-
-/*
  * Read back each wired chain's bbmult cell, 0x63 + 4 * core, and discard it.
  * The vendor's read is self-contained -- lock, read, unlock -- and
  * actab_read_bulk() does not unlock, so the unlock is here.
@@ -2320,6 +2310,7 @@ static void b43_phy_ac_idle_tssi_meas(struct b43_wldev *dev)
 	unsigned int core, c;
 	u16 r013 = 0, r012 = 0, r464 = 0;
 	u16 idle_tssi = 0;
+	u16 seq_mode;
 
 	b43_cal_begin(dev, B43_CAL_IDLE_TSSI);
 
@@ -2340,7 +2331,8 @@ static void b43_phy_ac_idle_tssi_meas(struct b43_wldev *dev)
 		}
 	}
 	b43_phy_ac_radio_percore_setup_1(dev);
-	b43_phy_read_log(dev, B43_PHY_AC_RF_SEQ_MODE);
+	/* a save: put back whole after the per-core loop (pmap #90) */
+	seq_mode = b43_phy_read_log(dev, B43_PHY_AC_RF_SEQ_MODE);
 	/* [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
 	 *   11522-12192, 15057-15727, 15833-16503]
 	 * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
@@ -2555,8 +2547,11 @@ static void b43_phy_ac_idle_tssi_meas(struct b43_wldev *dev)
 		b43_cal_report(dev, AC_CAL_IDLE_TSSI_IDX, core, base_index, r464);
 	}
 
-	/* After the per-core loop: RF_SEQ_MODE back to every core, RX armed. */
-	b43_phy_write(dev, B43_PHY_AC_RF_SEQ_MODE, b43_phy_ac_rfseq_mode_all(dev));
+	/*
+	 * After the per-core loop: RF_SEQ_MODE as it was found (every core on,
+	 * 0x7733 on the d6220, 0x7777 on a 3x3), RX armed.
+	 */
+	b43_phy_write(dev, B43_PHY_AC_RF_SEQ_MODE, seq_mode);
 	b43_phy_ac_rx_gate_with_adc_hold(dev, false);
 }
 
@@ -3362,10 +3357,11 @@ static void b43_phy_ac_channel_switch_prep(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	/*
-	 * A: gate override and bandctl, after a peek of 0x019e whose value is
-	 * discarded.
+	 * A: gate override and bandctl, after a save of 0x019e: the first MOD
+	 * of set_reg_on_reset() puts its bit 0 back (pmap #90).
 	 */
-	(void)b43_phy_read_log(dev, B43_PHY_AC_REG_TBL_WRITE_GATE);
+	dev->phy.ac->gate_prep_saved =
+		b43_phy_read_log(dev, B43_PHY_AC_REG_TBL_WRITE_GATE);
 	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE,
 			(u16)~B43_PHY_AC_RF_SEQ_OVERRIDE_GATE,
 			B43_PHY_AC_RF_SEQ_OVERRIDE_GATE);
@@ -3496,6 +3492,9 @@ static void b43_phy_ac_rxcore_setstate(struct b43_wldev *dev, u8 coremask)
  *                     2.4 GHz radio of the R7000, the EA6900, the RT-AC66U B1
  *                     and the RT-N18U. No capture has this write; the table
  *                     is a read-back.
+ *   femctrl 3, sub 5  fc3_sub5_c0/c1/c2, plus b43_phy_ac_fem3_sub5_setup():
+ *                     the 2.4 GHz radio of the Archer C2300 v1. No capture;
+ *                     the table and the setup are from wlD6220.o (7.14.89).
  *
  * TODO: femctrl 2 sub 2 (femctrl2_sub2_c0 on core 0, femctrl2_sub2_c12 on
  * cores 1 and 2) needs a capture of a board with it.
@@ -3583,11 +3582,24 @@ static void b43_phy_ac_fem3_sub3_pre(struct b43_wldev *dev)
 	bcmn_cc_mask32(&dev->dev->bdev->bus->drv_cc, BCMN_CC_CHIPCTL, ~0x10u);
 }
 
+/*
+ * Sub 5 sets chipcommon chipcontrol bits 4 and 5 after the table:
+ * si_corereg(sih, 0, 0x28, 0x00fffffd, 0x30) in
+ * wlc_phy_set_tbl_on_reset_acphy() of wlD6220.o (7.14.89).
+ */
+static void b43_phy_ac_fem3_sub5_setup(struct b43_wldev *dev)
+{
+	b43_phy_ac_chipctl_set(dev, 0x00000030);
+}
+
 static const struct b43_phy_ac_fem b43_phy_ac_fems[] = {
 	{ 3, 3, { b43_actab_fem_fc3_sub3_c0, b43_actab_fem_fc3_sub3_c1,
 		  b43_actab_fem_fc3_sub3_c2 }, b43_phy_ac_fem3_sub3_pre, NULL },
 	{ 3, 0, { b43_actab_fem_fc3_sub0_c0, b43_actab_fem_fc3_sub0_c1,
 		  b43_actab_fem_fc3_sub0_c2 }, b43_phy_ac_fem3_sub0_pre, NULL },
+	{ 3, 5, { b43_actab_fem_fc3_sub5_c0, b43_actab_fem_fc3_sub5_c1,
+		  b43_actab_fem_fc3_sub5_c2 }, b43_phy_ac_fem3_pre,
+	  b43_phy_ac_fem3_sub5_setup },
 	{ 6, 0, { b43_actab_fem_femctrl6, b43_actab_fem_femctrl6,
 		  b43_actab_fem_femctrl6 }, NULL, NULL },
 	{ 2, 1, { b43_actab_fem_fem5516_fc1, b43_actab_fem_x29c_c1_fc2_sub1,
@@ -4452,9 +4464,14 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 	B43_AC_FN();
 	u8 c, num_cores = dev->phy.ac->num_cores;
 
-	/* Clear the RF-seq override gate before the reset block. */
+	/*
+	 * The RF-seq override gate back to what channel_switch_prep() found
+	 * (clear in the captures) before the reset block: pmap #90.
+	 */
 	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE,
-			(u16)~B43_PHY_AC_RF_SEQ_OVERRIDE_GATE, 0);
+			(u16)~B43_PHY_AC_RF_SEQ_OVERRIDE_GATE,
+			dev->phy.ac->gate_prep_saved &
+			B43_PHY_AC_RF_SEQ_OVERRIDE_GATE);
 	b43_phy_set(dev, B43_PHY_AC_REG_TBL_WRITE_GATE, 0x01c0);
 	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE,
 			(u16)~0x0200, 0x0200);
@@ -6451,8 +6468,9 @@ static void b43_phy_ac_rxgain_init(struct b43_wldev *dev, unsigned int core)
 	u16 lna1_idx = fill_02[0];
 	u16 hdr_arr[2] = { hdr_val, hdr_val };
 
-	b43_phy_read_log(dev, 0x073e + ps);
-	b43_phy_write(dev,    0x073e + ps, 0x0000);
+	/* bits 10 and 7:6 cleared, the rest as read: pmap #90 */
+	b43_phy_write(dev,    0x073e + ps,
+		      b43_phy_read_log(dev, 0x073e + ps) & ~0x04c0);
 	b43_phy_maskset(dev,  0x06f9 + ps, (u16)~0x7f00,
 			(u16)((gainctx << 8) & 0x7f00));
 	b43_phy_maskset(dev,  0x06f9 + ps, (u16)~0x007f, lna1_idx & 0x007f);
@@ -6651,7 +6669,8 @@ static void b43_phy_ac_bss_up(struct b43_wldev *dev)
 		b43_phy_ac_tempsense(dev);
 	b43_mac_enable(dev);
 
-	b43_phy_ac_calibrate(dev);
+	if (!b43_phy_ac_calibrate(dev))
+		return;
 
 	/*
 	 * The window latch and CRS block E close the calibrations but are not
@@ -6706,7 +6725,8 @@ static void b43_phy_ac_post_switch_calibrations(struct b43_wldev *dev)
 		return;
 	}
 
-	b43_phy_ac_calibrate(dev);
+	if (!b43_phy_ac_calibrate(dev))
+		return;
 	b43_phy_ac_post_bringup_tail(dev);
 }
 
@@ -6979,7 +6999,7 @@ static int b43_phy_ac_temp_delta(struct b43_wldev *dev)
 	return d > 64 ? 40 : d;
 }
 
-/* The calibration about to run takes the temperature of the last reading. */
+/* Record the last reading as the temperature of the completed calibration. */
 static void b43_phy_ac_temp_cal_mark(struct b43_phy_ac *ac)
 {
 	ac->temp_cal = ac->temp;
@@ -7452,8 +7472,11 @@ static void b43_phy_ac_switch_analog_once(struct b43_wldev *dev, bool on,
 	 * chan-select bit 1 cleared and 0x0417/0x0416 put back. The first five
 	 * reads are the registers the bank then masks through the 0x17xx
 	 * override page (0x1739/0x173a/0x1725/0x1729/0x1721). Only 0x0417 and
-	 * 0x0416 are restored; the other eight are read because the capture
-	 * reads them.
+	 * 0x0416 are restored. In pmap's runs (#90) the bank's 0x17xx writes
+	 * stay constant with the reads changed and the attach writes none of
+	 * the seven 0x07xx registers; the 0x17xx values derived from
+	 * 0x0725/0x073a are b43_phy_ac_mode_init()'s. Whether a later write
+	 * puts one of the seven back cannot be told from the later reads.
 	 */
 	b43_phy_read_log(dev, B43_PHY_AC_AFE_C1_OVER);
 	b43_phy_read_log(dev, 0x073a);
@@ -7638,18 +7661,24 @@ static void b43_phy_ac_cal_idle_tssi(struct b43_wldev *dev)
  * a second suspend would leave the refcount at 2, turning the pairs in
  * cal_restore() into no-ops.
  */
-static void b43_phy_ac_cal_mac_suspend(struct b43_wldev *dev)
+static bool b43_phy_ac_cal_mac_suspend(struct b43_wldev *dev)
 {
 	const struct b43_shm_layout *shm = dev->fw.layout.shm;
 
 	if (shm && !shm->cts_suspended)
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_CTS_DURATION,
 				shm->cts_duration);
-	if (!dev->mac_suspended)
-		b43_mac_suspend(dev);
+	if (!dev->mac_suspended && !b43_mac_try_suspend(dev)) {
+		/* RX is held and the first idle-TSSI pass has run. Recover the
+		 * partially programmed PHY through normal controller reinit.
+		 */
+		b43_controller_restart(dev, "AC-PHY calibration suspend timeout");
+		return false;
+	}
 	if (shm && shm->cts_suspended)
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_CTS_DURATION,
 				shm->cts_duration);
+	return true;
 }
 
 /*
@@ -7662,16 +7691,16 @@ static void b43_phy_ac_cal_mac_suspend(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   11142-11917]
  */
-static void b43_phy_ac_cal_idle_tssi_suspended(struct b43_wldev *dev)
+static bool b43_phy_ac_cal_idle_tssi_suspended(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	unsigned int c;
 
-	B43_PHY_AC_REQUIRE(dev,
+	B43_PHY_AC_REQUIRE_RET(dev,
 			   B43_PHY_AC_STATE_MAC_EN | B43_PHY_AC_STATE_RX_OFDM |
 			   B43_PHY_AC_STATE_RX_WAITED,
 			   B43_PHY_AC_STATE_RX_CCK | B43_PHY_AC_STATE_CCA_RESET |
-			   B43_PHY_AC_STATE_CLIP_ALL_DIS);
+			   B43_PHY_AC_STATE_CLIP_ALL_DIS, false);
 
 
 	/*
@@ -7691,7 +7720,8 @@ static void b43_phy_ac_cal_idle_tssi_suspended(struct b43_wldev *dev)
 	}
 
 	/* The caller expects the MAC suspended on return. */
-	b43_phy_ac_cal_mac_suspend(dev);
+	if (!b43_phy_ac_cal_mac_suspend(dev))
+		return false;
 
 	/* Diagnostic preamble: 0x0070, 0x?640 per wired chain, then 0x0070. */
 	b43_phy_read_log(dev, 0x0070);
@@ -7701,6 +7731,7 @@ static void b43_phy_ac_cal_idle_tssi_suspended(struct b43_wldev *dev)
 
 	b43_phy_ac_cal_rx_gate(dev);
 	b43_phy_ac_idle_tssi_meas(dev);
+	return true;
 }
 
 /*
@@ -7830,7 +7861,7 @@ static const struct b43_ac_b2j_op b43_phy_ac_b2j_ops[] = {
  * B2g preamble (peek the gate, tone generator off) is emitted once by the
  * caller.
  *   B2h,  8 ops: 0x073e: write 0, clear bits 4-7, set bits 10 and 12
- *   B2i, 15 ops: peek the gain registers 0x0720-0x073c
+ *   B2i, 15 ops: save the gain registers 0x0720-0x073c
  *   B2j, 56 ops: write-back from b43_phy_ac_b2j_ops
  * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
  *   16631-16725, 16726-16820]
@@ -7841,11 +7872,21 @@ static void b43_phy_ac_cal_rfctrl_core(struct b43_wldev *dev,
 					       u16 core_off, u16 site_0736)
 {
 	B43_AC_FN();
+	/*
+	 * B2i's order. The B2h and B2i reads are saves: txcal_restore() writes
+	 * them back whole (pmap #90).
+	 */
+	static const u16 b2i_regs[15] = {
+		B43_PHY_AC_AFE_C1, B43_PHY_AC_AFE_C1_OVER, 0x073a, 0x0721,
+		0x0729, 0x0720, 0x0728, 0x0724, 0x0736, 0x0723, 0x0735, 0x0737,
+		0x0738, 0x0727, 0x073c,
+	};
 	const struct b43_phy_ac_rxgain_bw *g = b43_phy_ac_rxgain_bw(dev);
+	u16 *saved = dev->phy.ac->rfctrl_saved[core_off / 0x200];
 	unsigned int i;
 
 	/* B2h: 0x073e config: clear bits 4-7, set bits 10/12 */
-	b43_phy_read_log(dev, 0x073e + core_off);
+	saved[0x073e - 0x0720] = b43_phy_read_log(dev, 0x073e + core_off);
 	b43_phy_write(dev,   0x073e + core_off, 0);
 	b43_phy_maskset(dev, 0x073e + core_off, (u16)~0x0010, 0);
 	b43_phy_maskset(dev, 0x073e + core_off, (u16)~0x0020, 0);
@@ -7854,22 +7895,10 @@ static void b43_phy_ac_cal_rfctrl_core(struct b43_wldev *dev,
 	b43_phy_maskset(dev, 0x073e + core_off, (u16)~0x1000, 0x1000);
 	b43_phy_maskset(dev, 0x073e + core_off, (u16)~0x0400, 0x0400);
 
-	/* B2i: peek the gain registers */
-	b43_phy_read_log(dev, B43_PHY_AC_AFE_C1 + core_off);
-	b43_phy_read_log(dev, B43_PHY_AC_AFE_C1_OVER + core_off);
-	b43_phy_read_log(dev, 0x073a + core_off);
-	b43_phy_read_log(dev, 0x0721 + core_off);
-	b43_phy_read_log(dev, 0x0729 + core_off);
-	b43_phy_read_log(dev, 0x0720 + core_off);
-	b43_phy_read_log(dev, 0x0728 + core_off);
-	b43_phy_read_log(dev, 0x0724 + core_off);
-	b43_phy_read_log(dev, 0x0736 + core_off);
-	b43_phy_read_log(dev, 0x0723 + core_off);
-	b43_phy_read_log(dev, 0x0735 + core_off);
-	b43_phy_read_log(dev, 0x0737 + core_off);
-	b43_phy_read_log(dev, 0x0738 + core_off);
-	b43_phy_read_log(dev, 0x0727 + core_off);
-	b43_phy_read_log(dev, 0x073c + core_off);
+	/* B2i: save the gain registers */
+	for (i = 0; i < ARRAY_SIZE(b2i_regs); i++)
+		saved[b2i_regs[i] - 0x0720] =
+			b43_phy_read_log(dev, b2i_regs[i] + core_off);
 
 	/* B2j: write-back from the table */
 	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_b2j_ops); i++) {
@@ -8432,8 +8461,9 @@ static void b43_phy_ac_loft_lut_fill(struct b43_wldev *dev)
 
 /*
  * End of a TX calibration: the TX gain of the default index, the RF control
- * overrides 0x0720-0x073e of every active chain back to their defaults, the
- * gate and 0x040f the setup saved, then the commit pulse.
+ * overrides 0x0720-0x073e of every active chain back to what the setup's
+ * cal_rfctrl_core() saved, the gate and 0x040f the setup saved, then the
+ * commit pulse.
  * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
  *   22770-22877, 27560-27667]
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
@@ -8445,23 +8475,13 @@ static void b43_phy_ac_txcal_restore(struct b43_wldev *dev)
 	b43_phy_ac_txpwr_by_index(dev, B43_PHY_AC_TXPWR_INDEX_DEFAULT);
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
 
-	static const struct { u16 off; u16 val; } gain_cfg[16] = {
-		{ 0x073e, 0x0000 },
-		{ 0x0721, 0x5000 },
-		{ 0x0729, 0x1000 },
-		{ 0x0720, 0x0180 },
-		{ 0x0728, 0x0880 },
-		{ 0x0724, 0x0000 },
-		{ 0x0736, 0x0000 },
-		{ 0x0723, 0x0000 },
-		{ 0x0735, 0x0000 },
-		{ 0x0737, 0x0000 },
-		{ 0x0738, 0x0000 },
-		{ 0x0727, 0x0004 },
-		{ 0x073c, 0x0000 },
-		{ 0x0725, 0x0600 },
-		{ 0x0739, 0x0000 },
-		{ 0x073a, 0x0180 },
+	/*
+	 * wl writes back whole the values B2h and B2i read (0x0000, 0x5000,
+	 * 0x1000, 0x0180, 0x0880, ... in the captures): pmap #90.
+	 */
+	static const u16 gain_cfg[16] = {
+		0x073e, 0x0721, 0x0729, 0x0720, 0x0728, 0x0724, 0x0736, 0x0723,
+		0x0735, 0x0737, 0x0738, 0x0727, 0x073c, 0x0725, 0x0739, 0x073a,
 	};
 	unsigned int core, k;
 
@@ -8469,8 +8489,9 @@ static void b43_phy_ac_txcal_restore(struct b43_wldev *dev)
 		u16 stride = (u16)(core * 0x200);
 
 		for (k = 0; k < ARRAY_SIZE(gain_cfg); k++)
-			b43_phy_write(dev, gain_cfg[k].off + stride,
-				      gain_cfg[k].val);
+			b43_phy_write(dev, gain_cfg[k] + stride,
+				      dev->phy.ac->rfctrl_saved[core]
+						[gain_cfg[k] - 0x0720]);
 	}
 
 	/* The gate and 0x040f the previous step saved, then the commit pulse. */
@@ -8936,8 +8957,8 @@ static void b43_phy_ac_rxgain_set(struct b43_wldev *dev)
 	unsigned int core, i;
 	u16 lpf;
 
-	/* Header: peek and two MODs of 0x0401. */
-	b43_phy_read_log(dev, B43_PHY_AC_RF_SEQ_MODE);
+	/* Header: a save of 0x0401 for rxgain_restore() (pmap #90), two MODs. */
+	ac->rfseq_mode_saved = b43_phy_read_log(dev, B43_PHY_AC_RF_SEQ_MODE);
 	b43_phy_maskset(dev, B43_PHY_AC_RF_SEQ_MODE, (u16)~0x0007, (u16)ac->coremask);
 	b43_phy_maskset(dev, B43_PHY_AC_RF_SEQ_MODE, (u16)~0x7000, 0x0000);
 
@@ -9001,23 +9022,22 @@ static const struct b43_phy_ac_rad_mod_op b43_phy_ac_iqcal_config_5g[10] = {
 /*
  * The same ten on 2.4 GHz: 0x0022, 0x003a and 0x0020 where 5 GHz has
  * 0x0023, 0x003d and 0x0021, and the two bits set in 0x0022 are 9 and 7
- * (0x0280 at the end, 0x0201 in 0x0023 on 5 GHz). Only the MacBookAir6,1's
- * 6.30.223 bus captures have it (docs/retrace-todo.md, "2.4 GHz"), which
- * show values and not masks: the masks are the bits seen set, and zero
- * where a MOD writes back the zero the clear above left, which is what
- * every mask there would do.
+ * (0x0280 at the end, 0x0201 in 0x0023 on 5 GHz). The masks are the 5 GHz
+ * table's on the 2.4 GHz registers, except entries 7 and 8: pmap XOR runs
+ * on wl 7.14.164.18 with the R7000's 2.4 GHz radio (b43-next#90), the same
+ * on all three cores and all six loopbacks of the capture.
  */
 static const struct b43_phy_ac_rad_mod_op b43_phy_ac_iqcal_config_2g[10] = {
-	{ 0x0022, 0x0000, 0x0000 },
-	{ 0x003a, 0x0000, 0x0000 },
-	{ 0x0022, 0x0000, 0x0000 },
-	{ 0x0022, 0x0000, 0x0000 },
-	{ 0x0020, 0x0000, 0x0000 },
+	{ 0x0022, 0x0100, 0x0000 },
+	{ 0x003a, 0x0010, 0x0000 },
+	{ 0x0022, 0x0020, 0x0000 },
+	{ 0x0022, 0x0040, 0x0000 },
+	{ 0x0020, 0x0020, 0x0000 },
 	{ 0x0020, 0x0004, 0x0004 },
 	{ 0x0022, 0x0200, 0x0200 },
 	{ 0x0022, 0x0080, 0x0080 },
-	{ 0x0020, 0x0000, 0x0000 },
-	{ 0x0022, 0x0000, 0x0000 },
+	{ 0x0020, 0x0003, 0x0000 },
+	{ 0x0022, 0x0006, 0x0000 },
 };
 
 /*
@@ -9234,16 +9254,17 @@ static void rxiqcal_meas_gain_prog_poll(struct b43_wldev *dev, unsigned long oth
 {
 	unsigned int core, n = 0;
 	u8 order[B43_PHY_AC_MAX_CORES];
+	/* 0x?20, 0x?28, 0x?21, 0x?29 as found, put back below (pmap #90) */
+	u16 saved[B43_PHY_AC_MAX_CORES][4];
 
 	for_each_set_bit(core, &others, dev->phy.ac->num_cores) {
 		u16 stride = (u16)(core * 0x200);
 
+		saved[n][0] = b43_phy_read_log(dev, 0x0720 + stride);
+		saved[n][1] = b43_phy_read_log(dev, 0x0728 + stride);
+		saved[n][2] = b43_phy_read_log(dev, 0x0721 + stride);
+		saved[n][3] = b43_phy_read_log(dev, 0x0729 + stride);
 		order[n++] = (u8)core;
-
-		b43_phy_read_log(dev, 0x0720 + stride);
-		b43_phy_read_log(dev, 0x0728 + stride);
-		b43_phy_read_log(dev, 0x0721 + stride);
-		b43_phy_read_log(dev, 0x0729 + stride);
 
 		b43_phy_maskset(dev, 0x0720 + stride, (u16)~0x0001, 0x0001);
 		b43_phy_maskset(dev, 0x0728 + stride, (u16)~0x0001, 0);
@@ -9258,15 +9279,16 @@ static void rxiqcal_meas_gain_prog_poll(struct b43_wldev *dev, unsigned long oth
 
 	/*
 	 * Four writes per chain, in reverse core order: 0x?29, 0x?21, 0x?28,
-	 * 0x?20.
+	 * 0x?20, each the value read above (0x0321, 0x7761, 0x0080, 0x0182 in
+	 * the captures): pmap #90.
 	 */
 	while (n--) {
 		u16 stride = (u16)(order[n] * 0x200);
 
-		b43_phy_write(dev, 0x0729 + stride, 0x0321);
-		b43_phy_write(dev, 0x0721 + stride, 0x7761);
-		b43_phy_write(dev, 0x0728 + stride, 0x0080);
-		b43_phy_write(dev, 0x0720 + stride, 0x0182);
+		b43_phy_write(dev, 0x0729 + stride, saved[n][3]);
+		b43_phy_write(dev, 0x0721 + stride, saved[n][2]);
+		b43_phy_write(dev, 0x0728 + stride, saved[n][1]);
+		b43_phy_write(dev, 0x0720 + stride, saved[n][0]);
 	}
 
 	/* One extra peek of 0x0270. */
@@ -9812,7 +9834,8 @@ static void b43_phy_ac_rxgain_restore(struct b43_wldev *dev)
 	};
 	unsigned int c, i;
 
-	b43_phy_write(dev, B43_PHY_AC_RF_SEQ_MODE, b43_phy_ac_rfseq_mode_all(dev));
+	/* RF_SEQ_MODE as rxgain_set() found it (pmap #90) */
+	b43_phy_write(dev, B43_PHY_AC_RF_SEQ_MODE, dev->phy.ac->rfseq_mode_saved);
 
 	for_each_set_bit(c, &dev->phy.ac->coremask, dev->phy.ac->num_cores) {
 		u16 stride = (u16)(c * 0x200);
@@ -9962,24 +9985,28 @@ static void b43_phy_ac_noise_sample_request(struct b43_wldev *dev)
  * sweep and the mode change, while in steady state they come after both;
  * see docs/retrace-todo.md.
  */
-static void b43_phy_ac_wd_peek(struct b43_wldev *dev, bool arm_tone)
+static bool b43_phy_ac_wd_peek(struct b43_wldev *dev, bool arm_tone)
 {
-	b43_mac_suspend(dev);
+	if (!b43_mac_try_suspend(dev))
+		return false;
 	b43_phy_ac_probe_peek(dev);
 	if (arm_tone) {
 		b43_phy_write(dev, 0x0554, 0x0bb8);
 		b43_phy_write(dev, 0x0555, 0x0bb8);
 	}
 	b43_mac_enable(dev);
+	return true;
 }
 
 /* The mode change that closes the turn, separate for the same reason. */
-static void b43_phy_ac_wd_mode_next(struct b43_wldev *dev)
+static bool b43_phy_ac_wd_mode_next(struct b43_wldev *dev)
 {
-	b43_mac_suspend(dev);
+	if (!b43_mac_try_suspend(dev))
+		return false;
 	b43_phy_maskset(dev, 0x0520, (u16)~0x000c,
 			probe_mode_next(dev->phy.ac));
 	b43_mac_enable(dev);
+	return true;
 }
 
 /*
@@ -10006,14 +10033,14 @@ static void b43_phy_ac_wd_mode_next(struct b43_wldev *dev)
  *   26290-26473, 26660-26668, 26835-27070, 27793-27827, 27988-28022,
  *   28183-28217, 28384-28418]
  */
-static void b43_phy_ac_wd_sample_phase_opt(struct b43_wldev *dev, bool peek,
+static bool b43_phy_ac_wd_sample_phase_opt(struct b43_wldev *dev, bool peek,
 					   bool arm_tone)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	B43_AC_FN();
 
-	if (peek)
-		b43_phy_ac_wd_peek(dev, arm_tone);
+	if (peek && !b43_phy_ac_wd_peek(dev, arm_tone))
+		return false;
 
 	/*
 	 * The window clear arms the next sample (in brcmsmac the four
@@ -10025,7 +10052,7 @@ static void b43_phy_ac_wd_sample_phase_opt(struct b43_wldev *dev, bool peek,
 		b43_phy_ac_wd_stats_clear(dev);
 		b43_phy_ac_noise_sample_request(dev);
 	}
-	b43_phy_ac_wd_mode_next(dev);
+	return b43_phy_ac_wd_mode_next(dev);
 }
 
 /*
@@ -10130,17 +10157,19 @@ static void b43_phy_ac_wd_stats_poll(struct b43_wldev *dev)
  * them on a live interface, where the channel allows it. The stock
  * driver's own trigger is not in a capture: none spans such a change.
  */
-static void b43_phy_ac_temp_recal(struct b43_wldev *dev)
+static bool b43_phy_ac_temp_recal(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 
 	if (!b43_phy_ac_temp_recal_due(dev) ||
 	    !b43_phy_ac_may_calibrate_tx(dev))
-		return;
+		return true;
 	b43dbg(dev->wl, "AC-PHY: %d deg C, calibrated at %d: calibrating\n",
 	       ac->temp, ac->temp_cal);
-	b43_phy_ac_calibrate(dev);
+	if (!b43_phy_ac_calibrate(dev))
+		return false;
 	ac->crs_update_pending = true;
+	return true;
 }
 
 /*
@@ -10176,22 +10205,24 @@ static int b43_phy_ac_temps_hysteresis(struct b43_wldev *dev)
 	return (h == 0 || h == 0xf) ? 5 : h;
 }
 
-static void b43_phy_ac_temp_throttle(struct b43_wldev *dev)
+static bool b43_phy_ac_temp_throttle(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	int thresh = b43_phy_ac_tempthresh(dev);
 	bool throttle = ac->thermal_throttled;
 
 	if (!ac->temp_valid)
-		return;
+		return true;
 	if (!throttle && ac->temp >= thresh)
 		throttle = true;
 	else if (throttle &&
 		 ac->temp <= thresh - b43_phy_ac_temps_hysteresis(dev))
 		throttle = false;
 	if (throttle == ac->thermal_throttled)
-		return;
+		return true;
 
+	if (!b43_mac_try_suspend(dev))
+		return false;
 	if (throttle)
 		b43warn(dev->wl,
 			"AC-PHY: %d deg C, threshold %d: TX on one chain\n",
@@ -10200,31 +10231,35 @@ static void b43_phy_ac_temp_throttle(struct b43_wldev *dev)
 		b43info(dev->wl, "AC-PHY: %d deg C: TX on every chain again\n",
 			ac->temp);
 	WRITE_ONCE(ac->thermal_throttled, throttle);
-	b43_mac_suspend(dev);
 	b43_phy_ac_bss_cc_update(dev, B43_PHY_AC_CHAIN_TXPWR);
 	b43_phy_ac_chainmask_block(dev, B43_PHY_AC_CHAIN_TXPWR);
 	b43_mac_enable(dev);
+	return true;
 }
 
 /*
  * The second half of a watchdog turn: statistics poll, optional
  * tempsense (@tempsense, MAC suspended), latch of the SHM window (@tail).
  */
-static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
+static bool b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 			       bool tail)
 {
 	b43_phy_ac_wd_stats_poll(dev);
 
 	if (tempsense) {
-		b43_mac_suspend(dev);
+		if (!b43_mac_try_suspend(dev))
+			return false;
 		b43_phy_ac_tempsense(dev);
 		b43_mac_enable(dev);
-		b43_phy_ac_temp_recal(dev);
-		b43_phy_ac_temp_throttle(dev);
+		if (!b43_phy_ac_temp_recal(dev))
+			return false;
+		if (!b43_phy_ac_temp_throttle(dev))
+			return false;
 	}
 
 	if (tail)
 		b43_phy_ac_wd_stats_tail(dev);
+	return true;
 }
 
 /*
@@ -10302,7 +10337,8 @@ void b43_phy_ac_watchdog(struct b43_wldev *dev)
 		 * arrived and the window has counted. See b43_phy_ac_wd_peek().
 		 */
 		b43_phy_ac_wd_head_words(dev, true);
-		b43_phy_ac_wd_peek(dev, true);
+		if (!b43_phy_ac_wd_peek(dev, true))
+			return;
 		/*
 		 * The entry turn did the tone peek that turn 1 does in steady
 		 * state: the next turn is 2.
@@ -10331,7 +10367,8 @@ void b43_phy_ac_watchdog(struct b43_wldev *dev)
 			peek = false;
 			ac->peek_skip_one = false;
 		}
-		b43_phy_ac_wd_sample_phase_opt(dev, peek, k == 1);
+		if (!b43_phy_ac_wd_sample_phase_opt(dev, peek, k == 1))
+			return;
 
 		/*
 		 * On the 43 cold segments the stock driver emits it at turns
@@ -10343,10 +10380,11 @@ void b43_phy_ac_watchdog(struct b43_wldev *dev)
 		if (ac->wd_turns % 30 == 29)
 			b43_phy_ac_wd_region_dump(dev);
 
-		b43_phy_ac_wd_body(dev,
-				   ac->wd_turns % b43_phy_ac_temps_period(dev) ==
-				   b43_phy_ac_temps_period(dev) - 1u,
-				   false);
+		if (!b43_phy_ac_wd_body(dev,
+					ac->wd_turns % b43_phy_ac_temps_period(dev) ==
+					b43_phy_ac_temps_period(dev) - 1u,
+					false))
+			return;
 	}
 
 	if (!half_turn)
@@ -10575,16 +10613,16 @@ static u16 b43_phy_ac_rxiqcal(struct b43_wldev *dev)
  * The LOFT LUTs are filled from the first TX calibration's LO result and
  * put back to their base after the second.
  */
-static void b43_phy_ac_calibrate(struct b43_wldev *dev)
+static bool b43_phy_ac_calibrate(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 
 	b43_cal_begin(dev, B43_CAL_TXIQLO);
 	b43_cal_begin(dev, B43_CAL_RXIQ);
-	b43_phy_ac_temp_cal_mark(dev->phy.ac);
 
 	b43_phy_ac_cal_idle_tssi(dev);
-	b43_phy_ac_cal_idle_tssi_suspended(dev);
+	if (!b43_phy_ac_cal_idle_tssi_suspended(dev))
+		return false;
 	b43_phy_ac_txiqlo_cal(dev);
 	b43_phy_ac_loft_lut_fill(dev);
 	b43_phy_ac_txcal_restore(dev);
@@ -10592,7 +10630,9 @@ static void b43_phy_ac_calibrate(struct b43_wldev *dev)
 	b43_phy_ac_loft_lut_reset(dev);
 	b43_phy_ac_txcal_restore(dev);
 	b43_phy_ac_cal_restore(dev, b43_phy_ac_rxiqcal(dev));
+	b43_phy_ac_temp_cal_mark(dev->phy.ac);
 	b43_phy_ac_cal_readback(dev);
+	return true;
 }
 
 /*

@@ -256,6 +256,7 @@ struct b43_bus_dev {
 	u16 board_type;	/* come in-tree (bus.h) */
 	struct ssbn_sprom *bus_sprom;
 	struct bcmn_device *bdev;   /* only meaningful when bus_type==BCMA */
+	struct device *dev;
 };
 
 /*
@@ -404,6 +405,7 @@ void b43_shm_write16(struct b43_wldev *dev, u16 routing, u16 offset, u16 val);
 
 /* MAC gating -- no-op in test (state mask in b43_phy_ac tracks the bit). */
 void b43_mac_enable(struct b43_wldev *dev);
+bool b43_mac_try_suspend(struct b43_wldev *dev);
 void b43_mac_suspend(struct b43_wldev *dev);
 void b43_mac_suspend_enable(struct b43_wldev *dev);
 void b43_mac_phy_clock_set(struct b43_wldev *dev, bool on);
