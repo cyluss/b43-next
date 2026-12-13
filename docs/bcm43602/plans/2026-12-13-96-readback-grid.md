@@ -1286,16 +1286,22 @@ Arrival (`arrival10.txt`, 18 run dirs):
 
 - v1-v4: window PHY 0x0408 writes 2 in all 12 runs. v0: 0 in all 3.
 - v4: each per-core RF control offset has 1 more window write than v1-v3 in all 3 runs.
-- v5: window PHY 0x0408 writes 0 and post PHY 0x0408 writes 0 in all 3 runs. The pulse did not arrive. v5 is invalid.
+- v5: window PHY 0x0408 writes 0 and post PHY 0x0408 writes 0 in all 3 runs. This first read as "pulse did not arrive". The correction below shows the pulse is after the post region.
 
 Verdicts:
 
 - H36 holds. v2 and v3 arrived, keep 0x025 equal, and recover to the v0 count. v1 loses about 37.
 - H37 is refuted. v4 arrived and stays at the v1 count.
 - H38 is refuted. v2 and v3 arrived and 0x025 is equal.
-- H39 is not judged. v5 did not arrive.
+- H39: see the correction below (holds for v5a).
 
-Open: v3a (213) is below the other v2 and v3 runs by more than the run-to-run spread of 4 seen in job 14487. The cause is not known. Why the v5 code did not write PHY 0x0408 is not known. The per-address queue job 14497 (`scripts/i96/addr_queues.py`) looks at it.
+Open: v3a (213) is below the other v2 and v3 runs by more than the run-to-run spread of 4 seen in job 14487. The cause is not known.
+
+Correction from the per-address queue job 14497 (`scripts/i96/addr_queues.py`, v5a run dir 190826 against `mac.ops`): the v5 pulse did arrive. In v5a the PHY 0x0408 queue has RD #44769, WR #44770, RD #44771, WR #44772 after the call 2 read of RAD 0x025 (#44405). These ops follow the PHY 0x0728 read, as the 96G15A code does. `arrival10.py` counted 0 because its post region ends at #44405 plus 13 ops. So the post region is too short for v5, and the earlier "v5 invalid" is wrong for v5a. The other two v5 runs are not checked with the queue tool.
+
+- H39 holds for v5a (n=1 run): the pulse arrived after the call 2 read, and 0x025 stays different. This matches the H39 prediction. It does not refute it.
+
+macOS queue shape (same job): `mac.ops` has 33 groups of RAD 0x025 accesses (RD, RD, WR, WR), about one per 50000 ops. The fork has 2 (init and watchdog). In each macOS cycle, PHY 0x0408 has RD, WR and then a block of RD and 6 WR that follows PHY 0x0728 and PHY 0x0720 and precedes RAD 0x063a. That block comes after the cycle's RAD 0x025 group and before the next one. The fork's init pulse block (#9148-#9152) has the same neighbours. So in macOS a pulse block sits between each pair of RAD 0x025 groups. The alignment matched the fork's 2 groups to the last 2 macOS groups, so it says nothing about which macOS cycle the fork's watchdog corresponds to.
 
 Second macOS capture (job 14496, `compare_mac_captures.sh`): `/home/kang/qemu-macos/vfio-trace-093541.log` is a separate attach (10 phases, write values differ in all 8 compared phases). All 280 invariant reads are fixed across the two captures, RAD 0x025 and RAD 0x033 included. The self-compare (job 14495) gave 280 fixed. So the 0x025 target holds in two macOS captures (n=2).
 
