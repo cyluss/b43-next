@@ -1173,6 +1173,15 @@ void b43_radio_2069_init(struct b43_wldev *dev)
 			b43_radio_maskset(dev, 0x006f + stride, (u16)~0x0002, 0x0000);
 			b43_radio_maskset(dev, 0x0065 + stride, (u16)~0x0001, 0x0000);
 		}
+#ifdef B43_ARM_96E
+		/* macOS capture, issue 96: per core 0x?3c bit 1, 0x?16e bit 3. */
+		for (core = 0; core < dev->phy.ac->num_cores; core++) {
+			u16 stride = (u16)(core * 0x200);
+
+			b43_radio_set(dev, 0x003c + stride, 0x0002);
+			b43_radio_set(dev, 0x016e + stride, 0x0008);
+		}
+#endif
 	}
 
 	/* --- Epilogue, the same on every chip --- */
@@ -4809,8 +4818,14 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 		for (core = 0; core < num_cores; core++) {
 			u16 stride = (u16)(core * 0x200);
 
+#ifdef B43_ARM_96G
+			/* macOS capture, issue 96 */
+			b43_phy_maskset(dev, 0x0728 + stride,
+					(u16)~0x3800, 0x3800);
+#else
 			b43_phy_maskset(dev, 0x0728 + stride,
 					(u16)~0x3800, 0x0800);
+#endif
 			b43_phy_maskset(dev, 0x0721 + stride,
 					(u16)~0x4000, 0x4000);
 		}
@@ -4832,8 +4847,14 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 					(u16)~0x1000, 0x1000);
 			b43_phy_maskset(dev, 0x0721 + phy_stride,
 					(u16)~0x1000, 0x1000);
+#ifdef B43_ARM_96G
+			/* macOS capture, issue 96 */
+			b43_radio_maskset(dev, 0x0033 + rad_stride,
+					  (u16)~0xf000, 0xa000);
+#else
 			b43_radio_maskset(dev, 0x0033 + rad_stride,
 					  (u16)~0xf000, 0x4000);
+#endif
 		}
 	}
 
@@ -7101,6 +7122,11 @@ static void b43_phy_ac_pre_init_frontend(struct b43_wldev *dev)
 	unsigned int core, num_cores = dev->phy.ac->num_cores;
 
 	b43_phy_ac_set_pdet_on_reset(dev, false);
+
+#ifdef B43_ARM_96F
+	/* macOS capture, issue 96: PHY 0x05a0 bit 0 clear before 0x033 */
+	b43_phy_mask(dev, 0x05a0, (u16)~0x0001);
+#endif
 
 	for (core = 0; core < num_cores; core++) {
 		u16 stride = (u16)(core * 0x200);
