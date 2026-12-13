@@ -4900,7 +4900,9 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 					(u16)~0x1000, 0x1000);
 			b43_phy_maskset(dev, 0x0721 + phy_stride,
 					(u16)~0x1000, 0x1000);
-#if defined(B43_ARM_96G) || defined(B43_ARM_96O)
+#if defined(B43_ARM_96G16A)
+			/* issue 96 grid 16: no 0x033 access at this site */
+#elif defined(B43_ARM_96G) || defined(B43_ARM_96O)
 			/* macOS capture, issue 96 (96G or 96O) */
 			b43_radio_maskset(dev, 0x0033 + rad_stride,
 					  (u16)~0xf000, 0xa000);
@@ -5647,6 +5649,7 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 	b43_phy_read_log(dev, 0x06dc + stride);
 	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x000c,
 			b43_phy_ac_agc_ee(dev, core) & 0x000c);
+#ifndef B43_ARM_96G16B
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
 	    dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20)
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0x00f0, 0x0060);
@@ -5654,6 +5657,7 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0x00f0,
 				  dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20
 					? 0x0080 : 0x00c0);
+#endif
 }
 
 /*

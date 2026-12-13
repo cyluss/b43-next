@@ -1325,6 +1325,54 @@ Each boot trace was compared against the 12-10 boot trace 232351 with the new tr
 - The macOS target holds over 11-28, 12-10 and 12-13 and over AP channels 40, 36 and 1 at boot. The difference in the fork is on the fork side.
 - The ch1 failure: the join helper returned 0 and the guest got no address. Channel 1 is allowed in KR. The cause is not known. The guest result file was not read.
 
+## Grid 16: RAD 0x033 access sites (2026-12-13)
+
+regtrace found the setup (jobs 14556-14558, v0b against `mac.ops`, no values):
+
+- macOS reads and writes RAD 0x033 once per phase on each core (1/1). The fork does it 3 times per core in the run (3/3).
+- The fork has three `radio_maskset` sites of 0x033: A `phy_ac.c` init loop after PHY 0x0729/0x0721, B `b43_phy_ac_post_noise_shaping_core_transition()` (d6220 router capture), C the #86 H3 loop after PHY 0x0729/0x0721.
+- The 280 compare takes the fork's last read, which is site B (fork #20048, after PHY 0x06e3, 0x06ee and RAD 0x0045). The macOS read follows PHY 0x05a0, 0x0729, 0x0721.
+- macOS has the post-noise-shaping block (PHY 0x06e3 5/6, 0x06ee 2/2 per phase, equal to the fork).
+
+### Arms
+
+f0 plus the flags below (`build_arm.sh w0`..`w3`). The 96G16 macros are new.
+
+| arm | flags | site A | site B |
+|---|---|---|---|
+| w0 | none | on | on |
+| w1 | 96G16A | off | on |
+| w2 | 96G16B | on | off |
+| w3 | 96G16A + 96G16B | off | off |
+
+Each arm runs 3 times in one `run_grid.sh` job.
+
+### Hypotheses
+
+- H40 (extra sites): macOS has only the site C access. Sites A and B are extra, and the last fork read of 0x033 differs because it is not the site C read.
+- H41 (site A is the macOS one): macOS has only the site A access. Site C is extra in its place.
+- H42 (value): the fork reads 0x033 at the right place, and the chip value differs. Removing sites changes the compared read but not its class.
+
+### Predictions per arm
+
+| arm | H40 | H41 | H42 |
+|---|---|---|---|
+| w0 | 0x033 differs, about 225 | same | same |
+| w1 | 0x033 differs (last read still B) | same | same |
+| w2 | 0x033 equal on all cores | 0x033 differs (last read is C) | differs |
+| w3 | 0x033 equal, 0x033 accesses 1/1 per core | differs | differs |
+
+### Refutation rules
+
+- Void: w0 is not 225 +/- 5 with 0x033 different. An arm without arrival is void.
+- Arrival: regtrace `access` on each run gives RAD 0x033 reads per core: w0 3, w1 2, w2 2, w3 1.
+- H40 is refuted if w2 and w3 arrived and 0x033 differs in both.
+- H41 is refuted if w2 arrived and 0x033 is equal.
+- H42 is refuted if w2 or w3 arrived and 0x033 is equal.
+- A change of 4 or fewer equal reads between arms decides nothing.
+
+Results are not claimed here.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
