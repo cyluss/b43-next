@@ -407,6 +407,21 @@ Arrival:
 - Arrival: f1 has more PHY 0x0001 and 0x019e writes after the first 0x033 read than f0 (`scripts/i96/check_arrival4.sh`). If the counts are equal, f1 is void.
 - Two arms only: f0 repeats e1 as the same-session baseline.
 
+## Grid 5 results (2026-12-13)
+
+Builds 14222-14223, chip runs 14224-14225 (run dirs 145759, 145832), checks 14228-14229, arrival 14230.
+
+| arm | chip reads equal /280 | 0x033 first difference | 0x025 first difference | PHY 0x0001 / 0x019e writes after first 0x033 read |
+|---|---|---|---|---|
+| f0 | 225 | mac #51518, read, mask 0xc000 | mac #56033, read, mask 0x0180 | 80 / 2325 |
+| f1 (96Q) | 225 | mac #51518, read, mask 0xc000 | mac #56033, read, mask 0x0180 | 84 / 2333 |
+
+- 96Q arrived: f1 has 4 more PHY 0x0001 writes and 8 more PHY 0x019e writes than f0.
+- 0x025 still differs. Equal chip reads stay at 225.
+- The last 0x025 write before the differing read moves from fork #23481 (f0) to #23519 (f1). So the 96Q pulses fall before tempsense call 1, not between call 1 and call 2 (inference from op order, no function trace). The per-tune site runs before the first tempsense.
+- H12 is still not tested: no arm has put the pulses between the two calls.
+- Next: find which fork path makes tempsense call 2 (watchdog `b43_phy_ac_wd_body()` or a second tune), and put the pulses there only.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
