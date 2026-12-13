@@ -990,6 +990,25 @@ Jobs 14412 (macOS, pulses at #16502 and #48007) and 14413 (fork r0, pulse at #91
 
 Next: list the macOS ops between the end of the first block (about #16560) and the start of the second (#47946) as address classes, and find what the fork does once where macOS does it twice. Then test "run the fork init block a second time" as one arm against "pulse only" (r2).
 
+## Between the two macOS init blocks (2026-12-13)
+
+Job 14414 (`check_segment_summary.sh`, commit 5f87613), macOS #16562-#47946, 31001 ops, addresses only.
+
+Phases, in order (observation from 1000-op buckets):
+1. #16562-#25823: the end of block 1's per-core loop, then PHY table access (PHY 0x000d, 0x000e, 0x000f, 0x0010, 0x0011) mixed with PHY 0x019e and REG 0x0120. WRAP 0x0408 read-write-read triplets repeat in pairs.
+2. #25824-#27823: REG 0x0160 polling.
+3. #27879-#27913: a d11 wrapper reset sequence (WRAP 0x0804 read, 0x0800 write, 0x0408 write), done twice.
+4. #28829-#31855: about 3000 REG 0x0134 writes in a row.
+5. #31856-#40929: PHY table access again, in 8 near-equal 1000-op buckets, with REG 0x0128 writes about every 650 ops and PCI config 0x0078 write bursts at #31649, #35778 and #39915.
+6. #40930-#41454: more wrapper reset sequences (WRAP 0x0800/0x0804/0x0408, about 10 times), WRAP 0x0060, PCI config 0x0094 and 0x00b4, and a 24-write PCI config 0x0078 burst.
+7. #41943-#44944: REG 0x0134 writes, then REG 0x0530 polling and REG 0x0530-0x0536 writes.
+8. #44945-#47945: chipcommon 0x0620/0x0624 address-data pairs (about 1000 each).
+9. #47914-#47929: a PCI config 0x0078 burst and 0x00b4, then block 2 starts at #47946.
+
+Reading (inference, not tested): after block 1 macOS resets the d11 core through its wrapper more than once (phases 3 and 6), loads a large write stream through REG 0x0134 (phases 4 and 7), programs chipcommon indirect registers (phase 8), and only then runs the init block again. This looks like a down-and-up of the core after the first init. The fork has no such second pass. Which of these steps the RAD 0x025 state needs is not known. Only the RFCTL_CMD pulse (Y2B) is tested to be enough for the 0x025 read.
+
+Next: decide which to test first. (a) Keep Y2B as the minimal fix candidate and check that RX/TX and the other different reads do not get worse. (b) Build an arm that runs the fork's whole init again after a d11 core reset, to match macOS's two-pass order. The equal-read count (about 225 now) is the measure for both.
+
 ## Measurement
 
 1. Build each arm on kang-pc-arch with `ajob submit --kind build` and the arm's KCFLAGS. One build job per arm.
