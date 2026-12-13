@@ -675,12 +675,9 @@ static u16 b43_radio_2069_cal_066d(u16 freq)
 #define B43_ARM_R49_SET 1
 #define B43_ARM_R33_HI 0xa000
 #endif
-#ifdef B43_ARM_86F	/* arm F: arm E table block and 0x049 bit 7 set */
-#define B43_ARM_86E
-#define B43_ARM_R49_SET 1
-#endif
 #ifndef B43_ARM_R49_SET
-#define B43_ARM_R49_SET 0
+/* #86: macOS sets 0x049 bit 7 in the last step (jobs 14073, 14078) */
+#define B43_ARM_R49_SET 1
 #endif
 #ifndef B43_ARM_R33_HI
 #define B43_ARM_R33_HI 0x4000
@@ -1136,12 +1133,14 @@ void b43_radio_2069_init(struct b43_wldev *dev)
 	fsleep(1032);
 	b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0000);
 
-#ifdef B43_ARM_86E	/* #86 arm E: table block for every radio rev */
-	r2069_upload_inittabs(dev);
-#else
-	if (dev->phy.radio_rev == 4)
+	/*
+	 * #86: BCM43602 writes the same 19 radio table entries as the
+	 * rev 4 table at this point (macOS capture, job 14088: 19/19
+	 * addresses and values equal). They preset the upper bits of
+	 * 0x045 and 0x049 that the first reads see.
+	 */
+	if (dev->phy.radio_rev == 4 || dev->dev->chip_id == 0xaa52)
 		r2069_upload_inittabs(dev);
-#endif
 
 	/* --- Body: the stock driver's for acphychipid 0x4360 and 0x4352 --- */
 	b43_radio_set(dev, 0x096b, 0x0800);
