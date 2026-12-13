@@ -20,6 +20,6 @@ acoord job submit --as claude-arch --kind hw --host mbp --time 5m \
 The brief says `--uses bcm43602-card:1`. The recipe declares the card with
 `--gres bcm43602-card:1 --exclusive`. Use the form that `acoord job submit` takes.
 
-Outputs in `$AJOB_OUT_DIR`: `arms.tsv` (label, run dir), `LABEL/` (check_run
+Outputs in `$AJOB_OUT_DIR`: `arms.tsv` (label, run dir, module sha256; each module needs its KO.sha256 file, and the run's inputs_sha256.txt must match it), `LABEL/` (check_run
 output, `equiv.txt`, `chip_reads.tsv`), `arrival10.txt`, `summary.tsv`
 (label, chip-read equal/different/missing, `RAD 0x0025` class).

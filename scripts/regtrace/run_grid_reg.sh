@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE/.."
 G=$1
 shift
-while read -r label dir; do
+while read -r label dir _; do
   [ "$label" = label ] && continue
   echo "== $label"
   for n in "$@"; do

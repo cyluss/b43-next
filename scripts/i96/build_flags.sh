@@ -42,11 +42,16 @@ else
   esac
   [ ${#COMMIT} -eq 40 ] || { echo "SRC_COMMIT must be a full 40-digit sha" >&2; exit 2; }
 fi
-ID=$(printf '%s %s' "$COMMIT" "$LIST" | sha256sum | cut -c1-10)
+HERE=$(cd "$(dirname "$0")" && pwd)
+KVER=${KVER:-6.18.62-1-lts}
+# shellcheck disable=SC2086
+ID=$(bash "$HERE/arm_id.sh" "$COMMIT" "$KVER" $LIST)
 OUT=${AJOB_OUT_DIR:-.}
 mkdir -p "$OUT"
-printf '%s\t%s\t%s\n' "$ID" "$COMMIT" "$LIST" > "$OUT/arm_id.txt"
-echo "arm $ID commit $COMMIT macros $LIST"
+printf '%s\t%s\t%s\t%s\n' "$ID" "$COMMIT" "$KVER" "$LIST" > "$OUT/arm_id.txt"
+# The build environment that is not in the id (see arm_id.sh).
+{ cc --version | head -n 1; ld --version | head -n 1; } > "$OUT/toolchain.txt"
+echo "arm $ID commit $COMMIT kver $KVER macros $LIST"
+echo "arm $ID toolchain $(head -n 1 "$OUT/toolchain.txt")"
 echo "arm $ID KCFLAGS=$F"
-HERE=$(cd "$(dirname "$0")" && pwd)
-KVER=${KVER:-6.18.62-1-lts} KCFLAGS="$F" bash "$HERE/../bcm43602/build-module.sh"
+KVER="$KVER" KCFLAGS="$F" bash "$HERE/../bcm43602/build-module.sh"
