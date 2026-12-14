@@ -64,12 +64,19 @@ cp "$K/.config" "$OUT/k1/config"
   cat "$W/diff-all.txt"
 } > "$OUT/k1/config-diff.txt"
 
-# 3. build bzImage and modules. Full modules so Module.symvers is complete.
-make -C "$K" -j"$JOBS" bzImage modules
+# 3. build bzImage, then only the module dirs the guest loads (user, 2026-12-14:
+# the full module set of the LTS config took over 20 min on GPU drivers).
+# The .config is the same either way; only the build targets differ.
+make -C "$K" -j"$JOBS" bzImage
+# vmlinux.symvers comes from the vmlinux link; the dir builds and wl need it.
+cp "$K/vmlinux.symvers" "$K/Module.symvers"
+for d in net/rfkill net/wireless lib/crypto; do
+  make -C "$K" -j"$JOBS" M="$d" modules
+done
 make -C "$K" -s kernelrelease > "$OUT/k1/kernelrelease.txt"
 cp "$K/arch/x86/boot/bzImage" "$OUT/k1/bzImage"
-for m in net/rfkill/rfkill net/wireless/cfg80211 lib/crypto/libarc4 net/mac80211/mac80211 \
-         lib/math/cordic drivers/bcma/bcma net/wireless/lib80211 net/wireless/lib80211_crypt_tkip; do
+export KBUILD_EXTRA_SYMBOLS="$K/net/rfkill/Module.symvers $K/net/wireless/Module.symvers"
+for m in net/rfkill/rfkill net/wireless/cfg80211 lib/crypto/libarc4; do
   if [ -f "$K/$m.ko" ]; then
     cp "$K/$m.ko" "$OUT/k1/modules/"
   else
