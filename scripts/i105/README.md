@@ -8,14 +8,16 @@ Issue: #105. Black-box only (`file`, `readelf`, `modinfo`, `strings`). No binary
 
 ## Outputs (in `$AJOB_OUT_DIR`)
 
-- `wl_fingerprint.tsv`: one row per `wl*.ko`, `dhd*.ko`, or `.ko` with a `wl_` string. Columns: `source_id file_path file_sha256 arch elf_machine modinfo_name vermagic kernel_release has_d11ucode49 has_43602 has_43ba has_d11ucode_list size_bytes`. The `has_*` columns are match counts from `strings -a`.
+- `wl_fingerprint.tsv`: one row per `wl*.ko`, `dhd*.ko`, `.ko` with a `wl_` string, or ELF relocatable `*.o_shipped`, `wl*.o`, `wlc*.o` (broadcom-sta ships `lib/wlc_hybrid.o_shipped`). Columns: `source_id file_path file_sha256 arch elf_machine modinfo_name vermagic kernel_release has_d11ucode49 has_43602 has_43ba has_d11ucode_list size_bytes obj_kind`. `obj_kind` is `ko` or `o_shipped`. An `o_shipped` row has no modinfo, so `modinfo_name` is the file name stem and `vermagic` is empty. The `has_*` columns are match counts from `strings -a`.
+- Lines in `sources.tsv` that start with `#` are disabled (sta248 and sta141 return 404, job 14655).
 - `errors.tsv`: `source_id stage message`. A failed source does not stop the job.
 
 Rank: `bash scripts/i105/rank_wl.sh $AJOB_OUT_DIR/wl_fingerprint.tsv`. `dhd` rows show mode `FullMAC` and are out of scope.
 
 ## Tools on the build host
 
-curl, unzip, tar (gzip, xz, bzip2), unsquashfs (squashfs-tools), binwalk, file, readelf (binutils), strings, modinfo (kmod), sha256sum, awk, sort.
+curl, tar (gzip, xz, bzip2), unsquashfs (squashfs-tools), file, readelf (binutils), strings, modinfo (kmod), sha256sum, grep, dd, awk, sort.
+Zip files use `unzip`, else `bsdtar`, else `python3 -m zipfile` (job 14655: `unzip` was missing). Firmware images (`.trx`, `.chk`, `.w`) are cut at the first `hsqs` squashfs magic with `dd` and unpacked with `unsquashfs`. `binwalk` is optional and only a fallback. The job log starts with one `tool NAME: yes|missing` line per optional tool.
 JFFS2 images are skipped with a note in `errors.tsv`.
 
 ## Disk and time (estimate)

@@ -13,10 +13,33 @@ trap 'rm -rf "$work"' EXIT
 
 fp="$out_dir/wl_fingerprint.tsv"
 err="$out_dir/errors.tsv"
-printf 'source_id\tfile_path\tfile_sha256\tarch\telf_machine\tmodinfo_name\tvermagic\tkernel_release\thas_d11ucode49\thas_43602\thas_43ba\thas_d11ucode_list\tsize_bytes\n' >"$fp"
+printf 'source_id\tfile_path\tfile_sha256\tarch\telf_machine\tmodinfo_name\tvermagic\tkernel_release\thas_d11ucode49\thas_43602\thas_43ba\thas_d11ucode_list\tsize_bytes\tobj_kind\n' >"$fp"
 printf 'source_id\tstage\tmessage\n' >"$err"
 
 log_err() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$err"; }
+
+# Record which unpack tools exist on this host (job 14655: unzip was missing).
+for tool in unzip bsdtar python3 unsquashfs binwalk; do
+	if command -v "$tool" >/dev/null 2>&1; then echo "tool $tool: yes"; else echo "tool $tool: missing"; log_err - tools "missing: $tool"; fi
+done
+
+unzip_any() {
+	# $1 zip, $2 dest. unzip, else bsdtar, else Python zipfile.
+	if command -v unzip >/dev/null 2>&1; then unzip -qq -o "$1" -d "$2"
+	elif command -v bsdtar >/dev/null 2>&1; then bsdtar -xf "$1" -C "$2"
+	else python3 -I -m zipfile -e "$1" "$2"; fi
+}
+
+carve_squashfs() {
+	# $1 image (.trx/.chk/.w), $2 dest. Find the first squashfs magic "hsqs" and unsquashfs from there.
+	local off
+	off="$(LC_ALL=C grep -obUa hsqs "$1" | head -n1 | cut -d: -f1 || true)"
+	[[ -n "$off" ]] || return 1
+	dd if="$1" of="$2.sqfs" bs=1M iflag=skip_bytes skip="$off" status=none || return 1
+	unsquashfs -no-progress -f -d "$2/sqfs" "$2.sqfs" >/dev/null 2>&1; local rc=$?
+	rm -f "$2.sqfs"
+	return $rc
+}
 clean() { tr '\t\n' '  ' <<<"$1"; }
 
 expected_sha() {
@@ -26,7 +49,7 @@ expected_sha() {
 	-) echo "" ;;
 	sumfile:*)
 		name="$(basename "$url")"
-		curl -fsSL --retry 2 "${col#sumfile:}" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1; exit}'
+		curl -fsSL --retry 2 "${col#sumfile:}" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n && !d {print $1; d=1}'
 		;;
 	*) echo "$col" ;;
 	esac
@@ -38,12 +61,16 @@ unpack() {
 	mkdir -p "$d"
 	t="$(file -b "$f")"
 	case "$t" in
-	*Zip\ archive*) unzip -qq -o "$f" -d "$d" || return 1 ;;
+	*Zip\ archive*) unzip_any "$f" "$d" || return 1 ;;
 	*gzip\ compressed*|*XZ\ compressed*|*bzip2\ compressed*|*POSIX\ tar*|*tar\ archive*)
 		tar -xf "$f" -C "$d" 2>/dev/null || return 1 ;;
 	*Squashfs*) unsquashfs -no-progress -f -d "$d/sqfs" "$f" >/dev/null 2>&1 || return 1 ;;
 	*jffs2*|*JFFS2*) return 2 ;;
-	*) binwalk -q -e -C "$d" "$f" >/dev/null 2>&1 || return 1 ;;
+	*)
+		# TRX/CHK/.w images: carve the squashfs; binwalk only as a fallback if installed.
+		carve_squashfs "$f" "$d" && return 0
+		command -v binwalk >/dev/null 2>&1 || return 1
+		binwalk -q -e -C "$d" "$f" >/dev/null 2>&1 || return 1 ;;
 	esac
 }
 
@@ -71,7 +98,7 @@ expand_tree() {
 count() { local n; n="$(strings -a "$2" | awk -v p="$1" 'index($0,p){c++} END{print c+0}')"; echo "$n"; }
 
 fingerprint() {
-	local sid="$1" root="$2" ko="$3" rel sha elf mach name vm kr u49 m602 mba ulist size arch
+	local sid="$1" root="$2" ko="$3" kind="$4" rel sha elf mach name vm kr u49 m602 mba ulist size arch
 	rel="${ko#"$root"/}"
 	sha="$(sha256sum "$ko" | awk '{print $1}')"
 	elf="$(file -b "$ko")"
@@ -81,7 +108,7 @@ fingerprint() {
 	*ARM*) arch=arm ;; *MIPS*) arch=mips ;; *) arch=unknown ;;
 	esac
 	name="$(modinfo -F name "$ko" 2>/dev/null || true)"
-	[[ -z "$name" ]] && name="$(basename "$ko" .ko)"
+	if [[ -z "$name" ]]; then name="$(basename "$ko")"; name="${name%.ko}"; name="${name%_shipped}"; name="${name%.o}"; fi
 	vm="$(modinfo -F vermagic "$ko" 2>/dev/null || true)"
 	kr="${vm%% *}"
 	u49="$(count d11ucode49 "$ko")"
@@ -89,9 +116,9 @@ fingerprint() {
 	mba="$(count 43ba "$ko")"
 	ulist="$(strings -a "$ko" | awk 'match($0,/d11ucode[0-9]+/){print substr($0,RSTART,RLENGTH)}' | sort -u -V | paste -sd, -)"
 	size="$(stat -c %s "$ko")"
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
 		"$sid" "$(clean "$rel")" "$sha" "$arch" "$(clean "$mach")" "$(clean "$name")" "$(clean "$vm")" \
-		"$kr" "$u49" "$m602" "$mba" "${ulist:--}" "$size" >>"$fp"
+		"${kr:--}" "$u49" "$m602" "$mba" "${ulist:--}" "$size" "$kind" >>"$fp"
 }
 
 while IFS=$'\t' read -r sid url shacol kind arch note; do
@@ -118,10 +145,17 @@ while IFS=$'\t' read -r sid url shacol kind arch note; do
 	n=0
 	while IFS= read -r -d '' ko; do
 		b="$(basename "$ko")"
-		if [[ "$b" == wl* || "$b" == dhd* ]] || strings -a "$ko" | awk '/wl_/{f=1; exit} END{exit !f}'; then
-			fingerprint "$sid" "$sdir/x" "$ko"; n=$((n + 1))
+		if [[ "$b" == *.ko ]]; then
+			if [[ "$b" == wl* || "$b" == dhd* ]] || strings -a "$ko" | awk '/wl_/{f=1} END{exit !f}'; then
+				fingerprint "$sid" "$sdir/x" "$ko" ko; n=$((n + 1))
+			fi
+		else
+			# broadcom-sta ships the blob as lib/wlc_hybrid.o_shipped: an ELF relocatable, not a .ko.
+			if file -b "$ko" | awk '/ELF/ && /relocatable/{f=1} END{exit !f}'; then
+				fingerprint "$sid" "$sdir/x" "$ko" o_shipped; n=$((n + 1))
+			fi
 		fi
-	done < <(find "$sdir/x" -type f -name '*.ko' -print0)
+	done < <(find "$sdir/x" -type f \( -name '*.ko' -o -name '*.o_shipped' -o -name 'wl*.o' -o -name 'wlc*.o' \) -print0)
 	[[ $n -eq 0 ]] && log_err "$sid" find "no wl/dhd module found"
 	rm -rf "$sdir"
 done <"$sources"

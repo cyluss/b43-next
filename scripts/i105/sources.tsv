@@ -1,10 +1,11 @@
 source_id	url	sha256	kind	arch	note
 sta271_x64	https://docs.broadcom.com/docs-and-downloads/docs/linux_sta/hybrid-v35_64-nodebug-pcoem-6_30_223_271.tar.gz	-	tar	x86_64	broadcom-sta 6.30.223.271 x86_64 blob; baseline that failed with code 1 (#104 K0); verified 2026-12-14
 sta271_x86	https://docs.broadcom.com/docs-and-downloads/docs/linux_sta/hybrid-v35-nodebug-pcoem-6_30_223_271.tar.gz	-	tar	i386	broadcom-sta 6.30.223.271 32-bit blob; unverified
-sta248_x64	https://docs.broadcom.com/docs-and-downloads/docs/linux_sta/hybrid-v35_64-nodebug-pcoem-6_30_223_248.tar.gz	-	tar	x86_64	broadcom-sta 6.30.223.248; older chip table; unverified
-sta248_x86	https://docs.broadcom.com/docs-and-downloads/docs/linux_sta/hybrid-v35-nodebug-pcoem-6_30_223_248.tar.gz	-	tar	i386	broadcom-sta 6.30.223.248 32-bit; unverified
-sta141_x64	https://docs.broadcom.com/docs-and-downloads/docs/linux_sta/hybrid-v35_64-nodebug-pcoem-6_30_223_141.tar.gz	-	tar	x86_64	broadcom-sta 6.30.223.141; unverified
-sta141_x86	https://docs.broadcom.com/docs-and-downloads/docs/linux_sta/hybrid-v35-nodebug-pcoem-6_30_223_141.tar.gz	-	tar	i386	broadcom-sta 6.30.223.141 32-bit; unverified
+# disabled: sta248/sta141 URLs return 404 on docs.broadcom.com (job 14655); no official URL found
+#sta248_x64https://docs.broadcom.com/docs-and-downloads/docs/linux_sta/hybrid-v35_64-nodebug-pcoem-6_30_223_248.tar.gz	-	tar	x86_64	broadcom-sta 6.30.223.248; older chip table; unverified
+#sta248_x86https://docs.broadcom.com/docs-and-downloads/docs/linux_sta/hybrid-v35-nodebug-pcoem-6_30_223_248.tar.gz	-	tar	i386	broadcom-sta 6.30.223.248 32-bit; unverified
+#sta141_x64https://docs.broadcom.com/docs-and-downloads/docs/linux_sta/hybrid-v35_64-nodebug-pcoem-6_30_223_141.tar.gz	-	tar	x86_64	broadcom-sta 6.30.223.141; unverified
+#sta141_x86https://docs.broadcom.com/docs-and-downloads/docs/linux_sta/hybrid-v35-nodebug-pcoem-6_30_223_141.tar.gz	-	tar	i386	broadcom-sta 6.30.223.141 32-bit; unverified
 deb_sta271	https://deb.debian.org/debian/pool/non-free/b/broadcom-sta/broadcom-sta_6.30.223.271.orig.tar.xz	-	tar	x86_64	Debian orig tarball; cross-check that it equals the Broadcom blob; listing verified 2026-12-14
 merlin_ac88u	https://sourceforge.net/projects/asuswrt-merlin/files/RT-AC88U/Release/RT-AC88U_386.14_2.zip/download	-	zip	armv7	RT-AC88U BCM4709 with 4366 radios; NIC-mode wl 7.14 class; listing verified
 merlin_ac5300	https://sourceforge.net/projects/asuswrt-merlin/files/RT-AC5300/Release/RT-AC5300_386.14_2.zip/download	-	zip	armv7	RT-AC5300 tri-band 4366; same driver branch as AC88U; listing verified
@@ -20,5 +21,3 @@ ft_ac3100	https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/freshtom
 ft_r6400	https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/freshtomato-R6400-K26ARM-2026.5-AIO-128K.zip	sumfile:https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/SHA256SUM	zip	armv7	R6400 4360-class radios; older wl 6.37 branch as contrast; listing verified
 ft_r7000	https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/freshtomato-R7000-K26ARM-2026.5-AIO-64K.zip	sumfile:https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/SHA256SUM	zip	armv7	R7000 4360 radios; ARM wl 6.37 contrast; listing verified
 ft_ex7000	https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/freshtomato-EX7000-K26ARM-2026.5-VPN-64K.zip	sumfile:https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/SHA256SUM	zip	armv7	EX7000 extender 4360-class; contrast; listing verified
-ft_extras_arm7	https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/extras-arm7.tar.gz	sumfile:https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/SHA256SUM	tar	armv7	extra kernel modules for ARM7 builds; may hold separate wl or dhd; listing verified
-ft_extras_arm714	https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/extras-arm714.tar.gz	sumfile:https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/SHA256SUM	tar	armv7	extra modules for ARM714 builds; listing verified
