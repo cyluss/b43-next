@@ -37,6 +37,7 @@
 #include <linux/bitfield.h>
 #include <linux/firmware.h>
 #include <crypto/sha2.h>
+#include <linux/of_net.h>
 
 #include "b43.h"
 #include "main.h"
@@ -3291,6 +3292,17 @@ static void b43_gpio_cleanup(struct b43_wldev *dev)
 }
 
 /* http://bcm-specs.sipsolutions.net/EnableMac */
+static void b43_mac_resume(struct b43_wldev *dev)
+{
+	b43_macctl_maskset(dev, ~0, B43_MACCTL_ENABLED);
+	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON,
+		    B43_IRQ_MAC_SUSPENDED);
+	/* Commit writes */
+	b43_read32(dev, B43_MMIO_MACCTL);
+	b43_read32(dev, B43_MMIO_GEN_IRQ_REASON);
+	b43_power_saving_ctl_bits(dev, 0);
+}
+
 void b43_mac_enable(struct b43_wldev *dev)
 {
 	if (b43_debug(dev, B43_DBG_FIRMWARE)) {
@@ -3308,19 +3320,12 @@ void b43_mac_enable(struct b43_wldev *dev)
 
 	dev->mac_suspended--;
 	B43_WARN_ON(dev->mac_suspended < 0);
-	if (dev->mac_suspended == 0) {
-		b43_macctl_maskset(dev, ~0, B43_MACCTL_ENABLED);
-		b43_write32(dev, B43_MMIO_GEN_IRQ_REASON,
-			    B43_IRQ_MAC_SUSPENDED);
-		/* Commit writes */
-		b43_read32(dev, B43_MMIO_MACCTL);
-		b43_read32(dev, B43_MMIO_GEN_IRQ_REASON);
-		b43_power_saving_ctl_bits(dev, 0);
-	}
+	if (dev->mac_suspended == 0)
+		b43_mac_resume(dev);
 }
 
 /* https://bcm-specs.sipsolutions.net/SuspendMAC */
-void b43_mac_suspend(struct b43_wldev *dev)
+static bool b43_mac_request_suspend(struct b43_wldev *dev)
 {
 	u32 tmp;
 
@@ -3344,9 +3349,29 @@ void b43_mac_suspend(struct b43_wldev *dev)
 		    read_poll_timeout(b43_read32, tmp,
 				      tmp & B43_IRQ_MAC_SUSPENDED,
 				      50, 100 * USEC_PER_MSEC, false, dev,
-				      B43_MMIO_GEN_IRQ_REASON))
+				      B43_MMIO_GEN_IRQ_REASON)) {
 			b43err(dev->wl, "MAC suspend failed\n");
+			return false;
+		}
 	}
+	return true;
+}
+
+bool b43_mac_try_suspend(struct b43_wldev *dev)
+{
+	if (!b43_mac_request_suspend(dev)) {
+		/* Cancel the request before returning to the running MAC. */
+		b43_mac_resume(dev);
+		return false;
+	}
+	dev->mac_suspended++;
+	return true;
+}
+
+void b43_mac_suspend(struct b43_wldev *dev)
+{
+	/* Existing callers always pair this operation with an enable. */
+	b43_mac_request_suspend(dev);
 	dev->mac_suspended++;
 }
 
@@ -7765,7 +7790,8 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	 * bytes: a QoS data frame with CCMP and a 2304-byte MSDU is longer.
 	 * DMA receives them into several buffers. */
 	if ((b43_nphy_ht_enabled(dev) ||
-	     (phy->type == B43_PHYTYPE_LCN && b43_ht_enabled(dev))) &&
+	     ((phy->type == B43_PHYTYPE_LCN ||
+	       phy->type == B43_PHYTYPE_LCN40) && b43_ht_enabled(dev))) &&
 	    !b43_using_pio_transfers(dev))
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MAXRXFRMLEN,
 				B43_DMA_RX_MAX_FRAME_LEN);
@@ -8748,7 +8774,8 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		ieee80211_hw_set(hw, AMPDU_AGGREGATION);
 		hw->max_tx_aggregation_subframes = B43_AMPDU_TX_WINDOW;
 	}
-	if (b43_nphy_ht_enabled(dev)) {
+	if (b43_nphy_ht_enabled(dev) ||
+	    (dev->phy.type == B43_PHYTYPE_LCN40 && b43_ht_enabled(dev))) {
 		/* mac80211 builds A-MSDUs from what waits (b43_tx_pull()),
 		 * on its fast transmit path only, and linearizes them: an
 		 * A-MPDU member takes two DMA slots (b43_dma_tx_ampdu()).
@@ -9044,17 +9071,16 @@ static void b43_one_core_detach(struct b43_bus_dev *dev)
 	b43_wireless_core_detach(wldev);
 	list_del(&wldev->list);
 	b43_bus_set_wldev(dev, NULL);
-	kfree(wldev);
 }
 
 static int b43_one_core_attach(struct b43_bus_dev *dev, struct b43_wl *wl)
 {
 	struct b43_wldev *wldev;
-	int err = -ENOMEM;
+	int err;
 
-	wldev = kzalloc_obj(*wldev);
+	wldev = devm_kzalloc(dev->dev, sizeof(*wldev), GFP_KERNEL);
 	if (!wldev)
-		goto out;
+		return -ENOMEM;
 
 	wldev->use_pio = b43_modparam_pio;
 	wldev->dev = dev;
@@ -9062,23 +9088,19 @@ static int b43_one_core_attach(struct b43_bus_dev *dev, struct b43_wl *wl)
 	b43_set_status(wldev, B43_STAT_UNINIT);
 	wldev->bad_frames_preempt = modparam_bad_frames_preempt;
 	INIT_LIST_HEAD(&wldev->list);
+	init_completion(&wldev->fw_load_complete);
 	ratelimit_state_init(&wldev->txerr_dump_rs,
 			     B43_AC_TXERR_DUMP_INTERVAL, 1);
 	ratelimit_set_flags(&wldev->txerr_dump_rs, RATELIMIT_MSG_ON_RELEASE);
 
 	err = b43_wireless_core_attach(wldev);
 	if (err)
-		goto err_kfree_wldev;
+		return err;
 
 	b43_bus_set_wldev(dev, wldev);
 	b43_debugfs_add_device(wldev);
 
-      out:
-	return err;
-
-      err_kfree_wldev:
-	kfree(wldev);
-	return err;
+	return 0;
 }
 
 #define IS_PDEV(pdev, _vendor, _device, _subvendor, _subdevice)		( \
@@ -9145,13 +9167,38 @@ static void b43_reg_notifier(struct wiphy *wiphy,
 	WRITE_ONCE(wl->radar_region, region);
 }
 
+/*
+ * An address from the firmware node (mac-address, local-mac-address or an
+ * NVMEM cell) overrides the SPROM one. A core without a node of its own,
+ * such as one on a PCI bus, takes the node of its parent device.
+ */
+static int b43_get_mac_address(struct b43_bus_dev *dev, u8 *mac)
+{
+	struct device *d = dev->dev;
+	int err;
+
+	err = of_get_mac_address(d->of_node, mac);
+	if (err == -ENODEV && d->parent)
+		err = of_get_mac_address(d->parent->of_node, mac);
+	return err;
+}
+
 static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 {
 	struct ssbn_sprom *sprom = dev->bus_sprom;
 	struct ieee80211_hw *hw;
 	struct b43_wl *wl;
+	u8 mac[ETH_ALEN];
 	char chip_name[6];
 	int queue_num;
+	int err;
+
+	err = b43_get_mac_address(dev, mac);
+	if (err == -EPROBE_DEFER)
+		return ERR_PTR(err);
+	if (err)
+		ether_addr_copy(mac, is_valid_ether_addr(sprom->et1mac) ?
+				     sprom->et1mac : sprom->il0mac);
 
 	hw = ieee80211_alloc_hw(sizeof(*wl), &b43_hw_ops);
 	if (!hw) {
@@ -9171,6 +9218,9 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		BIT(NL80211_IFTYPE_ADHOC);
 
 	hw->wiphy->flags |= WIPHY_FLAG_IBSS_RSN;
+	/* channel switch announcements: the beacon countdown, beacon.c */
+	if (IS_ENABLED(CONFIG_B43_NEXT_CSA))
+		hw->wiphy->flags |= WIPHY_FLAG_HAS_CHANNEL_SWITCH;
 	if (IS_ENABLED(CONFIG_B43_NEXT_DFS))
 		hw->wiphy->reg_notifier = b43_reg_notifier;
 
@@ -9190,15 +9240,13 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		 * under Broadcom's driver. Userspace assigns the list to the
 		 * APs in order.
 		 */
-		const u8 *fac = is_valid_ether_addr(sprom->et1mac) ?
-				sprom->et1mac : sprom->il0mac;
 		unsigned int i;
 
-		ether_addr_copy(wl->mbss_addrs[0].addr, fac);
+		ether_addr_copy(wl->mbss_addrs[0].addr, mac);
 		for (i = 1; i < B43_MBSS_MAX; i++) {
 			u8 *a = wl->mbss_addrs[i].addr;
 
-			ether_addr_copy(a, fac);
+			ether_addr_copy(a, mac);
 			a[0] |= 0x02;
 			a[5] = (a[5] & ~(B43_MBSS_MAX - 1)) |
 			       ((a[5] + i) & (B43_MBSS_MAX - 1));
@@ -9206,10 +9254,8 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		SET_IEEE80211_PERM_ADDR(hw, wl->mbss_addrs[0].addr);
 		hw->wiphy->addresses = wl->mbss_addrs;
 		hw->wiphy->n_addresses = B43_MBSS_MAX;
-	} else if (is_valid_ether_addr(sprom->et1mac)) {
-		SET_IEEE80211_PERM_ADDR(hw, sprom->et1mac);
 	} else {
-		SET_IEEE80211_PERM_ADDR(hw, sprom->il0mac);
+		SET_IEEE80211_PERM_ADDR(hw, mac);
 	}
 
 	/* Initialize struct b43_wl */
@@ -9256,26 +9302,20 @@ static int b43_bcma_probe(struct bcmn_device *core)
 		return -ENODEV;
 
 	wl = b43_wireless_init(dev);
-	if (IS_ERR(wl)) {
-		err = PTR_ERR(wl);
-		goto bcmn_out;
-	}
+	if (IS_ERR(wl))
+		return PTR_ERR(wl);
 
 	err = b43_one_core_attach(dev, wl);
-	if (err)
-		goto bcmn_err_wireless_exit;
+	if (err) {
+		ieee80211_free_hw(wl->hw);
+		return err;
+	}
 
 	/* setup and start work to load firmware */
 	INIT_WORK(&wl->firmware_load, b43_request_firmware);
 	schedule_work(&wl->firmware_load);
 
-	return err;
-
-bcmn_err_wireless_exit:
-	ieee80211_free_hw(wl->hw);
-bcmn_out:
-	kfree(dev);
-	return err;
+	return 0;
 }
 
 static void b43_bcma_remove(struct bcmn_device *core)
@@ -9290,8 +9330,6 @@ static void b43_bcma_remove(struct bcmn_device *core)
 	cancel_work_sync(&wl->firmware_load);
 
 	B43_WARN_ON(!wl);
-	if (!wldev->fw.ucode.data)
-		return;			/* NULL if firmware never loaded */
 	if (wl->current_dev == wldev && wl->hw_registered) {
 		b43_leds_stop(wldev);
 		ieee80211_unregister_hw(wl->hw);
@@ -9304,7 +9342,6 @@ static void b43_bcma_remove(struct bcmn_device *core)
 
 	b43_leds_unregister(wl);
 	ieee80211_free_hw(wl->hw);
-	kfree(dev);
 }
 
 static struct bcmn_driver b43_bcma_driver = {
@@ -9330,35 +9367,28 @@ int b43_ssb_probe(struct ssbn_device *sdev, const struct ssbn_device_id *id)
 	wl = ssbn_get_devtypedata(sdev);
 	if (wl) {
 		b43err(NULL, "Dual-core devices are not supported\n");
-		err = -ENOTSUPP;
-		goto err_ssb_kfree_dev;
+		return -ENOTSUPP;
 	}
 
 	b43_sprom_fixup(sdev->bus);
 
 	wl = b43_wireless_init(dev);
-	if (IS_ERR(wl)) {
-		err = PTR_ERR(wl);
-		goto err_ssb_kfree_dev;
-	}
+	if (IS_ERR(wl))
+		return PTR_ERR(wl);
 	ssbn_set_devtypedata(sdev, wl);
 	B43_WARN_ON(ssbn_get_devtypedata(sdev) != wl);
 
 	err = b43_one_core_attach(dev, wl);
-	if (err)
-		goto err_ssb_wireless_exit;
+	if (err) {
+		b43_wireless_exit(dev, wl);
+		return err;
+	}
 
 	/* setup and start work to load firmware */
 	INIT_WORK(&wl->firmware_load, b43_request_firmware);
 	schedule_work(&wl->firmware_load);
 
-	return err;
-
-err_ssb_wireless_exit:
-	b43_wireless_exit(dev, wl);
-err_ssb_kfree_dev:
-	kfree(dev);
-	return err;
+	return 0;
 }
 
 static void b43_ssb_remove(struct ssbn_device *sdev)
@@ -9373,8 +9403,6 @@ static void b43_ssb_remove(struct ssbn_device *sdev)
 	cancel_work_sync(&wl->firmware_load);
 
 	B43_WARN_ON(!wl);
-	if (!wldev->fw.ucode.data)
-		return;			/* NULL if firmware never loaded */
 	if (wl->current_dev == wldev && wl->hw_registered) {
 		b43_leds_stop(wldev);
 		ieee80211_unregister_hw(wl->hw);
@@ -9387,7 +9415,6 @@ static void b43_ssb_remove(struct ssbn_device *sdev)
 
 	b43_leds_unregister(wl);
 	b43_wireless_exit(dev, wl);
-	kfree(dev);
 }
 
 static struct ssbn_driver b43_ssb_driver = {
