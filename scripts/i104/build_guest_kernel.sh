@@ -49,7 +49,16 @@ cp "$BASE_CONFIG" "$K/.config"
   --enable IKCONFIG --enable IKCONFIG_PROC \
   --set-str LOCALVERSION "-1-lts-norethunk" \
   --disable LOCALVERSION_AUTO
+# wl's dependencies are builtin in K1, so no module build is needed. M= builds
+# of in-tree dirs fail at modfinal with relative and absolute paths (jobs 14652,
+# 14653: "No rule to make target 'rfkill.ko'").
+"$K/scripts/config" --file "$K/.config" \
+  --enable RFKILL --enable CFG80211 --enable CRYPTO_LIB_ARC4
 make -C "$K" olddefconfig
+for o in RFKILL CFG80211 CRYPTO_LIB_ARC4; do
+  "$K/scripts/config" --file "$K/.config" --state "$o" | grep -qx y \
+    || { echo "$o not builtin after olddefconfig" >&2; exit 1; }
+done
 "$K/scripts/config" --file "$K/.config" --state MITIGATION_RETHUNK | grep -qx -e n -e undef \
   || { echo "RETHUNK still on after olddefconfig" >&2; exit 1; }
 "$K/scripts/config" --file "$K/.config" --state IKCONFIG_PROC | grep -qx y \
@@ -64,27 +73,13 @@ cp "$K/.config" "$OUT/k1/config"
   cat "$W/diff-all.txt"
 } > "$OUT/k1/config-diff.txt"
 
-# 3. build bzImage, then only the module dirs the guest loads (user, 2026-12-14:
-# the full module set of the LTS config took over 20 min on GPU drivers).
-# The .config is the same either way; only the build targets differ.
+# 3. build bzImage only (user, 2026-12-14: the full module set of the LTS
+# config took over 20 min on GPU drivers). wl's dependencies are builtin.
 make -C "$K" -j"$JOBS" bzImage
-# vmlinux.symvers comes from the vmlinux link; the dir builds and wl need it.
+# vmlinux.symvers comes from the vmlinux link and holds the builtin exports wl needs.
 cp "$K/vmlinux.symvers" "$K/Module.symvers"
-for d in net/rfkill net/wireless lib/crypto; do
-  # absolute M=: a relative one fails at modfinal ("No rule to make target
-  # 'rfkill.ko'", job 14652)
-  make -C "$K" -j"$JOBS" M="$K/$d" modules
-done
 make -C "$K" -s kernelrelease > "$OUT/k1/kernelrelease.txt"
 cp "$K/arch/x86/boot/bzImage" "$OUT/k1/bzImage"
-export KBUILD_EXTRA_SYMBOLS="$K/net/rfkill/Module.symvers $K/net/wireless/Module.symvers"
-for m in net/rfkill/rfkill net/wireless/cfg80211 lib/crypto/libarc4; do
-  if [ -f "$K/$m.ko" ]; then
-    cp "$K/$m.ko" "$OUT/k1/modules/"
-  else
-    echo "not a module in K1 (builtin or off): $m"
-  fi
-done
 
 # 4. wl.ko for this tree.
 KDIR=$K OUT_SUB=k1 bash "$HERE/build_wl.sh" "$K"
