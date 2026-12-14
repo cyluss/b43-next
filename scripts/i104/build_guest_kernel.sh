@@ -79,6 +79,10 @@ cp "$K/.config" "$OUT/k1/config"
 # 3. build bzImage only (user, 2026-12-14: the full module set of the LTS
 # config took over 20 min on GPU drivers). wl's dependencies are builtin.
 make -C "$K" -j"$JOBS" bzImage
+# bzImage alone does not make scripts/module.lds, which every .ko needs at
+# modfinal ("No rule to make target 'wl.ko'", jobs 14652, 14653, 14656).
+make -C "$K" -j"$JOBS" modules_prepare
+[ -f "$K/scripts/module.lds" ] || { echo "no scripts/module.lds after modules_prepare" >&2; exit 1; }
 # vmlinux.symvers comes from the vmlinux link and holds the builtin exports wl needs.
 cp "$K/vmlinux.symvers" "$K/Module.symvers"
 make -C "$K" -s kernelrelease > "$OUT/k1/kernelrelease.txt"
