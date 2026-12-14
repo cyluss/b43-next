@@ -27,5 +27,7 @@ if [ -n "$IFACE" ]; then
   ip link set "$IFACE" down
 fi
 dmesg | grep -i -e b43 -e phy -e radio -e firmware | tail -n 40
+# issue 96 diagnostic lines, which the tail above can cut off (run 14645)
+dmesg | grep -e i96crs
 echo "init: done"
 poweroff -f
