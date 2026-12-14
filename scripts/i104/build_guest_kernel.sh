@@ -71,7 +71,9 @@ make -C "$K" -j"$JOBS" bzImage
 # vmlinux.symvers comes from the vmlinux link; the dir builds and wl need it.
 cp "$K/vmlinux.symvers" "$K/Module.symvers"
 for d in net/rfkill net/wireless lib/crypto; do
-  make -C "$K" -j"$JOBS" M="$d" modules
+  # absolute M=: a relative one fails at modfinal ("No rule to make target
+  # 'rfkill.ko'", job 14652)
+  make -C "$K" -j"$JOBS" M="$K/$d" modules
 done
 make -C "$K" -s kernelrelease > "$OUT/k1/kernelrelease.txt"
 cp "$K/arch/x86/boot/bzImage" "$OUT/k1/bzImage"
