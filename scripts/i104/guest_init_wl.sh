@@ -16,10 +16,22 @@ echo "i104: wl sha256 $(sha256sum /lib/modules/wl.ko | cut -d' ' -f1)"
 for m in rfkill cfg80211 libarc4 lib80211 lib80211_crypt_tkip; do
   [ -f /lib/modules/$m.ko ] && insmod /lib/modules/$m.ko
 done
+drv() {
+  for d in /sys/bus/pci/devices/*; do
+    [ "$(cat $d/vendor)" = 0x14e4 ] || continue
+    if [ -e $d/driver ]; then
+      echo "i104: card $1 $(basename $d) driver $(basename $(readlink $d/driver))"
+    else
+      echo "i104: card $1 $(basename $d) driver none"
+    fi
+  done
+}
+drv before
 echo "i104: insmod wl"
 insmod /lib/modules/wl.ko
 echo "i104: insmod exit $?"
 sleep 15
+drv after
 echo "i104: interfaces $(ls /sys/class/net | tr '\n' ' ')"
 echo "i104: thunk warn $(dmesg | grep -c -e 'Unpatched return thunk')"
 echo "i104: code1 $(dmesg | grep -c -e 'failed with code 1')"
