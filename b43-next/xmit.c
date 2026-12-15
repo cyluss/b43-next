@@ -884,7 +884,8 @@ static void b43_txhdr_ac_cores49(struct b43_wldev *dev,
 				 const struct b43_tx_rate *t, unsigned int len)
 {
 	static unsigned long seen;
-	u16 force = b43_phy_ac_bcm43602_tx_cores(dev);
+	u16 force = IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) ?
+		    b43_phy_ac_bcm43602_tx_cores(dev) : 0;
 	unsigned int i;
 
 	for (i = 0; force && i < n; i++) {
@@ -917,7 +918,8 @@ static void b43_txhdr_ac_txant49(struct b43_wldev *dev,
 				 const struct b43_tx_rate *t, unsigned int len)
 {
 	static unsigned long seen;
-	u16 txant = b43_phy_ac_bcm43602_txant(dev);
+	u16 txant = IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) ?
+		    b43_phy_ac_bcm43602_txant(dev) : 0;
 	u16 before = le16_to_cpu(txhdr->rate[0].phy_ctl[0]);
 	unsigned int i;
 
@@ -951,7 +953,8 @@ static void b43_txhdr_ac_txpwr49(struct b43_wldev *dev,
 				 const struct b43_tx_rate *t, unsigned int len)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
-	u16 field = b43_phy_ac_bcm43602_txpwr_field(dev);
+	u16 field = IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) ?
+		    b43_phy_ac_bcm43602_txpwr_field(dev) : 0;
 	u16 phy1;
 	unsigned int i;
 

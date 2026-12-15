@@ -6537,7 +6537,8 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 		b43_ac_dump_tx_state(dev, "beaconing");
 
 	/* BCM43602 (#1548) diagnostic bcm43602_txpwr_idx, off by default. */
-	if (dev->phy.type == B43_PHYTYPE_AC &&
+	if (IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) &&
+	    dev->phy.type == B43_PHYTYPE_AC &&
 	    changed & BSS_CHANGED_ASSOC && vif->cfg.assoc) {
 		b43_phy_ac_bcm43602_txpwr_idx(dev);
 		/* #2 diagnostics bcm43602_txpwr_field and bcm43602_loopmon_s. */
