@@ -146,6 +146,10 @@ check: $(BIN) build/mac_suspend_test
 	./build/mac_suspend_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
+	./$(BIN) rx_lazy d6220
+	./$(BIN) tx_amsdu d6220
+	./$(BIN) rx_rate d6220
+	./$(BIN) dma0_stock d6220
 	./bcm43602_check.sh
 
 clean:

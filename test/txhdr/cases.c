@@ -861,6 +861,64 @@ static void ampdu49_single_ack_checks(void)
 		       !b43_txstatus_ampdu_acked(&st, &s, true));
 }
 
+/* #22: the helpers behind the per-second RX counter line of core rev 49. */
+static unsigned int rx49_failed;
+
+static void rx49_expect(const char *what, bool ok)
+{
+	if (ok)
+		return;
+	rx49_failed++;
+	txhdr_text("rx49 FAIL", what);
+}
+
+static void rx49_counter_checks(void)
+{
+	struct b43_rxdiag49 d;
+
+	memset(&d, 0, sizeof(d));
+	rx49_expect("no drop, total 0", b43_rxdiag49_drop_total(&d) == 0);
+	d.drop[B43_RXD49_DMA_LEN0] = 2;
+	d.drop[B43_RXD49_DECERR] = 3;
+	d.drop[B43_RXD49_BAD_PHYTYPE] = 5;
+	rx49_expect("drops summed over every reason",
+		    b43_rxdiag49_drop_total(&d) == 10);
+
+	b43_rxdiag49_rx_frame(&d, 1500);
+	b43_rxdiag49_rx_frame(&d, 100);
+	rx49_expect("two frames counted", d.to_mac80211 == 2);
+	rx49_expect("their bytes summed", d.rx_bytes == 1600);
+
+	b43_rxdiag49_ring_used(&d, 4);
+	b43_rxdiag49_ring_used(&d, 9);
+	b43_rxdiag49_ring_used(&d, 3);
+	rx49_expect("ring use keeps the largest run",
+		    d.rx_ring_used_max_count == 9);
+
+	b43_rxdiag49_irq_rx_begin(&d);
+	b43_rxdiag49_rx_frame(&d, 1550);
+	b43_rxdiag49_rx_frame(&d, 1550);
+	b43_rxdiag49_rx_frame(&d, 1550);
+	b43_rxdiag49_irq_rx_end(&d);
+	b43_rxdiag49_irq_rx_begin(&d);
+	b43_rxdiag49_rx_frame(&d, 1550);
+	b43_rxdiag49_irq_rx_end(&d);
+	rx49_expect("frames per irq keeps the largest batch",
+		    d.rx_frames_per_irq_max == 3);
+
+	rx49_expect("rx ba accepted",
+		    b43_rx_ba_refuse_reason(true, true, false) == NULL);
+	rx49_expect("rx ba refused without device",
+		    !strcmp(b43_rx_ba_refuse_reason(false, true, false),
+			    "no_device"));
+	rx49_expect("rx ba refused without fw ampdu",
+		    !strcmp(b43_rx_ba_refuse_reason(true, false, false),
+			    "fw_layout_no_ampdu"));
+	rx49_expect("rx ba refused on pio",
+		    !strcmp(b43_rx_ba_refuse_reason(true, true, true),
+			    "pio_transfers"));
+}
+
 /*
  * #2: bcm43602_txhdr_pwr_ref=1 puts 16 (the reference driver's value) into
  * the TX power offset field of every HT/VHT rate block on core rev 49. Off,
@@ -1035,6 +1093,8 @@ void txhdr_run(void)
 	ampdu49_single_ack_checks();
 	pwr_ref49_checks();
 	txhdr_value("ampdu49 failed", ampdu49_failed);
+	rx49_counter_checks();
+	txhdr_value("rx49 failed", rx49_failed);
 	rxsig_checks();
 	vht_rate_limits();
 	rx_rates();

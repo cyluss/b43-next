@@ -3252,6 +3252,8 @@ void b43_dma_rx(struct b43_dmaring *ring)
 			ring->dev->rxdiag49.desc++;
 		update_max_used_slots(ring, ++used_slots);
 	}
+	if (ring->dev->dev->core_rev == 49)	/* #22 */
+		b43_rxdiag49_ring_used(&ring->dev->rxdiag49, used_slots);
 	wmb();
 	b43_dma_rx_give(ring, slot);
 	ring->current_slot = slot;

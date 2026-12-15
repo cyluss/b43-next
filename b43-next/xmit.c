@@ -2665,6 +2665,24 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		goto drop;
 	}
 
+	if (diag49 && ieee80211_is_data(fctl)) {
+		/* #22: the rate of each data frame for the "rxrate at=" line. */
+		enum b43_rx_rate49_kind kind = B43_RX_RATE49_LEGACY;
+		unsigned int bw = 0;
+
+		if (status.encoding == RX_ENC_HT)
+			kind = B43_RX_RATE49_HT;
+		else if (status.encoding == RX_ENC_VHT)
+			kind = B43_RX_RATE49_VHT;
+		if (status.bw == RATE_INFO_BW_40)
+			bw = 1;
+		else if (status.bw == RATE_INFO_BW_80 ||
+			 status.bw == RATE_INFO_BW_160)
+			bw = 2;
+		b43_rx_rate49_count(&dev->rxdiag49.rx_rate, kind,
+				    status.rate_idx, status.nss, bw,
+				    status.enc_flags & RX_ENC_FLAG_SHORT_GI);
+	}
 	memcpy(IEEE80211_SKB_RXCB(skb), &status, sizeof(status));
 	/* Delivered by b43_rx_deliver(), outside wl->mutex. */
 	skb_queue_tail(&dev->wl->rx_queue, skb);
@@ -2679,7 +2697,7 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 				le16_to_cpu(fctl), skb->len, padding,
 				plcp->raw, status.band, status.freq,
 				status.signal, status.flag);
-		dev->rxdiag49.to_mac80211++;
+		b43_rxdiag49_rx_frame(&dev->rxdiag49, skb->len);
 		/* #1542: unicast to our address; the retry bit tells
 		 * whether the sender got our ACK for an earlier copy. */
 		if (skb->len >= 10 &&

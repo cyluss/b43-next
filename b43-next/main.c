@@ -57,6 +57,9 @@
 #include "beacon.h"
 #include "lo.h"
 #include "sdio.h"
+#include "rx_lazy49.h"
+#include "dma0_stock49.h"
+#include "tx_amsdu49.h"
 #include <linux/mmc/sdio_func.h>
 
 MODULE_DESCRIPTION("Broadcom B43 wireless driver");
@@ -168,6 +171,14 @@ module_param_named(bcm43602_tx_ampdu_single_ack,
 		   modparam_bcm43602_tx_ampdu_single_ack, int, 0444);
 MODULE_PARM_DESC(bcm43602_tx_ampdu_single_ack, "BCM43602 (core rev 49): with TX A-MPDU, judge a TX status of one MPDU by its ACK bit, 1 (default); 0 turns this off and uses the block ack bitmap");
 
+/*
+ * BCM43602 (#22): one receive line per second on core rev 49, to show where
+ * a download stalls. Off by default.
+ */
+static bool modparam_bcm43602_rx_stats;
+module_param_named(bcm43602_rx_stats, modparam_bcm43602_rx_stats, bool, 0444);
+MODULE_PARM_DESC(bcm43602_rx_stats, "BCM43602 (core rev 49) diagnostic: log the RX counters once per second (default off)");
+
 static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
 {
 	return dev && dev->dev->core_rev == 49 && !modparam_bcm43602_tx;
@@ -211,6 +222,27 @@ MODULE_PARM_DESC(pio, "Use PIO accesses by default: 0=DMA, 1=PIO");
 static unsigned int modparam_rx_lazy = 300;
 module_param_named(rx_lazy, modparam_rx_lazy, uint, 0444);
 MODULE_PARM_DESC(rx_lazy, "Delay the RX interrupt by up to this many us, to receive frames in batches (default 300, 0 = off)");
+
+/* #22: port of bcm43602-driver rx_lazy_reg_value (e5101859, b4dfd69b). */
+static unsigned int modparam_bcm43602_rx_lazy_reg_value;
+module_param_named(bcm43602_rx_lazy_reg_value, modparam_bcm43602_rx_lazy_reg_value, uint, 0444);
+/* #22: port of bcm43602-driver dma0_irq_mask_stock with dma0_ack_stock. */
+static bool modparam_bcm43602_dma0_irq_mask_stock;
+module_param_named(bcm43602_dma0_irq_mask_stock, modparam_bcm43602_dma0_irq_mask_stock, bool, 0444);
+MODULE_PARM_DESC(bcm43602_dma0_irq_mask_stock, "BCM43602 (core rev 49): DMA0 IRQ mask 0x0001DC00 (stock, no RDESC_UFLOW) and ack only RX_DONE in DMA0 reason (default off: mask 0x0001FC00, ack all)");
+MODULE_PARM_DESC(bcm43602_rx_lazy_reg_value,"BCM43602 (core rev 49): raw RX lazy word (0x100) written at core init; 0 = no write (default), stock 0x20000064");
+
+/*
+ * #22: TCP ACK packing into TX A-MSDUs. 0 and 5 let small MSDUs such as TCP
+ * ACKs join, at most 5 to an A-MSDU.
+ */
+static unsigned int modparam_bcm43602_tx_amsdu_min_bytes = 1000;
+module_param_named(bcm43602_tx_amsdu_min_bytes, modparam_bcm43602_tx_amsdu_min_bytes, uint, 0444);
+MODULE_PARM_DESC(bcm43602_tx_amsdu_min_bytes, "Smallest MSDU, in bytes, that joins a TX A-MSDU (default 1000, 0 = TCP ACKs join too)");
+
+static unsigned int modparam_bcm43602_tx_amsdu_max_count;
+module_param_named(bcm43602_tx_amsdu_max_count, modparam_bcm43602_tx_amsdu_max_count, uint, 0444);
+MODULE_PARM_DESC(bcm43602_tx_amsdu_max_count, "Most MSDUs in one TX A-MSDU (default 0 = no driver limit, mac80211 limits it)");
 
 static int modparam_allhwsupport = 1;
 module_param_named(allhwsupport, modparam_allhwsupport, int, 0444);
@@ -2851,8 +2883,10 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 		d->irqs++;
 		d->irq_reason_or |= reason;
 		d->dma0_reason_or |= dma_reason[0];
-		if (dma_reason[0] & B43_DMAIRQ_RDESC_UFLOW)
+		if (dma_reason[0] & B43_DMAIRQ_RDESC_UFLOW) {
 			d->uflow++;
+			d->rx_irq_uflow_count++;	/* #22: per tick */
+		}
 		if (dma_reason[0] & (B43_DMAIRQ_RX_DONE | B43_DMAIRQ_RDESC_UFLOW))
 			d->rx_irqs++;
 	}
@@ -2934,7 +2968,11 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 	if (dma_reason[0] & (B43_DMAIRQ_RX_DONE | B43_DMAIRQ_RDESC_UFLOW)) {
 		if (b43_using_pio_transfers(dev))
 			b43_pio_rx(dev->pio.rx_queue);
-		else
+		else if (dev->dev->core_rev == 49) {
+			b43_rxdiag49_irq_rx_begin(&dev->rxdiag49);	/* #22 */
+			b43_dma_rx(dev->dma.rx_ring);
+			b43_rxdiag49_irq_rx_end(&dev->rxdiag49);
+		} else
 			b43_dma_rx(dev->dma.rx_ring);
 	}
 	B43_WARN_ON(dma_reason[1] & B43_DMAIRQ_RX_DONE);
@@ -3037,7 +3075,10 @@ static irqreturn_t b43_do_interrupt(struct b43_wldev *dev)
 
 	/* ACK the interrupt. */
 	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON, reason);
-	b43_write32(dev, B43_MMIO_DMA0_REASON, dev->dma_reason[0]);
+	b43_write32(dev, B43_MMIO_DMA0_REASON,
+		    b43_bcm43602_dma0_ack(dev->dev->core_rev,
+					  modparam_bcm43602_dma0_irq_mask_stock,
+					  dev->dma_reason[0]));
 	b43_write32(dev, B43_MMIO_DMA1_REASON, dev->dma_reason[1]);
 	b43_write32(dev, B43_MMIO_DMA2_REASON, dev->dma_reason[2]);
 	b43_write32(dev, B43_MMIO_DMA3_REASON, dev->dma_reason[3]);
@@ -4195,6 +4236,58 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 }
 
 /*
+ * #22: the receive counters since the interface start, with
+ * bcm43602_rx_stats. rx_ring_used_max_count is the most RX ring slots one
+ * b43_dma_rx() run took since the last line, and starts again at 0.
+ * rx_desc_uflow_count counts the interrupts with RDESC_UFLOW: the ring ran
+ * out of descriptors. rx_fcs_fail_count counts frames passed up with a bad
+ * FCS. No A-MPDU subframe count: the RX header gives no A-MPDU bit that
+ * this driver reads. In its place rx_frames_per_irq_max is the most frames
+ * one RX interrupt gave to mac80211 since the last line, and starts again
+ * at 0.
+ */
+static void b43_rx_stats49(struct b43_wldev *dev, const char *at)
+{
+	struct b43_rxdiag49 *d = &dev->rxdiag49;
+
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#22) rx at=%s rx_frame_count=%lu rx_bytes=%lu rx_desc_uflow_count=%lu rx_fcs_fail_count=%lu rx_drop_count=%lu rx_irq_count=%lu rx_ring_used_max_count=%u rx_frames_per_irq_max=%u rx_irq_uflow_count=%lu\n",
+		   at, d->to_mac80211, d->rx_bytes, d->uflow, d->fcs_flagged,
+		   b43_rxdiag49_drop_total(d), d->rx_irqs,
+		   d->rx_ring_used_max_count, d->rx_frames_per_irq_max,
+		   d->rx_irq_uflow_count);
+	d->rx_irq_uflow_count = 0;
+	d->rx_ring_used_max_count = 0;
+	d->rx_frames_per_irq_max = 0;
+	/* #22: data frame rates since the last line (rx_rate49.h). */
+	{
+		const struct b43_rx_rate49 *r = &d->rx_rate;
+		const unsigned long *c = r->mcs_count;
+
+		wiphy_info(dev->wl->hw->wiphy,
+			   "BCM43602 (#22) rxrate at=%s rx_ht_count=%lu rx_vht_count=%lu rx_legacy_count=%lu rx_nss1_count=%lu rx_nss2_count=%lu rx_mcs_hist=%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu rx_mcs_bad_count=%lu rx_sgi_count=%lu rx_bw20_count=%lu rx_bw40_count=%lu rx_bw80_count=%lu\n",
+			   at, r->ht_count, r->vht_count, r->legacy_count,
+			   r->nss1_count, r->nss2_count, c[0], c[1], c[2], c[3],
+			   c[4], c[5], c[6], c[7], c[8], c[9], r->mcs_bad_count,
+			   r->sgi_count, r->bw20_count, r->bw40_count,
+			   r->bw80_count);
+		memset(&d->rx_rate, 0, sizeof(d->rx_rate));
+	}
+	/* #22: TX A-MSDUs since the last line, to see TCP ACKs packed. */
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#22) tx at=%s tx_amsdu_count=%lu tx_amsdu_subframe_count=%lu\n",
+		   at, dev->tx_amsdu_count, dev->tx_amsdu_subframe_count);
+	dev->tx_amsdu_count = 0;
+	dev->tx_amsdu_subframe_count = 0;
+}
+
+/* #22: for b43_ampdu_action(), whether bcm43602_rx_stats is set. */
+bool b43_bcm43602_rx_stats(void)
+{
+	return modparam_bcm43602_rx_stats;
+}
+
+/*
  * The RX registers. @classctl is the PHY classifier word, read by the
  * caller with the MAC suspended, or negative where it could not be read.
  * Nothing is written: the reason registers are read, not acknowledged.
@@ -4391,7 +4484,19 @@ static void b43_chip_init_mac(struct b43_wldev *dev)
 		b43_write32(dev, 0x018C, 0x02000000);
 	}
 	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON, 0x00004000);
-	b43_write32(dev, B43_MMIO_DMA0_IRQ_MASK, 0x0001FC00);
+	{
+		u32 dma0_mask = b43_bcm43602_dma0_irq_mask(dev->dev->core_rev,
+					modparam_bcm43602_dma0_irq_mask_stock);
+
+		b43_write32(dev, B43_MMIO_DMA0_IRQ_MASK, dma0_mask);
+		if (modparam_bcm43602_rx_stats && dev->dev->core_rev == 49 &&
+		    !dev->bcm43602_dma0_mask_logged) {		/* #22 */
+			dev->bcm43602_dma0_mask_logged = true;
+			b43info(dev->wl, "BCM43602 (#22) dma0 irq mask=0x%08x readback=0x%08x\n",
+				dma0_mask,
+				b43_read32(dev, B43_MMIO_DMA0_IRQ_MASK));
+		}
+	}
 	b43_write32(dev, B43_MMIO_DMA1_IRQ_MASK, 0x0000DC00);
 	b43_write32(dev, B43_MMIO_DMA2_IRQ_MASK, 0x0000DC00);
 	b43_write32(dev, B43_MMIO_DMA3_IRQ_MASK, 0x0001DC00);
@@ -4706,6 +4811,8 @@ static void do_periodic_work(struct b43_wldev *dev)
 		dev->rxdiag49.next_print = jiffies + HZ;
 		b43_rxdiag49_counts(dev, "tick");
 		b43_rxdiag49_shm(dev, "tick");
+		if (modparam_bcm43602_rx_stats)		/* #22 */
+			b43_rx_stats49(dev, "tick");
 	}
 
 	if (dev->phy.ops->pwork_1sec)
@@ -5083,7 +5190,33 @@ static bool b43_op_can_aggregate_in_amsdu(struct ieee80211_hw *hw,
 					  struct sk_buff *head,
 					  struct sk_buff *skb)
 {
-	return skb->len >= 1000;
+	unsigned int subframes = 1;
+	struct sk_buff *frag;
+
+	skb_walk_frags(head, frag)
+		subframes++;
+	return b43_tx_amsdu_may_join(skb->len,
+				     modparam_bcm43602_tx_amsdu_min_bytes,
+				     subframes,
+				     modparam_bcm43602_tx_amsdu_max_count);
+}
+
+/*
+ * #22: with bcm43602_rx_stats, count the A-MSDUs and their MSDUs that
+ * mac80211 hands out, for the "tx at=tick" line.
+ */
+void b43_tx_amsdu_note(struct b43_wl *wl, struct sk_buff *skb)
+{
+	struct b43_wldev *dev = wl->current_dev;
+	struct sk_buff *frag;
+
+	if (!modparam_bcm43602_rx_stats || !dev ||
+	    !(IEEE80211_SKB_CB(skb)->control.flags & IEEE80211_TX_CTRL_AMSDU))
+		return;
+	dev->tx_amsdu_count++;
+	dev->tx_amsdu_subframe_count++;
+	skb_walk_frags(skb, frag)
+		dev->tx_amsdu_subframe_count++;
 }
 
 static bool b43_tx_pulls(struct b43_wldev *dev)
@@ -5153,6 +5286,7 @@ static int b43_tx_pull_round(struct b43_wldev *dev, int ac, bool ofdm_op)
 		while (b43_dma_tx_room(dev, ac) &&
 		       (skb = ieee80211_tx_dequeue(hw, txq))) {
 			taken++;
+			b43_tx_amsdu_note(wl, skb);	/* #22 */
 			if (unlikely(skb->len < 2 + 2 + 6 ||
 				     !b43_tx_rates_ok(dev,
 						      IEEE80211_SKB_CB(skb)))) {
@@ -5283,6 +5417,7 @@ static void b43_ps_release_sta(void *data, struct ieee80211_sta *sta)
 				skb = ieee80211_tx_dequeue(hw, sta->txq[tid]);
 			if (!skb)
 				break;
+			b43_tx_amsdu_note(hw_to_b43_wl(hw), skb);	/* #22 */
 			__skb_queue_tail(&frames, skb);
 			nframes--;
 		}
@@ -7565,7 +7700,22 @@ static void b43_rx_lazy_init(struct b43_wldev *dev)
 {
 	u32 timeout = min(modparam_rx_lazy, 10000U);
 	u32 frames = timeout ? 32 : 1;
+	u32 word49 = b43_bcm43602_rx_lazy_word(dev->dev->core_rev,
+					       modparam_bcm43602_rx_lazy_reg_value);
 
+	/*
+	 * #22: core rev 49 gets the raw word at every core init, so after
+	 * every reset (bcm43602-driver d11_chip_init.c coreinit).
+	 */
+	if (word49 && !b43_using_pio_transfers(dev)) {
+		b43_write32(dev, B43_MMIO_RX_LAZY, word49);
+		if (modparam_bcm43602_rx_stats && !dev->bcm43602_rx_lazy_logged) {
+			dev->bcm43602_rx_lazy_logged = true;
+			b43info(dev->wl, "BCM43602 (#22) rx lazy reg=0x%08x readback=0x%08x\n",
+				word49, b43_read32(dev, B43_MMIO_RX_LAZY));
+		}
+		return;
+	}
 	if (b43_using_pio_transfers(dev) || dev->dev->core_rev < 16 ||
 	    dev->dev->core_rev > 30)
 		return;
@@ -7813,6 +7963,14 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	if (phy->type == B43_PHYTYPE_LCN40)
 		b43_mac_switch_freq(dev, 0);
 	b43_rx_lazy_init(dev);
+	if (modparam_bcm43602_rx_stats && dev->dev->core_rev == 49 &&
+	    !dev->bcm43602_tx_amsdu_logged) {
+		/* #22: the TX A-MSDU gate in force, once. */
+		dev->bcm43602_tx_amsdu_logged = true;
+		b43info(dev->wl, "BCM43602 (#22) tx amsdu min_bytes=%u max_count=%u\n",
+			modparam_bcm43602_tx_amsdu_min_bytes,
+			modparam_bcm43602_tx_amsdu_max_count);
+	}
 	/* The microcode drops longer frames, by default those over 2352
 	 * bytes: a QoS data frame with CCMP and a 2304-byte MSDU is longer.
 	 * DMA receives them into several buffers. */
