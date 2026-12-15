@@ -25,13 +25,12 @@
 /*
  * The cores whose A-MPDUs b43 builds: the pre-AC ones with HT, as their
  * stock drivers do, the BCM43227's and wl 7.14 on the BCM4331 (mmio
- * txh-ch11), and the LCN-PHY's, as brcmsmac does for the BCM4313 with the
- * same TX header and status. Not yet the LCN40-PHY's: no capture shows its
- * A-MPDUs.
+ * txh-ch11), and the LCN and LCN40 PHYs', as brcmsmac does for the BCM4313
+ * with the same TX header and status.
  */
 bool b43_ampdu_tx_host(struct b43_wldev *dev)
 {
-	return b43_ht_enabled(dev) && dev->phy.type != B43_PHYTYPE_LCN40;
+	return b43_ht_enabled(dev);
 }
 
 /* Null delimiters after an MPDU so that the next one starts at least
@@ -280,8 +279,10 @@ static struct sk_buff *b43_ampdu_tx_peek(struct b43_wl *wl,
 
 	if (!skb) {
 		skb = ieee80211_tx_dequeue(wl->hw, txq);
-		if (skb)
+		if (skb) {
+			b43_tx_amsdu_note(wl, skb);	/* #22 */
 			__skb_queue_tail(&t->queue, skb);
+		}
 	}
 	return skb;
 }
@@ -576,6 +577,21 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 				     !b43_using_pio_transfers(dev);
 			if (ok && !rx && b43_ampdu_tx_host(dev))
 				memset(t, 0, sizeof(*t));
+			if (ok && !rx)
+				memset(&bsta->ampdu_bar[params->tid], 0,
+				       sizeof(bsta->ampdu_bar[0]));
+			/* #22: the RX session answer, without addresses. */
+			if (rx && dev && dev->dev->core_rev == 49 &&
+			    b43_bcm43602_rx_stats()) {
+				const char *why = b43_rx_ba_refuse_reason(true,
+					dev->fw.layout.ampdu,
+					b43_using_pio_transfers(dev));
+
+				wiphy_info(hw->wiphy,
+					   "BCM43602 (#22) rx ba action=start tid=%u result=%s reason=%s\n",
+					   params->tid, ok ? "accepted" : "refused",
+					   ok ? "none" : (why ? why : "other"));
+			}
 		}
 		if (!ok)
 			return -EOPNOTSUPP;
@@ -600,6 +616,15 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 					       ht_cap->ampdu_factor)) - 1;
 				bsta->ampdu_tx_density = ht_cap->ampdu_density;
 			}
+			/* #22: the peer's ADDBA response A-MSDU bit. */
+			if (dev && dev->dev->core_rev == 49 &&
+			    b43_bcm43602_rx_stats())
+				wiphy_info(hw->wiphy,
+					   "BCM43602 (#22) tx ba operational tid=%u amsdu=%u buf_size=%u max_amsdu_len=%u max_rc_amsdu_len=%u\n",
+					   params->tid, params->amsdu,
+					   params->buf_size,
+					   params->sta->deflink.agg.max_amsdu_len,
+					   params->sta->deflink.agg.max_rc_amsdu_len);
 		}
 		return 0;
 	case IEEE80211_AMPDU_TX_STOP_CONT:
@@ -626,6 +651,14 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 		}
 		return 0;
 	case IEEE80211_AMPDU_RX_STOP:
+		if (b43_bcm43602_rx_stats()) {			/* #22 */
+			guard(mutex)(&wl->mutex);
+			dev = wl->current_dev;
+			if (dev && dev->dev->core_rev == 49)
+				wiphy_info(hw->wiphy,
+					   "BCM43602 (#22) rx ba action=stop tid=%u result=accepted reason=none\n",
+					   params->tid);
+		}
 		return 0;
 	default:
 		return -EOPNOTSUPP;

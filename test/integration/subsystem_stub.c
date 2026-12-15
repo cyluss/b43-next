@@ -506,6 +506,18 @@ struct sk_buff *ieee80211_beacon_get_tim(struct ieee80211_hw *hw,
 	return &shim_beacon_skb;
 }
 
+/* A channel switch never runs in the harness: csa_active stays false. */
+bool ieee80211_beacon_cntdwn_is_complete(struct ieee80211_vif *vif,
+					 unsigned int link_id)
+{
+	return false;
+}
+
+void ieee80211_csa_finish(struct ieee80211_vif *vif, unsigned int link_id) { }
+
+/* The AC A-MPDU BAR (dma.c); no block-ack session runs in the harness. */
+void ieee80211_send_bar(struct ieee80211_vif *vif, u8 *ra, u16 tid, u16 ssn) { }
+
 /*
  * The channel-context ops b43 takes from mac80211's emulation. mac80211
  * calls them; the harness drives config directly and never does.

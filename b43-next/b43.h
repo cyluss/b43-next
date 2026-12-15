@@ -20,6 +20,7 @@
 #include "phy_common.h"
 #include "fw_layout.h"
 #include "ampdu.h"
+#include "rx_rate49.h"
 
 
 #ifdef CONFIG_B43_NEXT_DEBUG
@@ -857,8 +858,27 @@ struct b43_stats {
  * Per station, in ieee80211_sta::drv_priv: the window of each TID's block
  * ack session on TX, 0 without one.
  */
+/*
+ * An AC A-MPDU TID's resends and BAR (dma.c). pend[] holds the sequence
+ * numbers of the MPDUs queued again whose second status has not come yet;
+ * owed says an MPDU was lost for good: the BAR must release the recipient's
+ * reorder buffer up to target (the highest such MPDU + 1), but never past
+ * an MPDU still pending, or the recipient drops that one as old. hole is the
+ * lowest sequence number the BAR has not released yet.
+ */
+#define B43_AMPDU_RESEND_MAX	32
+struct b43_ampdu_bar {
+	u16 pend[B43_AMPDU_RESEND_MAX];
+	u8 npend;
+	bool owed;
+	u16 hole;
+	u16 target;
+};
+
 struct b43_sta {
 	u8 ampdu_win[IEEE80211_NUM_TIDS];
+	/* AC A-MPDUs (dma.c): the BAR bookkeeping, per TID */
+	struct b43_ampdu_bar ampdu_bar[IEEE80211_NUM_TIDS];
 	/* Beamforming slot of the station plus one, 0 for none. */
 	u8 txbf_slot;
 	/* The A-MPDUs b43 builds, ampdu.c. */
@@ -984,6 +1004,7 @@ struct b43_rxdiag49 {
 	unsigned long irqs;		/* runs of the IRQ thread */
 	unsigned long rx_irqs;		/* ... with RX_DONE or RDESC_UFLOW in DMA0 */
 	unsigned long uflow;		/* ... with RDESC_UFLOW in DMA0 */
+	unsigned long rx_irq_uflow_count; /* uflow since the last rx tick line */
 	u32 irq_reason_or;		/* GEN_IRQ_REASON bits seen */
 	u32 dma0_reason_or;		/* DMA0 reason bits seen */
 	unsigned long dma_rx_calls;	/* b43_dma_rx() runs */
@@ -1035,8 +1056,81 @@ struct b43_rxdiag49 {
 	u16 last_phystat0;
 	u16 last_chanstat;
 	u32 last_macstat;
+	/*
+	 * #22: bytes of the frames given to mac80211, and the most RX ring
+	 * slots one b43_dma_rx() run took since the last "rx at=" line.
+	 */
+	unsigned long rx_bytes;
+	unsigned int rx_ring_used_max_count;
+	/*
+	 * #22: frames given to mac80211 before this interrupt's RX run, and
+	 * the most one RX interrupt gave since the last "rx at=" line.
+	 */
+	unsigned long rx_irq_frames_start;
+	unsigned int rx_frames_per_irq_max;
+	/* #22: data frame rates since the last "rxrate at=" line */
+	struct b43_rx_rate49 rx_rate;
 	unsigned long next_print;	/* jiffies of the next count line */
 };
+
+/* #22: an RX interrupt's ring run starts. */
+static inline void b43_rxdiag49_irq_rx_begin(struct b43_rxdiag49 *d)
+{
+	d->rx_irq_frames_start = d->to_mac80211;
+}
+
+/* #22: an RX interrupt's ring run ends; keep the most frames it gave. */
+static inline void b43_rxdiag49_irq_rx_end(struct b43_rxdiag49 *d)
+{
+	unsigned long n = d->to_mac80211 - d->rx_irq_frames_start;
+
+	if (n > d->rx_frames_per_irq_max)
+		d->rx_frames_per_irq_max = n;
+}
+
+/*
+ * #22: why an RX block ack session request on an AC core is refused, or
+ * NULL when b43_ampdu_action() accepts it.
+ */
+static inline const char *b43_rx_ba_refuse_reason(bool have_dev,
+						  bool fw_ampdu, bool pio)
+{
+	if (!have_dev)
+		return "no_device";
+	if (!fw_ampdu)
+		return "fw_layout_no_ampdu";
+	if (pio)
+		return "pio_transfers";
+	return NULL;
+}
+
+/* #22: the RX drops of every reason, summed. */
+static inline unsigned long
+b43_rxdiag49_drop_total(const struct b43_rxdiag49 *d)
+{
+	unsigned long n = 0;
+	unsigned int i;
+
+	for (i = 0; i < B43_RXD49_NR; i++)
+		n += d->drop[i];
+	return n;
+}
+
+/* #22: one frame of @len bytes queued for mac80211. */
+static inline void b43_rxdiag49_rx_frame(struct b43_rxdiag49 *d,
+					 unsigned int len)
+{
+	d->to_mac80211++;
+	d->rx_bytes += len;
+}
+
+/* #22: @used RX ring slots taken in one b43_dma_rx() run. */
+static inline void b43_rxdiag49_ring_used(struct b43_rxdiag49 *d,
+					  unsigned int used)
+{
+	if (used > d->rx_ring_used_max_count)
+		d->rx_ring_used_max_count = used;
+}
 
 /* The type of the firmware file. */
 enum b43_firmware_file_type {
@@ -1270,6 +1364,14 @@ struct b43_wldev {
 	 * module parameter of the same name, taken at the interface start.
 	 */
 	u8 bcm43602_tx_ampdu_mpdu_count;
+	/* BCM43602 (#22): the rx lazy log line was printed once. */
+	bool bcm43602_rx_lazy_logged;
+	bool bcm43602_dma0_mask_logged;	/* #22 */
+	/* BCM43602 (#22): the tx amsdu log line was printed once. */
+	bool bcm43602_tx_amsdu_logged;
+	/* BCM43602 (#22): TX A-MSDUs and their MSDUs since the last tick. */
+	unsigned long tx_amsdu_count;
+	unsigned long tx_amsdu_subframe_count;
 	/*
 	 * BCM43602 (#16): the module parameter of the same name, taken at the
 	 * interface start: a TX status of one MPDU or none for an AMPDU-marked

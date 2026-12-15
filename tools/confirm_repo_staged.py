@@ -4,7 +4,8 @@
 The shared pre-commit hook runs this file in the top folder with the staged paths as arguments. A non-zero exit
 refuses the commit. The script reads the staged change itself (git diff --cached) and refuses each added, copied
 or renamed-to path whose parent folder is docs/ itself. Fork documents go under docs/bcm43602/. A changed file
-that already exists under docs/ passes.
+that already exists under docs/ passes. During a merge (MERGE_HEAD exists), a path whose staged content equals its
+content in MERGE_HEAD comes from the merged branch and passes (#119).
 
 Output: one line per refused path. Exit 0 when nothing is refused, 1 on a refusal, 2 when git fails.
 
@@ -48,6 +49,22 @@ def staged_new_paths(repo: Path) -> list[str]:
     return sorted(found)
 
 
+def git_out(repo: Path, *, args: list[str]) -> subprocess.CompletedProcess:
+    """Run git with args in repo and capture its output."""
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, check=False)
+
+
+def own_paths(repo: Path, *, paths: list[str]) -> list[str]:
+    """The paths, less those whose staged content equals MERGE_HEAD while a merge is in progress (#119)."""
+    if not paths or git_out(repo, args=["rev-parse", "-q", "--verify", "MERGE_HEAD"]).returncode != 0:
+        return paths
+    run = git_out(repo, args=["diff", "--cached", "--name-only", "-z", "MERGE_HEAD", "--", *paths])
+    if run.returncode != 0:
+        raise GitError(run.stderr.decode("utf-8", errors="replace").strip() or f"git exit {run.returncode}")
+    differs = {field for field in run.stdout.decode("utf-8", errors="replace").split("\0") if field}
+    return [path for path in paths if path in differs]
+
+
 def refused_paths(paths: list[str]) -> list[str]:
     """The paths whose parent folder is docs/ itself."""
     return [path for path in paths if PurePosixPath(path).parent.as_posix() == DOCS_ROOT]
@@ -59,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="the repository whose index is read")
     args = parser.parse_args(argv)
     try:
-        new_paths = staged_new_paths(args.repo)
+        new_paths = own_paths(args.repo, paths=staged_new_paths(args.repo))
     except (GitError, OSError) as exc:
         print(f"confirm_repo_staged: git failed: {exc}")
         return EXIT_GIT

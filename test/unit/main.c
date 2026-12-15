@@ -38,6 +38,10 @@ extern enum nl80211_band b43_test_band;
 #include "../sha256_impl.h"
 #include "srom_image.h"
 #include "leds.h"
+#include "../../b43-next/rx_lazy49.h"
+#include "../../b43-next/dma0_stock49.h"
+#include "../../b43-next/tx_amsdu49.h"
+#include "../../b43-next/rx_rate49.h"
 
 /*
  * The calibration statistics, with AC_CALSTAT set: calstat.c keeps them as in
@@ -2173,6 +2177,69 @@ int main(int argc, char **argv)
 
 	fprintf(stderr, "test: board=%s flow=%s\n", p->name, flow);
 	mount_board(p);
+	if (!strcmp(flow, "rx_lazy")) {
+		/* #22: the RX lazy word written on core rev 49, 0 = no write. */
+		int bad = 0;
+
+		bad |= b43_bcm43602_rx_lazy_word(49, 0) != 0;
+		bad |= b43_bcm43602_rx_lazy_word(49, 0x20000064) != 0x20000064;
+		bad |= b43_bcm43602_rx_lazy_word(49, 0x01000000) != 0x01000000;
+		bad |= b43_bcm43602_rx_lazy_word(42, 0x20000064) != 0;
+		bad |= b43_bcm43602_rx_lazy_word(30, 0x20000064) != 0;
+		printf("rx_lazy %s\n", bad ? "FAIL" : "ok");
+		return bad;
+	}
+	if (!strcmp(flow, "dma0_stock")) {
+		/* #22: DMA0 mask and ack, stock only on core rev 49. */
+		int bad = 0;
+
+		bad |= b43_bcm43602_dma0_irq_mask(49, false) != 0x0001FC00;
+		bad |= b43_bcm43602_dma0_irq_mask(49, true) != 0x0001DC00;
+		bad |= b43_bcm43602_dma0_irq_mask(42, true) != 0x0001FC00;
+		bad |= b43_bcm43602_dma0_ack(49, false, 0x00012000) != 0x00012000;
+		bad |= b43_bcm43602_dma0_ack(49, true, 0x00012000) != 0x00010000;
+		bad |= b43_bcm43602_dma0_ack(49, true, 0x00002000) != 0;
+		bad |= b43_bcm43602_dma0_ack(30, true, 0x00012000) != 0x00012000;
+		printf("dma0_stock %s\n", bad ? "FAIL" : "ok");
+		return bad;
+	}
+	if (!strcmp(flow, "rx_rate")) {
+		/* #22: the per-second RX rate counts. */
+		struct b43_rx_rate49 r;
+		int bad = 0;
+
+		memset(&r, 0, sizeof(r));
+		b43_rx_rate49_count(&r, B43_RX_RATE49_HT, 15, 0, 1, true);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_HT, 7, 0, 0, false);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_VHT, 9, 1, 2, true);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_VHT, 12, 2, 0, false);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_LEGACY, 4, 0, 0, false);
+		bad |= r.ht_count != 2 || r.vht_count != 2 || r.legacy_count != 1;
+		/* HT MCS 15 is 2 streams, MCS 7 of each stream. */
+		bad |= r.nss1_count != 2 || r.nss2_count != 2;
+		bad |= r.mcs_count[7] != 2 || r.mcs_count[9] != 1;
+		bad |= r.mcs_bad_count != 1;
+		bad |= r.sgi_count != 2;
+		bad |= r.bw20_count != 3 || r.bw40_count != 1 || r.bw80_count != 1;
+		printf("rx_rate %s\n", bad ? "FAIL" : "ok");
+		return bad;
+	}
+	if (!strcmp(flow, "tx_amsdu")) {
+		/* #22: the TX A-MSDU size gate and subframe limit. */
+		int bad = 0;
+
+		/* Default 1000 / 0: ACKs stay out, full MSDUs join. */
+		bad |= b43_tx_amsdu_may_join(66, 1000, 1, 0);
+		bad |= !b43_tx_amsdu_may_join(1000, 1000, 1, 0);
+		bad |= !b43_tx_amsdu_may_join(1500, 1000, 7, 0);
+		/* Daily setting 0 / 5: ACKs join, at most 5 subframes. */
+		bad |= !b43_tx_amsdu_may_join(66, 0, 1, 5);
+		bad |= !b43_tx_amsdu_may_join(66, 0, 4, 5);
+		bad |= b43_tx_amsdu_may_join(66, 0, 5, 5);
+		bad |= b43_tx_amsdu_may_join(1500, 0, 5, 5);
+		printf("tx_amsdu %s\n", bad ? "FAIL" : "ok");
+		return bad;
+	}
 	if (!strcmp(flow, "led_pins")) {
 		printf("0x%04x\n", led_pins(&g_sprom));
 		return 0;
@@ -2449,6 +2516,28 @@ int main(int argc, char **argv)
 		 */
 		g_wldev.mac_suspended = 0;
 		run_switch_channel();
+	} else if (!strcmp(flow, "periodic-suspend-timeout")) {
+		unsigned int site;
+
+		/* Fail the peek, mode update temperature read and recalibration in turn. */
+		for (site = 1; site <= 4; site++) {
+			g_wldev.mac_suspended = 0;
+			g_ac.wd_turns = 9;
+			g_ac.wd_switch_turns = 9;
+			g_ac.status_mask = B43_PHY_AC_STATE_RX_WAITED |
+					   B43_PHY_AC_STATE_RX_OFDM;
+			g_ac.temp_cal = -100;
+			g_ac.temp_cal_valid = true;
+			g_wldev.dev->bus_sprom->phycal_tempdelta = 1;
+			b43_test_fail_suspend_at = site;
+			b43_phy_ac_watchdog(&g_wldev);
+			if (b43_test_fail_suspend_at || g_wldev.mac_suspended ||
+			    g_ac.wd_turns != 9 || g_ac.wd_switch_turns != 9 ||
+			    g_ac.temp_cal != -100 || b43_test_restarts != (site == 4)) {
+				fprintf(stderr, "timeout at suspend %u: FAIL\n", site);
+				return 1;
+			}
+		}
 	} else if (!strcmp(flow, "periodic")) {
 		/*
 		 * A steady-state watchdog tick, with the measure block round (noise
