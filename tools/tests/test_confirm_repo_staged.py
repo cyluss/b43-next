@@ -66,6 +66,30 @@ class ConfirmRepoStaged(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn("docs/move.md", run.stdout)
 
+    def start_merge(self) -> None:
+        """A default-branch commit adds docs/x.md; a work branch starts merging it without a commit (#119)."""
+        git(self.repo, "branch", "work")
+        write(self.repo, "docs/x.md", "x\n")
+        git(self.repo, "add", "docs/x.md")
+        git(self.repo, "commit", "-q", "-m", "default adds docs/x.md")
+        git(self.repo, "branch", "default")
+        git(self.repo, "checkout", "-q", "work")
+        git(self.repo, "merge", "-q", "--no-ff", "--no-commit", "default")
+
+    def test_merge_of_docs_root_file_from_merged_branch_passes(self) -> None:
+        self.start_merge()
+        run = run_script(self.repo)
+        self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_merge_with_own_docs_root_file_fails(self) -> None:
+        self.start_merge()
+        write(self.repo, "docs/own.md", "own\n")
+        git(self.repo, "add", "docs/own.md")
+        run = run_script(self.repo)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("docs/own.md", run.stdout)
+        self.assertNotIn("docs/x.md", run.stdout)
+
     def test_git_failure_exits_2(self) -> None:
         outside = Path(self.tmp.name) / "not-a-repo"
         outside.mkdir()
