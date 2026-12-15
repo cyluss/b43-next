@@ -8,7 +8,11 @@ mkdir -p "$out"
 kver="${KVER:-$(uname -r)}"
 echo "kernel $kver"
 echo "commit $(git rev-parse HEAD 2>&1 || echo unknown)"
-make KVER="$kver" B43_NEXT_PHYS=ac 2>&1 | tee "$out/build.log"
+# #49: B43_NEXT_DEBUG=y in the environment (run-grid.sh) adds debugfs.
+dbg=()
+if [ "${B43_NEXT_DEBUG:-}" = y ]; then dbg=(B43_NEXT_DEBUG=y); fi
+echo "debug build: ${B43_NEXT_DEBUG:-n}"
+make KVER="$kver" B43_NEXT_PHYS=ac "${dbg[@]}" 2>&1 | tee "$out/build.log"
 ko="$(find . -name b43-next.ko -newer Makefile -print -quit)"
 if [ -z "$ko" ]; then
   echo "no b43-next.ko was built" >&2
