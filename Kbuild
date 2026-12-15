@@ -28,9 +28,8 @@ b43n-on-BCMA	:= n ht lcn lcn40 ac
 b43n-phys-all	:= $(sort $(b43n-on-SSB) $(b43n-on-BCMA))
 
 # B43_NEXT_PHYS: the PHY families to build, separated by spaces or commas.
-# The default leaves the LCN-PHY out, as its init is not wl's yet.
 ifeq ($(origin B43_NEXT_PHYS),undefined)
-b43n-phys := g n lp ht lcn40 ac
+b43n-phys := g n lp ht lcn lcn40 ac
 else
 b43n-phys := $(sort $(shell echo '$(subst $(comma), ,$(B43_NEXT_PHYS))' | tr A-Z a-z))
 endif
@@ -103,6 +102,10 @@ ifeq ($(CONFIG_CFG80211_CERTIFICATION_ONUS),)
 $(error b43-next: B43_NEXT_DFS=y needs a kernel with CFG80211_CERTIFICATION_ONUS)
 endif
 b43n-opts += DFS
+endif
+# Channel switch announcements in AP mode (hostapd's chan_switch).
+ifeq ($(B43_NEXT_CSA),y)
+b43n-opts += CSA
 endif
 
 $(foreach o,$(ssbn-opts),$(eval CONFIG_SSBN_$(o) := y))

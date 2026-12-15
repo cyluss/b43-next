@@ -322,12 +322,19 @@ static bool b43_tx_rate_get(struct b43_wldev *dev,
 	}
 
 	memset(r, 0, sizeof(*r));
+	r->bw = min(b43_tx_rate_bw(t), b43_tx_chan_bw(dev));
 	if (t->flags & IEEE80211_TX_RC_VHT_MCS) {
 		if (!b43_tx_vht_ok(band, t))
 			return false;
 		r->enc = B43_TX_VHT;
 		r->rate = ieee80211_rate_get_vht_mcs(t);
 		r->nss = ieee80211_rate_get_vht_nss(t);
+		/* VHT-MCS table exceptions for the AC PHY's 1-3 streams.
+		 * The channel or thermal throttling can narrow a valid rate.
+		 */
+		if ((!r->bw && r->nss <= 2 && r->rate == 9) ||
+		    (r->bw == 2 && r->nss == 3 && r->rate == 6))
+			r->rate--;
 		r->ofdm = b43_mcs_ofdm_rate(r->rate);
 	} else {
 		if (!b43_tx_ht_ok(band, t))
@@ -337,7 +344,6 @@ static bool b43_tx_rate_get(struct b43_wldev *dev,
 		r->nss = t->idx / 8 + 1;
 		r->ofdm = b43_mcs_ofdm_rate(t->idx % 8);
 	}
-	r->bw = min(b43_tx_rate_bw(t), b43_tx_chan_bw(dev));
 	r->sgi = t->flags & IEEE80211_TX_RC_SHORT_GI;
 	/* One stream as two space-time streams, one per TX core */
 	r->stbc = fh && fh->tx_stbc && r->enc == B43_TX_HT && r->nss == 1 &&
@@ -650,11 +656,16 @@ static u16 b43_generate_tx_phy_ctl1(struct b43_wldev *dev,
 
 	switch (r->enc) {
 	case B43_TX_CCK:
-		/* The LP-PHY's CCK rates add their index, as upstream b43; wl
-		 * gives the LCN40-PHY's the bandwidth alone.
+		/* The LP-PHY's CCK rates add their index, as upstream b43, the
+		 * LCN-PHY's put it in the modulation field, as brcmsmac's
+		 * legacy_phycfg_table; wl gives the LCN40-PHY's the bandwidth
+		 * alone.
 		 */
 		if (phy->type == B43_PHYTYPE_LP)
 			control |= b43_cck_rate_idx(r->rate);
+		else if (phy->type == B43_PHYTYPE_LCN)
+			control |= FIELD_PREP(B43_TXH_PHY1_MODUL,
+					      b43_cck_rate_idx(r->rate));
 		return control;
 	case B43_TX_OFDM:
 		return control | r->ofdm->phy_ctl1 | B43_TXH_PHY1_MODE_SISO;
@@ -799,8 +810,8 @@ static u16 b43_txhdr_ac_subband(const struct b43_phy_ac *ac, unsigned int bw)
 
 /*
  * Under thermal throttling TX has one chain (b43_phy_ac_temp_throttle()),
- * which carries one stream: each MCS goes out on one at the same index,
- * and its status reports that rate.
+ * which carries one stream. b43_tx_rate_get() checks the VHT MCS at
+ * the resulting stream count and channel width.
  */
 static void b43_txhdr_ac_one_stream(struct ieee80211_tx_rate *rates)
 {
@@ -1356,8 +1367,19 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	txhdr->cookie = cpu_to_le16(cookie);
 	txhdr->seq = wlhdr->seq_ctrl;
 
-	for (i = 0; i < n; i++)
+	for (i = 0; i < n; i++) {
 		b43_txhdr_ac_block(ac, &txhdr->rate[i], &t[i], len);
+		if (t[i].enc == B43_TX_VHT) {
+			/* TX status uses the rate chain left in the skb. */
+			ieee80211_rate_set_vht(&rates[i], t[i].rate, t[i].nss);
+			if (t[i].bw < 2)
+				rates[i].flags &= ~IEEE80211_TX_RC_80_MHZ_WIDTH;
+			if (!t[i].bw)
+				rates[i].flags &= ~IEEE80211_TX_RC_40_MHZ_WIDTH;
+			else if (t[i].bw == 1)
+				rates[i].flags |= IEEE80211_TX_RC_40_MHZ_WIDTH;
+		}
+	}
 	if (c49 && t[0].enc == B43_TX_OFDM)
 		b43_txhdr_ac_legacy49(&txhdr->rate[0]);	/* BCM43602 (#1542) */
 	if (c49) {
@@ -1420,6 +1442,7 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 	bool fill_phy_ctl1 = (phy->type == B43_PHYTYPE_LP ||
 			      phy->type == B43_PHYTYPE_N ||
 			      phy->type == B43_PHYTYPE_HT ||
+			      phy->type == B43_PHYTYPE_LCN ||
 			      phy->type == B43_PHYTYPE_LCN40);
 	u8 extra_ft = 0;
 	struct b43_txhdr_ctl c;
@@ -1585,7 +1608,7 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 
 	switch (b43_ieee80211_antenna_sanitize(dev, 0)) {
 	case 0: /* Default */
-		phy_ctl |= B43_TXH_PHY_ANT01AUTO;
+		phy_ctl |= b43_antenna_to_phyctl(dev, B43_ANTENNA_DEFAULT);
 		break;
 	case 1: /* Antenna 0 */
 		phy_ctl |= B43_TXH_PHY_ANT0;
@@ -1602,8 +1625,7 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 	default:
 		B43_WARN_ON(1);
 	}
-	/* On the pre-AC cores with HT the field holds the mask of TX cores. */
-	if (b43_ht_core(dev)) {
+	if (b43_phyctl_coremask(dev)) {
 		phy_ctl &= ~B43_TXH_PHY_ANT;
 		phy_ctl |= FIELD_PREP(B43_TXH_PHY_ANT, dev->txchain);
 	}
@@ -1915,6 +1937,19 @@ static bool b43_ht_sig_crc_valid(const u8 *plcp)
 	return (u8)~crc == ((plcp[4] >> 2) | (plcp[5] << 6));
 }
 
+/*
+ * Whether the HT-SIG's own CRC, not PHY RX status 0, judges the PLCP of an
+ * HT frame: where the microcode gave no PHY RX status, and on the LCN and
+ * LCN40 PHYs, which set PLCPFV on intact HT frames too (HT-SIG CRC good, the
+ * frame acknowledged and decrypted by the microcode).
+ */
+static bool b43_rx_ht_sig_by_crc(struct b43_wldev *dev, u32 macstat)
+{
+	return !(macstat & B43_RX_MAC_RXST_VALID) ||
+	       dev->phy.type == B43_PHYTYPE_LCN ||
+	       dev->phy.type == B43_PHYTYPE_LCN40;
+}
+
 static const u8 *b43_rx_ht_plcp(struct b43_wldev *dev, const u8 *plcp,
 				u32 macstat, u16 mactime, u16 channel)
 {
@@ -1925,7 +1960,7 @@ static const u8 *b43_rx_ht_plcp(struct b43_wldev *dev, const u8 *plcp,
 		dev->rx_ht_valid = false;
 		if ((plcp[0] & 0x7f) >= 8 * hweight8(dev->rxchain))
 			return NULL;
-		if (!(macstat & B43_RX_MAC_RXST_VALID) &&
+		if (b43_rx_ht_sig_by_crc(dev, macstat) &&
 		    !b43_ht_sig_crc_valid(plcp))
 			return NULL;
 		if ((plcp[3] & 0x08) && !(macstat & B43_RX_MAC_RXST_VALID)) {
@@ -1967,9 +2002,16 @@ invalid:
 	return dev->rx_ht_plcp;
 }
 
-/* The rate of an HT frame from its HT-SIG @p. Returns the MCS. */
+/*
+ * The rate of an HT frame from its HT-SIG @p. Returns the MCS, or -1 for
+ * MCS 77-127, which are reserved: only a damaged HT-SIG gives them, and
+ * mac80211 warns on them and drops the frame.
+ */
 static int b43_rx_rate_ht(const u8 *p, struct ieee80211_rx_status *status)
 {
+	if ((p[0] & 0x7f) > 76)
+		return -1;
+
 	status->encoding = RX_ENC_HT;
 	if (p[0] & 0x80)
 		status->bw = RATE_INFO_BW_40;
@@ -1979,6 +2021,35 @@ static int b43_rx_rate_ht(const u8 *p, struct ieee80211_rx_status *status)
 		status->enc_flags |= RX_ENC_FLAG_LDPC;
 	status->enc_flags |= FIELD_PREP(RX_ENC_FLAG_STBC_MASK, (p[3] >> 4) & 0x3);
 	return p[0] & 0x7f;
+}
+
+/*
+ * The SIG bytes to decode the rate of an AC microcode frame from (#35).
+ * On core rev 49 the MPDUs of an A-MPDU after the first carry all-zero SIG
+ * bytes (the reference driver: 100% of the frames that decode as VHT MCS 0
+ * had bytes 0-3 zero), and zeros decode as VHT MCS 0, 1 stream, 20 MHz. An
+ * HT or VHT frame with a SIG keeps it; one without takes the last kept SIG of
+ * its frame type and channel, as the HT path does for its later MPDUs.
+ * NULL when there is none. Legacy frames get their own bytes.
+ */
+const u8 *b43_rx_ac_sig(struct b43_wldev *dev, const u8 *plcp, u16 phystat0,
+			u16 channel)
+{
+	u16 ftype = phystat0 & B43_RX_PHYST0_FTYPE;
+
+	if (ftype != B43_RX_PHYST0_HT && ftype != B43_RX_PHYST0_VHT)
+		return plcp;
+	if (get_unaligned_le32(plcp) || get_unaligned_le16(plcp + 4)) {
+		memcpy(dev->rx_ac_sig, plcp, sizeof(dev->rx_ac_sig));
+		dev->rx_ac_sig_ftype = ftype;
+		dev->rx_ac_sig_channel = channel;
+		dev->rx_ac_sig_valid = true;
+		return plcp;
+	}
+	if (!dev->rx_ac_sig_valid || dev->rx_ac_sig_ftype != ftype ||
+	    dev->rx_ac_sig_channel != channel)
+		return NULL;
+	return dev->rx_ac_sig;
 }
 
 static int b43_rx_rate_ac(struct b43_plcp_hdr6 *plcp, u16 phystat0,
@@ -2077,8 +2148,16 @@ static unsigned int b43_rx_amsdu_len(const struct sk_buff *head,
  * The BCM43227 does the same outside A-MPDUs, but each of its pieces has
  * padding of its own, and only the last one carries the status of the
  * whole frame. There the MPDU goes on under the last piece's receive
- * header, if it is as long as its PLCP header says.
+ * header, if it is as long as its PLCP header says. The LCN and LCN40 PHYs'
+ * are taken as the BCM43227's: the LCN-PHY's first piece carries neither the
+ * PHY RX status nor the response bit.
  */
+static bool b43_rx_amsdu_by_last(struct b43_wldev *dev)
+{
+	return dev->phy.nphy_ht || dev->phy.type == B43_PHYTYPE_LCN ||
+	       dev->phy.type == B43_PHYTYPE_LCN40;
+}
+
 static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 				    struct sk_buff *skb, const void **rxhdr)
 {
@@ -2122,7 +2201,7 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 		dev_kfree_skb_any(skb);
 		return NULL;
 	}
-	if (dev->phy.nphy_ht) {
+	if (b43_rx_amsdu_by_last(dev)) {
 		if (macstat & B43_RX_MAC_PADDING) {
 			if (skb->len < 2)
 				goto drop;
@@ -2151,7 +2230,7 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 		return NULL;
 
 	dev->rx_amsdu = NULL;
-	if (dev->phy.nphy_ht) {
+	if (b43_rx_amsdu_by_last(dev)) {
 		u32 padding = le32_to_cpu(first->format_598.mac_status) &
 			      B43_RX_MAC_PADDING;
 
@@ -2232,6 +2311,8 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	}
 	if (fh->rx_amsdu &&
 	    (b43_nphy_ht_enabled(dev) || dev->phy.type == B43_PHYTYPE_HT ||
+	     ((dev->phy.type == B43_PHYTYPE_LCN ||
+	       dev->phy.type == B43_PHYTYPE_LCN40) && ht) ||
 	     !fh->rx_amsdu_ht_only) &&
 	    (get_unaligned_le32(b43_rxhdr_at(rxhdr, fh->rx_mac_status)) &
 	     B43_RX_MAC_AMSDU)) {
@@ -2294,7 +2375,7 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	if (phystat0 & B43_RX_PHYST0_SHORTPRMBL)
 		status.enc_flags |= RX_ENC_FLAG_SHORTPRE;
 	if (ht && (phystat0 & B43_RX_PHYST0_PRE_N)) {
-		if (!(macstat & B43_RX_MAC_RXST_VALID))
+		if (b43_rx_ht_sig_by_crc(dev, macstat))
 			status.flag &= ~RX_FLAG_FAILED_PLCP_CRC;
 		padding = (macstat & B43_RX_MAC_PADDING) ? 2 : 0;
 		/* BCM43602 (#1542): the PLCP position, see below. */
@@ -2461,7 +2542,23 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	}
 
 	if (fh->rx_rate) {
-		rate_idx = fh->rx_rate(plcp, phystat0, rx_5ghz, &status);
+		/* #35: a later MPDU of an A-MPDU has no SIG of its own. All
+		 * zeros are no SIG on any core: VHT-SIG-A1 bit 2 is reserved 1. */
+		const u8 *sig = b43_rx_ac_sig(dev, plcp->raw, phystat0, chanstat);
+
+		if (diag49 && sig != plcp->raw) {
+			dev->rxdiag49.rx_ac_sig_zero++;
+			if (sig)
+				dev->rxdiag49.rx_ac_sig_reused++;
+		}
+
+		if (sig)
+			rate_idx = fh->rx_rate((struct b43_plcp_hdr6 *)sig,
+					       phystat0, rx_5ghz, &status);
+		else if (rx_5ghz)
+			rate_idx = 0;	/* rate unknown: the band's lowest */
+		else
+			rate_idx = ARRAY_SIZE(b43_cck_rates);
 	} else if (ht && (phystat0 & B43_RX_PHYST0_PRE_N)) {
 		/* Type 2 is HT, not a legacy CCK rate code. A
 		 * failed HT-SIG cannot provide trustworthy MCS metadata. */

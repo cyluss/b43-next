@@ -184,11 +184,12 @@ struct b43_dmadesc_generic {
 					 IEEE80211_MAX_MPDU_LEN_VHT_7991)
 /*
  * The AC PHY announces VHT, whose MPDUs may be as long as 3895 bytes; the
- * buffer holds one after the PLCP header and its two bytes of padding.
+ * buffer holds one after the PLCP header and its two bytes of padding,
+ * rounded up to whole 128-byte DMA bursts (3943 -> 3968 bytes).
  */
-#define B43_DMA0_RX_AC_BUFSIZE		(B43_DMA0_RX_AC_FO + \
-					 sizeof(struct b43_plcp_hdr6) + 2 + \
-					 IEEE80211_MAX_MPDU_LEN_VHT_3895)
+#define B43_DMA0_RX_AC_BUFSIZE		ALIGN(B43_DMA0_RX_AC_FO + \
+					      sizeof(struct b43_plcp_hdr6) + 2 + \
+					      IEEE80211_MAX_MPDU_LEN_VHT_3895, 128)
 /* BCM43602 (#1540): ucode 937 with the 598 frame offset, the same frame room */
 #define B43_DMA0_RX_AC937_BUFSIZE	(B43_DMA0_RX_FW598_FO + \
 					 sizeof(struct b43_plcp_hdr6) + 2 + \
@@ -235,10 +236,13 @@ static inline int b43_dma_slot_ahead(int firstused, int slot, int nr_slots,
 #define B43_AMPDU_TX_MAX_PENDING	2
 /* The bytes an A-MPDU loads into the TX FIFO before it is sent grow by
  * B43_AMPDU_TX_PRELOAD_STEP after every B43_AMPDU_TX_UNDERFLOWS FIFO
- * underflows, up to the BE FIFO (98 blocks of 256 bytes) less 2048. */
+ * underflows, up to the ring's FIFO less B43_AMPDU_TX_PRELOAD_RSVD, as
+ * brcmsmac keeps them; where b43 did not size the FIFOs, up to the
+ * BCM43227's BE FIFO, 98 blocks. */
 #define B43_AMPDU_TX_PRELOAD_STEP	1000
 #define B43_AMPDU_TX_UNDERFLOWS		10
-#define B43_AMPDU_TX_MAX_PRELOAD	(98 * 256 - 2048)
+#define B43_AMPDU_TX_PRELOAD_RSVD	2048
+#define B43_AMPDU_TX_DEF_FIFO_BLOCKS	98
 
 /* Pointer poison */
 #define B43_DMA_PTR_POISON		((void *)ERR_PTR(-ENOMEM))

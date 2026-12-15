@@ -3,9 +3,9 @@
 # running kernel of the host, and keep the module and its facts in $AJOB_OUT.
 # Run from the top of the tree. Exit 0 only when the module was built.
 set -euo pipefail
-out="${AJOB_OUT:-$PWD/build-out}"
+out="${AJOB_OUT:-${AJOB_OUT_DIR:-$PWD/build-out}}"
 mkdir -p "$out"
-kver="$(uname -r)"
+kver="${KVER:-$(uname -r)}"
 echo "kernel $kver"
 echo "commit $(git rev-parse HEAD 2>&1 || echo unknown)"
 make KVER="$kver" B43_NEXT_PHYS=ac 2>&1 | tee "$out/build.log"

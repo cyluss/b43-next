@@ -49,6 +49,8 @@ static const struct dev_spec devs[] = {
 	  2462, 2462, NL80211_CHAN_WIDTH_20, 7, 7, true },
 	{ "ht-40", B43_PHYTYPE_HT, false, &b43_hdr_598, NL80211_BAND_2GHZ,
 	  2437, 2447, NL80211_CHAN_WIDTH_40, 7, 7, true },
+	{ "lcn-20", B43_PHYTYPE_LCN, false, &b43_hdr_598, NL80211_BAND_2GHZ,
+	  2437, 2437, NL80211_CHAN_WIDTH_20, 1, 1, true },
 	{ "ac-2g", B43_PHYTYPE_AC, false, &b43_ac_hdr_784, NL80211_BAND_2GHZ,
 	  2437, 2437, NL80211_CHAN_WIDTH_20, 3, 3, true },
 	{ "ac-5g80", B43_PHYTYPE_AC, false, &b43_ac_hdr_784, NL80211_BAND_5GHZ,
@@ -499,6 +501,42 @@ static void vht(void)
 				}
 }
 
+/* Keep the three-chain board out of the unrelated rate sweeps. */
+static void vht_rate_limits(void)
+{
+	struct dev_spec d = {
+		"ac-3tx", B43_PHYTYPE_AC, false, &b43_ac_hdr_784,
+		NL80211_BAND_5GHZ, 5180, 5210, NL80211_CHAN_WIDTH_80,
+		7, 7, true, true,
+	};
+
+	setup(&d);
+	run(&(struct tx_case){ .name = "80MHz 3ss MCS6 fallback",
+		.r = { { 0x27, VHT | W80 }, { 0x26, VHT | W80 } } });
+	run(&(struct tx_case){ .name = "80MHz 3ss MCS5 fallback control",
+		.r = { { 0x27, VHT | W80 }, { 0x25, VHT | W80 } } });
+	run(&(struct tx_case){ .name = "80MHz MCS6 one stream after throttle",
+		.r = { { 0x26, VHT | W80 } }, .throttled = true });
+
+	d.width = NL80211_CHAN_WIDTH_40;
+	d.center = d.freq + 10;
+	setup(&d);
+	run(&(struct tx_case){ .name = "80MHz narrowed to 40MHz",
+		.r = { { 0x26, VHT | W80 }, { 0x09, VHT | W80 } } });
+
+	d.width = NL80211_CHAN_WIDTH_20;
+	d.center = d.freq;
+	setup(&d);
+	run(&(struct tx_case){ .name = "20MHz 3ss MCS9",
+		.r = { { 0x29, VHT } } });
+	run(&(struct tx_case){ .name = "20MHz 3ss MCS9 throttled",
+		.r = { { 0x29, VHT }, { 0x19, VHT } }, .throttled = true });
+	run(&(struct tx_case){ .name = "80MHz narrowed to 20MHz",
+		.r = { { 0x19, VHT | W80 }, { 0x09, VHT | W40 } } });
+	run(&(struct tx_case){ .name = "20MHz MCS8 control",
+		.r = { { 0x18, VHT }, { 0x08, VHT } } });
+}
+
 static void ampdu_limits(void)
 {
 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(&skb);
@@ -871,6 +909,110 @@ static void pwr_ref49_checks(void)
 		       !memcmp(&on, &off, sizeof(on)));
 }
 
+/*
+ * #35: the RX rate of the AC microcode's HT and VHT frames. On core rev 49
+ * the MPDUs of an A-MPDU after the first carry all-zero SIG bytes, which
+ * decode as VHT MCS 0, 1 stream, 20 MHz. They take the SIG of the last
+ * frame that carried one, on the same channel and of the same frame type.
+ */
+static unsigned int rxsig_failed;
+
+static void rxsig_expect(const char *what, bool ok)
+{
+	if (ok)
+		return;
+	rxsig_failed++;
+	txhdr_text("rxsig FAIL", what);
+}
+
+static void rxsig_checks(void)
+{
+	/* VHT-SIG-A1/A2 of MCS 4, 1 stream, 20 MHz, long GI */
+	static const u8 vht_mcs4[6] = { 0x00, 0x00, 0x00, 0x40, 0x00, 0x00 };
+	/* VHT MCS 7, 2 streams, 80 MHz */
+	static const u8 vht_mcs7[6] = { 0x02, 0x04, 0x00, 0x70, 0x00, 0x00 };
+	/* HT-SIG of MCS 5 */
+	static const u8 ht_mcs5[6] = { 0x05, 0x00, 0x00, 0x00, 0x00, 0x00 };
+	static const u8 zero[6];
+	const u16 vht = B43_RX_PHYST0_VHT, ht = B43_RX_PHYST0_HT;
+	static struct b43_wldev rdev;
+	const u8 *p;
+
+	/* No first MPDU seen: no SIG */
+	rxsig_expect("zero, nothing cached: NULL",
+		     !b43_rx_ac_sig(&rdev, zero, vht, 36));
+
+	/* First MPDU: its own SIG, and it is kept */
+	p = b43_rx_ac_sig(&rdev, vht_mcs4, vht, 36);
+	rxsig_expect("first: own SIG", p && !memcmp(p, vht_mcs4, 6));
+
+	/* Non-first MPDU: the first MPDU's SIG, not the zeros */
+	p = b43_rx_ac_sig(&rdev, zero, vht, 36);
+	rxsig_expect("non-first: first's SIG", p && !memcmp(p, vht_mcs4, 6));
+	p = b43_rx_ac_sig(&rdev, zero, vht, 36);
+	rxsig_expect("non-first again: first's SIG",
+		     p && !memcmp(p, vht_mcs4, 6));
+
+	/* A new A-MPDU at another rate replaces it */
+	b43_rx_ac_sig(&rdev, vht_mcs7, vht, 36);
+	p = b43_rx_ac_sig(&rdev, zero, vht, 36);
+	rxsig_expect("next A-MPDU: its SIG", p && !memcmp(p, vht_mcs7, 6));
+
+	/* Another channel or another frame type: no SIG */
+	rxsig_expect("other channel: NULL",
+		     !b43_rx_ac_sig(&rdev, zero, vht, 40));
+	b43_rx_ac_sig(&rdev, vht_mcs7, vht, 36);
+	rxsig_expect("other frame type: NULL",
+		     !b43_rx_ac_sig(&rdev, zero, ht, 36));
+
+	/* HT the same way */
+	b43_rx_ac_sig(&rdev, ht_mcs5, ht, 36);
+	p = b43_rx_ac_sig(&rdev, zero, ht, 36);
+	rxsig_expect("HT non-first: first's SIG", p && !memcmp(p, ht_mcs5, 6));
+
+	/* Legacy frames pass through and leave the cache alone */
+	p = b43_rx_ac_sig(&rdev, zero, B43_RX_PHYST0_OFDM, 36);
+	rxsig_expect("OFDM: own bytes", p == zero);
+	p = b43_rx_ac_sig(&rdev, zero, ht, 36);
+	rxsig_expect("HT after OFDM: first's SIG", p && !memcmp(p, ht_mcs5, 6));
+
+	txhdr_value("rxsig failed", rxsig_failed);
+}
+
+/*
+ * The rate the AC cores' RX path reads from a received HT-SIG and VHT-SIG-A:
+ * HT MCS 77-127 and VHT MCS 10-15 are reserved, and give -1 (the frame is
+ * dropped) rather than an index mac80211 warns on.
+ */
+static void rx_rates(void)
+{
+	static const u8 ht_mcs[] = { 0, 15, 23, 31, 76, 77, 103, 127 };
+	static const u8 vht_mcs[] = { 0, 9, 10, 15 };
+	struct ieee80211_rx_status st;
+	struct b43_plcp_hdr6 plcp;
+	char name[48], text[32];
+	unsigned int i;
+	int idx;
+
+	for (i = 0; i < ARRAY_SIZE(ht_mcs) + ARRAY_SIZE(vht_mcs); i++) {
+		bool vht = i >= ARRAY_SIZE(ht_mcs);
+		u8 mcs = vht ? vht_mcs[i - ARRAY_SIZE(ht_mcs)] : ht_mcs[i];
+
+		memset(&plcp, 0, sizeof(plcp));
+		memset(&st, 0, sizeof(st));
+		if (vht)
+			plcp.raw[3] = mcs << 4;
+		else
+			plcp.raw[0] = mcs;
+		idx = b43_ac_hdr_784.rx_rate(&plcp, vht ? B43_RX_PHYST0_VHT :
+					     B43_RX_PHYST0_HT, true, &st);
+		snprintf(name, sizeof(name), "ac rx_rate %s mcs %u",
+			 vht ? "vht" : "ht", mcs);
+		snprintf(text, sizeof(text), "%d enc %u", idx, st.encoding);
+		txhdr_text(name, text);
+	}
+}
+
 void txhdr_run(void)
 {
 	unsigned int i;
@@ -893,4 +1035,7 @@ void txhdr_run(void)
 	ampdu49_single_ack_checks();
 	pwr_ref49_checks();
 	txhdr_value("ampdu49 failed", ampdu49_failed);
+	rxsig_checks();
+	vht_rate_limits();
+	rx_rates();
 }

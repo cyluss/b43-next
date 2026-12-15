@@ -147,6 +147,9 @@ struct b43_txhdr {
 #define  B43_TXH_PHY_ANT0		0x0000 /* Use antenna 0 */
 #define  B43_TXH_PHY_ANT1		0x0040 /* Use antenna 1 */
 #define  B43_TXH_PHY_ANT01AUTO		0x00C0 /* Use antenna 0/1 auto */
+#define  B43_TXH_PHY_ANT_LCN_LAST	0x0000 /* LCN-PHY: the last RX antenna */
+#define  B43_TXH_PHY_ANT_LCN0		0x0040 /* LCN-PHY: antenna 0 */
+#define  B43_TXH_PHY_ANT_LCN1		0x0080 /* LCN-PHY: antenna 1 */
 #define  B43_TXH_PHY_ANT2		0x0100 /* Use antenna 2 */
 #define  B43_TXH_PHY_ANT3		0x0200 /* Use antenna 3 */
 #define B43_TXH_PHY_TXPWR		0xFC00 /* TX power */
@@ -486,6 +489,8 @@ u16 b43_legacy_phy_ctl1(struct b43_wldev *dev, u8 rate);
 void b43_generate_plcp_hdr(struct b43_plcp_hdr4 *plcp,
 			   const u16 octets, const u8 bitrate);
 
+const u8 *b43_rx_ac_sig(struct b43_wldev *dev, const u8 *plcp, u16 phystat0,
+			u16 channel);
 void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr);
 void b43_rx_amsdu_free(struct b43_wldev *dev);
 

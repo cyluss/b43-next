@@ -1,11 +1,15 @@
 #!/bin/bash
 # BCM43602 (#1542) step 3: load b43-next.ko on the MacBook card with TX on, scan
 # once, associate with the z83-arch test AP, ping the AP, keep the kernel log,
-# and give the card back to the daily driver.
+# and give the card back to the reference driver.
 #
 # Usage (root, on the MacBook, from the top of the fork):
 #   scripts/bcm43602/probe-step3.sh KO_PATH
 # Writes kernel.log, summary.txt and cleanup.log into $AJOB_OUT (or ./probe-out).
+# With PROBE_SPEED=1 also ap-station.txt: the test AP's counters of the test
+# device, once per second in each fork iperf3 test (#33, ap-station.sh).
+# With SNIFF_HOST set also sniff.txt: one masked monitor capture summary per
+# fork and ref phase from the capture host (#37, #43, sniff-summary.sh).
 #
 # The test AP (#1547, user 2026-12-09): z83-arch, started by bcm43602-driver
 # tools/set_lab_testap.py with a new passphrase at each start. The station file
@@ -15,7 +19,7 @@
 # Written out: counts, the association state, the frequency in MHz, the ping
 # counts and the iperf3 rates only. No password, SSID, BSSID or MAC address is
 # printed or written. MAC addresses in kernel.log are masked.
-# Needs in /lib/firmware/bcm43602_min the files of our daily driver:
+# Needs in /lib/firmware/bcm43602_min the files of our reference driver:
 # bmc_params_corerev49.bin, txgain_epa_5g_2069rev7.bin, femtable_femctrl2_2069rev7.bin.
 # Pass: see summary.txt. The script exit code is the cleanup result, not the probe result.
 set -euo pipefail
@@ -24,30 +28,32 @@ OUT="${AJOB_OUT:-$PWD/probe-out}"
 SRCFW=/lib/firmware/bcm43602_c
 FWDIR=/lib/firmware/b43-1539
 BOARDFW=/lib/firmware/bcm43602_min
-DAILY=bcm43602-daily.service
-DAILY_IFACE=wlp3s0
+REF_UNIT=bcm43602-daily.service
+REF_IFACE=wlp3s0
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$OUT"
 
 IFACE=""
 # #1547: the test AP (user 2026-12-09: the DUT test AP is z83-arch; the MacBook
 # Wi-Fi is off the home AP). bcm43602-driver tools/set_lab_testap.py runs it:
-# a new random passphrase at each `up`, AP 192.168.77.1/24, iperf3 on 8000.
+# a new random passphrase at each `up`, AP at AP_ADDR, iperf3 on 8000.
 # tools/new_lab_testap_station_conf.py writes the station file (mode 600) from
 # the running AP over ssh. The passphrase is never printed.
 # #20: the AP host can move. Set AP_HOST and AP_TOOL in the
 # environment to use another AP host. The defaults are the z83-arch AP. The
-# AP address stays fixed: every AP host serves the same test network.
+# #44: the repository is public, so it holds no test network address. Set
+# AP_ADDR (AP address, no prefix) and STA_ADDR (station address with prefix
+# length, the last host of the AP net) in the environment.
 BCM_REPO=/home/kang/repos/bcm43602-driver
 AP_HOST="${AP_HOST:-root@z83-arch}"
 AP_TOOL="${AP_TOOL:-/root/set_lab_testap.py}"
-AP_ADDR=192.168.77.1
+AP_ADDR="${AP_ADDR:?set AP_ADDR to the test AP address (see docs/bcm43602/testing.md)}"
+STA_ADDR="${STA_ADDR:?set STA_ADDR to the station address/prefix (see docs/bcm43602/testing.md)}"
 echo "test AP host: $AP_HOST"
 IPERF_PORT=8000
 # bcm43602-driver run_tx.py #1274/#1439: a fixed address in place of DHCP,
 # the last host of the AP net. No default route is added: the wired link
-# keeps the MacBook's internet.
-STA_ADDR=192.168.77.254/24
+# keeps the MacBook's internet. STA_ADDR is set above.
 STA_CONF=/dev/shm/testap-dut.conf
 WPA_PID=/run/b43next-1547-wpa.pid
 STA_DEV=""
@@ -114,15 +120,15 @@ step3_cleanup() {
   # The card goes back to its driver, but its interface does not join the
   # home AP again (user, help window 2026-12-09 ~21:17 KST): the MacBook
   # uses the wired link, and Wi-Fi and wired on one LAN gave ARP conflicts.
-  # Restore check: the daily interface exists again. Wait up to 30 s.
+  # Restore check: the ref interface exists again. Wait up to 30 s.
   local back=no i
   for i in $(seq 1 30); do
-    if [ -e "/sys/class/net/$DAILY_IFACE" ]; then
+    if [ -e "/sys/class/net/$REF_IFACE" ]; then
       back=yes; break
     fi
     sleep 1
   done
-  echo "cleanup: $DAILY_IFACE present: $back (not joined to the home AP)"
+  echo "cleanup: $REF_IFACE present: $back (not joined to the home AP)"
   return "$rc"
 }
 trap 'step3_cleanup 2>&1 | tee "$OUT/cleanup.log"' EXIT
@@ -162,7 +168,7 @@ if [ "$PROFILE" = testap ]; then
   echo "station file freq_list: $(sed -n 's/^freq_list=//p' "$STA_CONF")"
 fi
 
-# 3b. PROBE_SPEED=1 (#1546): download speed with the daily driver first, as
+# 3b. PROBE_SPEED=1 (#1546): download speed with the reference driver first, as
 #     the baseline of the same session. iperf3 -R from the test AP's server
 #     (the earlier home-router download is not reachable from this AP), 20 s,
 #     bound to the station address. Three tests per driver. Value: the
@@ -178,42 +184,57 @@ route_defaults() {
       for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "metric") m = $(i + 1) }
       print "dev " d " metric " m }' | sort | paste -s -d ',' - || true
 }
+# shellcheck source=route-guard.sh
+. "$HERE/route-guard.sh"
+# shellcheck source=ref-diag.sh
+. "$HERE/ref-diag.sh"
+# shellcheck source=ap-station.sh
+. "$HERE/ap-station.sh"
+# #33: the AP station counters of the fork phase (masked, see ap-station.sh).
+AP_STATION_OUT="$OUT/ap-station.txt"
+AP_STATION_DUT=""
+: > "$AP_STATION_OUT"
+# shellcheck source=sniff-summary.sh
+. "$HERE/sniff-summary.sh"
+# #37: with SNIFF_HOST set (ssh target of the capture host, monitor
+# SNIFF_IFACE, default mon0), one masked capture summary per fork phase. The
+# pcap stays on the capture host. SNIFF_AP is the AP address (not printed).
+# #43: the reference driver phases too (ref-...). SNIFF_DUT is the test
+# device address of the phase (not printed).
+# shellcheck source=sniff-phase.sh
+. "$HERE/sniff-phase.sh"
+SNIFF_OUT="$OUT/sniff.txt"
+SNIFF_AP=""
+SNIFF_DUT=""
+if [ -n "${SNIFF_HOST:-}" ]; then
+  : > "$SNIFF_OUT"
+  echo "sniff host set, iface ${SNIFF_IFACE:-mon0}" | tee -a "$SPEED_LINES"
+fi
+# #35: the test device's own station view of the fork phase (masked).
+DUT_STATION_OUT="$OUT/dut-station.txt"
+: > "$DUT_STATION_OUT"
 ROUTE_START="$(route_defaults)"
+ROUTE_START_RAW="$(ip -4 route show default 2>&1 || true)"
 echo "default routes at start: $ROUTE_START" | tee -a "$SPEED_LINES"
-# Mark the arm invalid when a default route uses $1 or the set changed, and
-# remove only a default route on $1.
+# #23: mark the arm invalid when a default route uses $1 or $1 joined or left
+# the device set. Metric changes of other devices do not count. Remove only
+# a default route on $1.
 route_check() {
-  local dev="$1" who="$2" now
+  local dev="$1" who="$2" now now_raw
   now="$(route_defaults)"
+  now_raw="$(ip -4 route show default 2>&1 || true)"
   echo "$who default routes: $now" | tee -a "$SPEED_LINES"
-  if ip -4 route show default 2>&1 | grep -q -e " dev $dev\( \|$\)" || [ "$now" != "$ROUTE_START" ]; then
+  if route_devs_invalid "$dev" "$ROUTE_START_RAW" "$now_raw"; then
     echo "arm_valid: no (default route moved: start [$ROUTE_START] now [$now] test dev $dev)" | tee -a "$SPEED_LINES"
     while ip -4 route show default dev "$dev" 2>&1 | grep -q -e '^default'; do
       ip route del default dev "$dev" 2>&1 || break
     done
   fi
 }
-# #2: download (-R, 20 s) then upload (10 s), three tests each.
-# #16: PROBE_DOWN_S and PROBE_UP_S set longer tests (stall check). The
-# per-second iperf3 lines stay in the iperf-*.txt files.
-PROBE_DOWN_S="${PROBE_DOWN_S:-20}"
-PROBE_UP_S="${PROBE_UP_S:-10}"
-speed_run() {
-  local dev="$1" who="$2" dir i rc f
-  for dir in down up; do
-    for i in 1 2 3; do
-      f="$OUT/iperf-$who-$dir-$i.txt"
-      rc=0
-      if [ "$dir" = down ]; then
-        timeout $((PROBE_DOWN_S + 20)) iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -R -t "$PROBE_DOWN_S" -f M > "$f" 2>&1 || rc=$?
-      else
-        timeout $((PROBE_UP_S + 20)) iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -t "$PROBE_UP_S" -f M > "$f" 2>&1 || rc=$?
-      fi
-      printf '%s\n' "$who $dir $i rc=$rc $(grep -e 'receiver' "$f" | grep -o -e '[0-9.]* MBytes/sec' | tail -n 1)" \
-        | tee -a "$SPEED_LINES"
-    done
-  done
-}
+# #43: speed_run (download and upload phases of one driver) is in its own
+# file, so a shell test runs it with stubs.
+# shellcheck source=speed-run.sh
+. "$HERE/speed-run.sh"
 # #2: ping the AP with payload sizes 64, 512, 1000 and 1472 bytes (H1: a
 # length limit). Counts only.
 ping_sizes() {
@@ -236,23 +257,62 @@ ping_ap() {
   [ -n "$PING_TX" ] || PING_TX=0
   [ -n "$PING_RX" ] || PING_RX=0
 }
+# #29: the ref phase kernel log is read back from REF_EPOCH on.
+REF_MODULE=bcm43602_min_drv
+REF_EPOCH="$(date +%s)"
+echo "b43next-29-ref-$REF_EPOCH" > /dev/kmsg
+# #31: REF_SET="name=value,..." sets ref module parameters at load time.
+# They are read-only in sysfs, so the values go into a modprobe.d file that
+# sorts last, the ref unit restarts with the module unloaded, and the values
+# are read back from sysfs. A mismatch marks the ref arm void. Empty
+# REF_SET writes no file and changes nothing.
+REF_SET_FILE=/run/modprobe.d/zz-b43next-ref-set.conf
+if [ -n "${REF_SET:-}" ]; then
+  set_ok=1
+  diag_ref_set_file_write "$REF_SET" "$REF_MODULE" "$REF_SET_FILE" | tee -a "$SPEED_LINES" || set_ok=0
+  if [ "$set_ok" = 1 ]; then
+    systemctl stop "$REF_UNIT"
+    if [ -d "/sys/module/$REF_MODULE" ]; then rmmod "$REF_MODULE" 2>&1 || true; fi
+    systemctl start "$REF_UNIT"
+    for _ in $(seq 1 30); do
+      [ -e "/sys/class/net/$REF_IFACE" ] && break
+      sleep 1
+    done
+    diag_ref_set_check "$REF_SET" "/sys/module/$REF_MODULE/parameters" | tee -a "$SPEED_LINES" || set_ok=0
+  fi
+  if [ "$set_ok" = 0 ]; then
+    echo "ref arm_valid: no (REF_SET mismatch)" | tee -a "$SPEED_LINES"
+  fi
+fi
 if [ "${PROBE_SPEED:-0}" = 1 ]; then
-  if [ "$PROFILE" = testap ] && sta_join "$DAILY_IFACE"; then
-    ping_ap "$DAILY_IFACE"
-    echo "daily ping transmitted: $PING_TX, received: $PING_RX" | tee -a "$SPEED_LINES"
-    ping_sizes "$DAILY_IFACE" daily
-    speed_run "$DAILY_IFACE" daily
-    route_check "$DAILY_IFACE" daily
+  if [ "$PROFILE" = testap ] && sta_join "$REF_IFACE"; then
+    # #25: address, neighbour and port state after the join and the ping.
+    diag_ref_line "$REF_IFACE" join "$REF_UNIT" "$STA_ADDR" | tee -a "$SPEED_LINES"
+    ping_ap "$REF_IFACE"
+    echo "ref ping transmitted: $PING_TX, received: $PING_RX" | tee -a "$SPEED_LINES"
+    diag_ref_line "$REF_IFACE" ping "$REF_UNIT" "$STA_ADDR" | tee -a "$SPEED_LINES"
+    ping_sizes "$REF_IFACE" ref
+    speed_run "$REF_IFACE" ref
+    route_check "$REF_IFACE" ref
   else
-    echo "daily speed: no join on $DAILY_IFACE (station file: $PROFILE)" | tee -a "$SPEED_LINES"
+    echo "ref speed: no join on $REF_IFACE (station file: $PROFILE)" | tee -a "$SPEED_LINES"
   fi
   sta_leave
 fi
 
-# 4. Daily driver out. Its ExecStopPost gives the card to brcmfmac.
-systemctl stop "$DAILY"
+# #29: the ref phase kernel log (MAC addresses masked, as kernel.log) and
+# the ref module parameter values, before the ref unit stops.
+journalctl -k --since "@$REF_EPOCH" --no-pager 2>&1 | \
+  sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g' > "$OUT/kernel-ref.log" || true
+echo "kernel-ref.log lines: $(wc -l < "$OUT/kernel-ref.log")"
+diag_module_params "/sys/module/$REF_MODULE/parameters" > "$OUT/ref-module-args.txt"
+# #31: the REF_SET file goes before the fork phase.
+diag_ref_set_file_remove "$REF_SET_FILE" | tee -a "$SPEED_LINES"
+
+# 4. Reference driver out. Its ExecStopPost gives the card to brcmfmac.
+systemctl stop "$REF_UNIT"
 # brcmfmac was just loaded by the unit stop and its probe can still hold it
-# (bcm43602-driver #935): retry for up to 10 s, as the daily unit does.
+# (bcm43602-driver #935): retry for up to 10 s, as the ref unit does.
 for i in 1 2 3 4 5 6 7 8 9 10; do
   if modprobe -r brcmfmac_wcc brcmfmac 2>&1; then break; fi
   sleep 1
@@ -340,7 +400,13 @@ if [ -n "$IFACE" ]; then
       # #1547: power save before and after (a missed wake stops RX too).
       echo "power_save before: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
       ping_sizes "$IFACE" fork
+      # #33: the AP selects the station by this address. It is not printed.
+      AP_STATION_DUT="$(cat "/sys/class/net/$IFACE/address" 2>/dev/null || true)"
       speed_run "$IFACE" fork
+      ap_station_sample fork-after 1 "$AP_STATION_DUT" "$AP_STATION_OUT"
+      ap_station_summary fork-after "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
+      dut_station_sample dut-fork-after 1 "$IFACE" "$DUT_STATION_OUT"
+      dut_station_summary dut-fork-after "$DUT_STATION_OUT" | tee -a "$SPEED_LINES"
       route_check "$IFACE" fork
       echo "power_save after: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
     fi

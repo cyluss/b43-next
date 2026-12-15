@@ -9104,7 +9104,7 @@ static int b43_nphy_op_allocate(struct b43_wldev *dev)
 {
 	struct b43_phy_n *nphy;
 
-	nphy = kzalloc_obj(*nphy);
+	nphy = devm_kzalloc(dev->dev->dev, sizeof(*nphy), GFP_KERNEL);
 	if (!nphy)
 		return -ENOMEM;
 
@@ -9172,15 +9172,6 @@ static void b43_nphy_op_prepare_structs(struct b43_wldev *dev)
 	}
 }
 
-static void b43_nphy_op_free(struct b43_wldev *dev)
-{
-	struct b43_phy *phy = &dev->phy;
-	struct b43_phy_n *nphy = phy->n;
-
-	kfree(nphy);
-	phy->n = NULL;
-}
-
 static int b43_nphy_op_init(struct b43_wldev *dev)
 {
 	return b43_phy_initn(dev);
@@ -9215,7 +9206,6 @@ static void b43_nphy_op_maskset(struct b43_wldev *dev, u16 reg, u16 mask,
 	check_phyreg(dev, reg);
 	b43_write16f(dev, B43_MMIO_PHY_CONTROL, reg);
 	b43_maskset16(dev, B43_MMIO_PHY_DATA, mask, set);
-	dev->phy.writes_counter = 1;
 }
 
 static u16 b43_nphy_op_radio_read(struct b43_wldev *dev, u16 reg)
@@ -9583,7 +9573,6 @@ B43_CAL_TABLE(b43_nphy_cal_entries) = {
 
 const struct b43_phy_operations b43_phyops_n = {
 	.allocate		= b43_nphy_op_allocate,
-	.free			= b43_nphy_op_free,
 	.prepare_structs	= b43_nphy_op_prepare_structs,
 	.init			= b43_nphy_op_init,
 	.exit			= b43_nphy_op_exit,
