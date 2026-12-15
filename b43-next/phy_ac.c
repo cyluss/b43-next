@@ -702,7 +702,12 @@ static u16 b43_radio_2069_cal_066d(u16 freq)
 #define B43_ARM_R49_SET 1
 #endif
 #ifndef B43_ARM_R33_HI
+#ifdef B43_ARM_96O
+/* issue 96: macOS writes field [15:12] as b15 set, b14 clr, b13 set */
+#define B43_ARM_R33_HI 0xa000
+#else
 #define B43_ARM_R33_HI 0x4000
+#endif
 #endif
 
 static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
@@ -720,6 +725,10 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 		b43_phy_maskset(dev, 0x0728 + co, (u16)~0x3800, afe_728);
 		b43_phy_maskset(dev, 0x0721 + co, (u16)~0x4000, 0x4000);
 	}
+#ifdef B43_ARM_96K
+	/* issue 96: macOS brackets this step with a PHY 0x05a0 RMW (H9) */
+	b43_phy_maskset(dev, 0x05a0, 0xffff, 0x0000);
+#endif
 	for (core = 0; core < num_cores; core++) {
 		u16 co = core * 0x200;
 
@@ -735,7 +744,15 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 			else
 				b43_radio_mask(dev, 0x0049 + co, (u16)~clr49[k]);
 		}
+#ifdef B43_ARM_96K
+		/* issue 96: macOS writes RAD 0x?2c after each core's 0x?49 */
+		b43_radio_maskset(dev, 0x002c + co, (u16)~0xc000, 0x8000);
+#endif
 	}
+#ifdef B43_ARM_96K
+	/* issue 96: closing PHY 0x05a0 write of the macOS bracket */
+	b43_phy_maskset(dev, 0x05a0, 0x0000, 0xfffd);
+#endif
 }
 
 /* [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
@@ -1195,6 +1212,15 @@ void b43_radio_2069_init(struct b43_wldev *dev)
 			b43_radio_maskset(dev, 0x006f + stride, (u16)~0x0002, 0x0000);
 			b43_radio_maskset(dev, 0x0065 + stride, (u16)~0x0001, 0x0000);
 		}
+#ifdef B43_ARM_96E
+		/* macOS capture, issue 96: per core 0x?3c bit 1, 0x?16e bit 3. */
+		for (core = 0; core < dev->phy.ac->num_cores; core++) {
+			u16 stride = (u16)(core * 0x200);
+
+			b43_radio_set(dev, 0x003c + stride, 0x0002);
+			b43_radio_set(dev, 0x016e + stride, 0x0008);
+		}
+#endif
 	}
 
 	/* --- Epilogue, the same on every chip --- */
@@ -4600,6 +4626,42 @@ static void b43_phy_ac_set_pdet_on_reset(struct b43_wldev *dev, bool full)
 	} else {
 		b43dbg(dev->wl, "AC-PHY rev %u: 0x0550 ACI-detector block skipped\n",
 		       dev->phy.rev);
+#ifdef B43_ARM_96L
+		/*
+		 * issue 96: the rev >= 2 block at 0x05a1-0x05ae and 0x05c1-0x05ca,
+		 * in the order and with the writes of the macOS capture (28
+		 * writes). Where macOS reads and writes back the same value, the
+		 * mask is not visible, so the read value is written back as is.
+		 */
+		b43_phy_set(dev, 0x05a1, 0x0004);
+		b43_phy_set(dev, 0x05a1, 0x0040);
+		b43_phy_write(dev, 0x05a2, 0x0000);
+		b43_phy_write(dev, 0x05a3, 0x0000);
+		b43_phy_write(dev, 0x05a4, 0x0bb8);
+		b43_phy_write(dev, 0x05a5, 0x0bb8);
+		b43_phy_write(dev, 0x05a6, 0x03e8);
+		b43_phy_write(dev, 0x05a7, 0x03e8);
+		b43_phy_write(dev, 0x05c6, 0x0bb8);
+		b43_phy_write(dev, 0x05c7, 0x0bb8);
+		b43_phy_write(dev, 0x05c8, 0x03e8);
+		b43_phy_write(dev, 0x05c9, 0x03e8);
+		b43_phy_write(dev, 0x05a8, 0xe848);
+		b43_phy_write(dev, 0x05a9, 0x0001);
+		b43_phy_maskset(dev, 0x05ca, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ca, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
+		b43_phy_set(dev, 0x05c1, 0x0004);
+		b43_phy_set(dev, 0x05ab, 0x4000);
+		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
+		b43_phy_set(dev, 0x05ab, 0x0200);
+		b43_phy_set(dev, 0x05ab, 0x0004);
+		b43_phy_maskset(dev, 0x05ac, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ad, 0xffff, 0);
+		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
+		b43_phy_set(dev, 0x05ae, 0x001e);
+#endif
 	}
 	if (!full)
 		return;
@@ -5152,8 +5214,14 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 		for (core = 0; core < num_cores; core++) {
 			u16 stride = (u16)(core * 0x200);
 
+#ifdef B43_ARM_96G
+			/* macOS capture, issue 96 */
+			b43_phy_maskset(dev, 0x0728 + stride,
+					(u16)~0x3800, 0x3800);
+#else
 			b43_phy_maskset(dev, 0x0728 + stride,
 					(u16)~0x3800, 0x0800);
+#endif
 			b43_phy_maskset(dev, 0x0721 + stride,
 					(u16)~0x4000, 0x4000);
 		}
@@ -5175,8 +5243,26 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 					(u16)~0x1000, 0x1000);
 			b43_phy_maskset(dev, 0x0721 + phy_stride,
 					(u16)~0x1000, 0x1000);
+#if defined(B43_ARM_96G16A)
+			/* issue 96 grid 16: no 0x033 access at this site */
+#else
+			/*
+			 * #96 grid 16: macOS touches RAD 0x?33 once per init, at
+			 * the #86 H3 loop. This extra access changes the value
+			 * that loop reads back (jobs 14563, 14566).
+			 */
+			if (dev->dev->chip_id == 0xaa52)
+				continue;
+#endif
+#if defined(B43_ARM_96G16A)
+#elif defined(B43_ARM_96G) || defined(B43_ARM_96O)
+			/* macOS capture, issue 96 (96G or 96O) */
+			b43_radio_maskset(dev, 0x0033 + rad_stride,
+					  (u16)~0xf000, 0xa000);
+#else
 			b43_radio_maskset(dev, 0x0033 + rad_stride,
 					  (u16)~0xf000, 0x4000);
+#endif
 		}
 	}
 
@@ -5953,6 +6039,13 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 	b43_phy_read_log(dev, 0x06dc + stride);
 	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x000c,
 			b43_phy_ac_agc_ee(dev, core) & 0x000c);
+#ifndef B43_ARM_96G16B
+	/*
+	 * #96 grid 16: macOS has no RAD 0x?33 access in this transition
+	 * (jobs 14563, 14566). The d6220 capture has it.
+	 */
+	if (dev->dev->chip_id == 0xaa52)
+		return;
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
 	    dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20)
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0x00f0, 0x0060);
@@ -5960,6 +6053,7 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0x00f0,
 				  dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20
 					? 0x0080 : 0x00c0);
+#endif
 }
 
 /*
@@ -6590,6 +6684,13 @@ static void b43_phy_ac_prog_bank_0910(struct b43_wldev *dev)
 
 	B43_AC_FN();
 
+#if defined(B43_ARM_96CRS)
+	/* issue 96: ring fill and per-chain ladder index at the bank write */
+	for (core = 0; core < dev->phy.ac->num_cores; core++)
+		pr_info("b43-next: i96crs ring_len=%u core=%u index=%u ref=%u\n",
+			dev->phy.ac->crs_ring_len, core,
+			b43_phy_ac_crs_index(dev, core), ref);
+#endif
 	for_each_set_bit(core, &others, dev->phy.ac->num_cores) {
 		u16 base = 0x0710 + core * 0x200;
 		s16 off = (s16)row[b43_phy_ac_crs_index(dev, core)] - (s16)ref;
@@ -7011,6 +7112,32 @@ static void b43_phy_ac_pwr_report(struct b43_wldev *dev)
  * Nothing to do on a channel without the radar duty, where the switch
  * already calibrated.
  */
+#if defined(B43_ARM_96M) || defined(B43_ARM_96P) || defined(B43_ARM_96Q) || defined(B43_ARM_96R)
+/*
+ * issue 96: the two PHY 0x0001 reset pulses of the macOS capture, each
+ * inside the forced clock and the 0x019e gate (bit 1 set, then bit 0;
+ * cleared in reverse order). 2 PHY 0x0001 writes and 4 PHY 0x019e
+ * writes per pulse.
+ */
+static void b43_phy_ac_reset_pulses(struct b43_wldev *dev)
+{
+	unsigned int pulse;
+
+	for (pulse = 0; pulse < 2; pulse++) {
+		b43_phy_ac_force_clock(dev, true);
+		b43_phy_set(dev, 0x019e, 0x0002);
+		b43_phy_set(dev, 0x019e, 0x0001);
+		b43_phy_set(dev, 0x0001, 0x4000);
+		udelay(1);
+		b43_phy_mask(dev, 0x0001, (u16)~0x4000);
+		b43_phy_mask(dev, 0x019e, (u16)~0x0001);
+		b43_phy_mask(dev, 0x019e, (u16)~0x0002);
+		b43_phy_ac_force_clock(dev, false);
+		udelay(2);
+	}
+}
+#endif
+
 static void b43_phy_ac_bss_up(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
@@ -7028,6 +7155,10 @@ static void b43_phy_ac_bss_up(struct b43_wldev *dev)
 	 * the MAC suspended, right after the AMT row restore. The watchdog's
 	 * reading has its own cadence; see b43_phy_ac_watchdog().
 	 */
+#ifdef B43_ARM_96P
+	/* issue 96: the reset pulses of 96M again, before the second tempsense */
+	b43_phy_ac_reset_pulses(dev);
+#endif
 	if (b43_phy_ac_cal_reads_temp(dev))
 		b43_phy_ac_tempsense(dev);
 	b43_mac_enable(dev);
@@ -7174,6 +7305,12 @@ static void b43_phy_ac_tempsense_radio_setup(struct b43_wldev *dev, u8 core)
 	u16 s = (u16)(core * 0x200);
 	unsigned int i;
 
+#if defined(B43_ARM_96G20A)
+	/* issue 96 grid 20: delay before the save reads (H64a timing) */
+	udelay(10);
+#elif defined(B43_ARM_96G20B)
+	udelay(100);
+#endif
 	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_tempsense_radio_regs); i++)
 		dev->phy.ac->tempsense_radio_saved[core][i] =
 			b43_radio_read(dev,
@@ -7422,6 +7559,10 @@ static void b43_phy_ac_op_channel_calibrate(struct b43_wldev *dev,
 	if (dev->radar_arm)
 		ieee80211_queue_delayed_work(dev->wl->hw, &dev->phy.work,
 				msecs_to_jiffies(B43_RADAR_POLL_MS));
+#ifdef B43_ARM_96Q
+	/* issue 96: the reset pulses of 96M again, before the per-tune tempsense */
+	b43_phy_ac_reset_pulses(dev);
+#endif
 	if (b43_phy_ac_cal_reads_temp(dev)) {
 		B43_AC_BLOCK(dev, "tempsense");
 		b43_phy_ac_tempsense(dev);
@@ -7484,6 +7625,24 @@ static void b43_phy_ac_pre_init_frontend(struct b43_wldev *dev)
 	unsigned int core, num_cores = dev->phy.ac->num_cores;
 
 	b43_phy_ac_set_pdet_on_reset(dev, false);
+
+#ifdef B43_ARM_96M
+	/* issue 96: see b43_phy_ac_reset_pulses() */
+	b43_phy_ac_reset_pulses(dev);
+#endif
+
+#ifdef B43_ARM_96N
+	/*
+	 * issue 96: the PHY 0x0419 write of the macOS capture. macOS writes
+	 * back the value it reads, so the mask is not visible.
+	 */
+	b43_phy_maskset(dev, 0x0419, 0xffff, 0);
+#endif
+
+#ifdef B43_ARM_96F
+	/* macOS capture, issue 96: PHY 0x05a0 bit 0 clear before 0x033 */
+	b43_phy_mask(dev, 0x05a0, (u16)~0x0001);
+#endif
 
 	for (core = 0; core < num_cores; core++) {
 		u16 stride = (u16)(core * 0x200);
@@ -8325,7 +8484,13 @@ static void b43_phy_ac_cal_radio_setup(struct b43_wldev *dev,
 	u16 s = (u16)(core * 0x200);
 
 	b43_phy_ac_chain_range_save(dev, core);
-	b43_radio_maskset(dev, 0x001a + s, (u16)~0x00f0, g ? 0x0080 : 0x00b0);
+	/*
+	 * #96 grid 19: on 2.4 GHz the BCM43602 gets 0x1 in 0x?1a[7:4], as
+	 * macOS writes it there (jobs 14592, 14596). Other chips keep 0x8.
+	 */
+	b43_radio_maskset(dev, 0x001a + s, (u16)~0x00f0,
+			  !g ? 0x00b0 :
+			  dev->dev->chip_id == 0xaa52 ? 0x0010 : 0x0080);
 	b43_radio_maskset(dev, 0x001f + s, (u16)~0x0004, g ? 0 : 0x0004);
 	b43_radio_maskset(dev, 0x0170 + s, (u16)~0x0100, g ? 0 : 0x0100);
 	b43_radio_maskset(dev, 0x0170 + s, (u16)~0x4000, g ? 0x4000 : 0);
@@ -8886,10 +9051,16 @@ static void b43_phy_ac_cal_chain_restore(struct b43_wldev *dev, bool with_tune)
 	for_each_set_bit(core, &dev->phy.ac->coremask, dev->phy.ac->num_cores) {
 		u16 stride = (u16)(core * 0x200);
 
-		for (k = 0; k < ARRAY_SIZE(b43_phy_ac_chain_range_regs); k++)
+		for (k = 0; k < ARRAY_SIZE(b43_phy_ac_chain_range_regs); k++) {
+#ifdef B43_ARM_96H
+			/* issue 96: skip the RAD 0x?24 write-back only (H6) */
+			if (b43_phy_ac_chain_range_regs[k] == 0x0024)
+				continue;
+#endif
 			b43_radio_write(dev,
 					b43_phy_ac_chain_range_regs[k] + stride,
 					dev->phy.ac->chain_range_saved[core][k]);
+		}
 	}
 
 	/*
@@ -9416,6 +9587,11 @@ static void b43_phy_ac_loopback_radio_setup(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
+
+#ifdef B43_ARM_96I
+	/* issue 96: skip the loopback radio setup block (alternate H6) */
+	return;
+#endif
 
 	const struct b43_phy_ac_rad_mod_op *configs =
 		b43_current_band(dev->wl) == NL80211_BAND_2GHZ ?
@@ -10155,6 +10331,11 @@ static void b43_phy_ac_loopback_radio_restore(struct b43_wldev *dev)
 	B43_AC_FN();
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
 
+#ifdef B43_ARM_96I
+	/* issue 96: skip the loopback radio restore (pairs with setup) */
+	return;
+#endif
+
 	unsigned int c, i;
 
 	for_each_set_bit(c, &dev->phy.ac->coremask, dev->phy.ac->num_cores) {
@@ -10612,7 +10793,346 @@ static bool b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 	if (tempsense) {
 		if (!b43_mac_try_suspend(dev))
 			return false;
+#ifdef B43_ARM_96R
+		{
+			/* issue 96: the 96M pulses once, before tempsense call 2 */
+			static bool i96r_pulsed;
+
+			if (!i96r_pulsed) {
+				i96r_pulsed = true;
+				b43_phy_ac_reset_pulses(dev);
+			}
+		}
+#endif
+#ifdef B43_ARM_96S
+		/* issue 96 grid 7: 96S is all four grid 8 sub-steps */
+#ifndef B43_ARM_96S_INIT
+#define B43_ARM_96S_INIT
+#endif
+#ifndef B43_ARM_96S_PWRON
+#define B43_ARM_96S_PWRON
+#endif
+#ifndef B43_ARM_96S_RCCAL
+#define B43_ARM_96S_RCCAL
+#endif
+#ifndef B43_ARM_96S_LPF
+#define B43_ARM_96S_LPF
+#endif
+#endif
+#if defined(B43_ARM_96S_INIT) || defined(B43_ARM_96S_PWRON) || \
+	defined(B43_ARM_96S_RCCAL) || defined(B43_ARM_96S_LPF)
+		{
+			/*
+			 * issue 96: radio init replay as in op_software_rfkill,
+			 * once. Grid 8 switches each step on its own define.
+			 */
+			static bool i96s_done;
+
+			if (!i96s_done && dev->phy.ac->num_cores &&
+			    dev->phy.ac->coremask) {
+				i96s_done = true;
+#ifdef B43_ARM_96S_INIT
+				b43_radio_2069_init(dev);
+#endif
+#ifdef B43_ARM_96S_PWRON
+				b43_radio_2069_pwron(dev);
+#endif
+#ifdef B43_ARM_96S_RCCAL
+				b43_radio_2069_rccal(dev);
+#endif
+#ifdef B43_ARM_96S_LPF
+				b43_radio_2069_afe_lpf_stage(dev,
+					dev->dev->chip_id == 0xaa52 ?
+					(modparam_bcm43602_afe728 & 0x3800) :
+					0x0800);
+#endif
+			}
+		}
+#endif
+#if defined(B43_ARM_96U) || defined(B43_ARM_96V)
+		{
+			/*
+			 * issue 96 grid 9: replay the radio init epilogue, once.
+			 * 96V is the pulse (phy_ac.c b43_radio_2069_init lines
+			 * 1205-1210), 96U the end state (lines 1211-1214).
+			 * V runs before U, as in init.
+			 */
+			static bool i96uv_done;
+
+			if (!i96uv_done && dev->phy.ac->num_cores &&
+			    dev->phy.ac->coremask) {
+				i96uv_done = true;
+#ifdef B43_ARM_96V
+				b43_radio_mask(dev, 0x040c, (u16)~0x0010);
+				b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+						(u16)~0x03c7, 0x0006);
+				fsleep(100);
+				b43_radio_set(dev, 0x040c, 0x0010);
+				b43_phy_write(dev, 0x0417, 0x000d);
+				fsleep(100);
+#endif
+#ifdef B43_ARM_96U
+				{
+					u16 i96u_728;
+
+					/* init reads 0x0728 at its start */
+					i96u_728 = b43_phy_read_log(dev, 0x0728);
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x03c7, 0x0002);
+					b43_phy_write(dev, 0x0728, i96u_728 | 0x0180);
+					b43_phy_write(dev, 0x0417, 0x0004);
+					b43_phy_write(dev, 0x0728, i96u_728 & 0xfeff);
+				}
+#endif
+			}
+		}
+#endif
+#ifdef B43_ARM_96Y
+		/* issue 96 grid 11: 96Y is all four groups Y1-Y4 */
+#ifndef B43_ARM_96Y1
+#define B43_ARM_96Y1
+#endif
+#ifndef B43_ARM_96Y2
+#define B43_ARM_96Y2
+#endif
+#ifndef B43_ARM_96Y3
+#define B43_ARM_96Y3
+#endif
+#ifndef B43_ARM_96Y4
+#define B43_ARM_96Y4
+#endif
+#endif
+#ifdef B43_ARM_96Y2
+		/* issue 96 grid 12: 96Y2 is all three sub-groups Y2A-Y2C */
+#ifndef B43_ARM_96Y2A
+#define B43_ARM_96Y2A
+#endif
+#ifndef B43_ARM_96Y2B
+#define B43_ARM_96Y2B
+#endif
+#ifndef B43_ARM_96Y2C
+#define B43_ARM_96Y2C
+#endif
+#endif
+#if defined(B43_ARM_96Y2A) || defined(B43_ARM_96Y2B) || \
+	defined(B43_ARM_96Y2C)
+#ifndef B43_ARM_96Y2_ANY
+#define B43_ARM_96Y2_ANY
+#endif
+#endif
+#if defined(B43_ARM_96W) || defined(B43_ARM_96X) || \
+	defined(B43_ARM_96Y1) || defined(B43_ARM_96Y2_ANY) || \
+	defined(B43_ARM_96Y3) || defined(B43_ARM_96Y4)
+		{
+			/*
+			 * issue 96 grid 10: replay the rest of b43_radio_2069_init,
+			 * once. 96W is the inittab upload (line 1159-1160), 96X the
+			 * per-core loop (lines 1183-1192), 96Y all other statements
+			 * not in 96U or 96V (1129, 1136-1151, 1163-1170, 1193-1201).
+			 * The parts run in init's order.
+			 */
+			static bool i96wxy_done;
+
+			if (!i96wxy_done && dev->phy.ac->num_cores &&
+			    dev->phy.ac->coremask) {
+				unsigned int i96_core;
+				u16 i96_stride;
+
+				i96wxy_done = true;
+				(void)i96_core;
+				(void)i96_stride;
+#if defined(B43_ARM_96Y1) || defined(B43_ARM_96Y2_ANY)
+				{
+					u16 i96y_728;
+
+					/*
+					 * Y1: init line 1129. Y2 writes 0x0728 from this
+					 * value (line 1143), so Y2 also does this read.
+					 */
+					i96y_728 = b43_phy_read_log(dev, 0x0728);
+					(void)i96y_728;
+#ifdef B43_ARM_96Y2A
+					/*
+					 * Y2A: init lines 1136-1146, the static PHY
+					 * writes (0x0728 uses the read above)
+					 */
+					b43_phy_write(dev, 0x0415, 0x0000);
+					b43_phy_write(dev, 0x040e, 0x0000);
+					b43_phy_write(dev, 0x040c, 0x2000);
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x03c7, 0x0000);
+					b43_phy_write(dev, 0x0417, 0x0000);
+					b43_phy_write(dev, 0x0416, 0x000d);
+					b43_phy_write(dev, 0x0728, i96y_728 & 0x7e7f);
+					b43_phy_read_log(dev, 0x0720);
+					b43_phy_write(dev, 0x0720, 0x03ff);
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x03c7, 0x0000);
+#endif
+#ifdef B43_ARM_96Y2B
+					/* closed after the clear below (grid 15) */
+					{
+#if defined(B43_ARM_96G15R)
+					u16 i96g15_408;
+#endif
+#if defined(B43_ARM_96G15K)
+					/*
+					 * grid 15 K: the 8 per-core RF control offsets
+					 * that Y2B moves (plan, "Reads that Y2B moves")
+					 */
+					static const u16 i96g15_rfc[] = {
+						0x0720, 0x0721, 0x0722, 0x0724,
+						0x0727, 0x0729, 0x0736, 0x073c,
+					};
+					u16 i96g15_save[3][ARRAY_SIZE(i96g15_rfc)];
+					unsigned int i96g15_c, i96g15_i;
+					unsigned int i96g15_n =
+						min_t(unsigned int,
+						      dev->phy.ac->num_cores, 3);
+
+					for (i96g15_c = 0; i96g15_c < i96g15_n;
+					     i96g15_c++)
+						for (i96g15_i = 0;
+						     i96g15_i < ARRAY_SIZE(i96g15_rfc);
+						     i96g15_i++)
+							i96g15_save[i96g15_c][i96g15_i] =
+								b43_phy_read(dev,
+									i96g15_rfc[i96g15_i] +
+									i96g15_c * 0x200);
+#endif
+#if defined(B43_ARM_96G15R)
+					/* grid 15 R: keep the value before the pulse */
+					i96g15_408 = b43_phy_read(dev,
+							B43_PHY_AC_RFCTL_CMD);
+#endif
+					/*
+					 * Y2B: init line 1148 arms RFCTL_CMD, line 1151
+					 * clears it again: a set/clear pair, kept
+					 * together
+					 */
+#if defined(B43_ARM_96G15B)
+					/* grid 15 B: bit 0 only, other bits kept */
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x0001, 0x0001);
+#else
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x03c7, 0x0001);
+#endif
+#endif
+#ifdef B43_ARM_96Y2C
+					/* Y2C: init line 1150, the 1032 us hold */
+					fsleep(1032);
+#endif
+#ifdef B43_ARM_96Y2B
+#if defined(B43_ARM_96G15R)
+					/* grid 15 R: write back, not clear */
+					b43_phy_write(dev, B43_PHY_AC_RFCTL_CMD,
+						      i96g15_408);
+#elif defined(B43_ARM_96G15B)
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x0001, 0x0000);
+#else
+					b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+							(u16)~0x03c7, 0x0000);
+#endif
+#if defined(B43_ARM_96G15K)
+					/* grid 15 K: write the RF control blocks back */
+					for (i96g15_c = 0; i96g15_c < i96g15_n;
+					     i96g15_c++)
+						for (i96g15_i = 0;
+						     i96g15_i < ARRAY_SIZE(i96g15_rfc);
+						     i96g15_i++)
+							b43_phy_write(dev,
+								i96g15_rfc[i96g15_i] +
+								i96g15_c * 0x200,
+								i96g15_save[i96g15_c][i96g15_i]);
+#endif
+					}
+#endif
+				}
+#endif
+#ifdef B43_ARM_96W
+				if (dev->phy.radio_rev == 4 ||
+				    dev->dev->chip_id == 0xaa52)
+					r2069_upload_inittabs(dev);
+#endif
+#ifdef B43_ARM_96Y3
+				/* Y3: init lines 1163-1170 */
+				b43_radio_set(dev, 0x096b, 0x0800);
+				b43_radio_set(dev, 0x096b, 0x4000);
+				b43_radio_set(dev, 0x096c, 0x0800);
+				b43_radio_set(dev, 0x096b, 0x8000);
+				b43_radio_set(dev, 0x096b, 0x1000);
+				b43_radio_set(dev, 0x096b, 0x0004);
+				b43_radio_set(dev, 0x0407, 0x0002);
+				b43_radio_set(dev, 0x055e, 0x0010);
+#endif
+#ifdef B43_ARM_96X
+				for (i96_core = 0;
+				     i96_core < dev->phy.ac->num_cores; i96_core++) {
+					i96_stride = (u16)(i96_core * 0x200);
+					b43_radio_maskset(dev, 0x0126 + i96_stride,
+							  (u16)~0x0300, 0x0100);
+					b43_radio_maskset(dev, 0x0127 + i96_stride,
+							  (u16)~0x0003, 0x0002);
+					b43_radio_maskset(dev, 0x006f + i96_stride,
+							  (u16)~0x0004, 0x0000);
+					b43_radio_maskset(dev, 0x006f + i96_stride,
+							  (u16)~0x0001, 0x0000);
+					b43_radio_maskset(dev, 0x006f + i96_stride,
+							  (u16)~0x0002, 0x0000);
+					b43_radio_maskset(dev, 0x0065 + i96_stride,
+							  (u16)~0x0001, 0x0000);
+				}
+#endif
+#if defined(B43_ARM_96Y4) && defined(B43_ARM_96E)
+				/* Y4: init lines 1193-1201 */
+				for (i96_core = 0;
+				     i96_core < dev->phy.ac->num_cores; i96_core++) {
+					i96_stride = (u16)(i96_core * 0x200);
+					b43_radio_set(dev, 0x003c + i96_stride, 0x0002);
+					b43_radio_set(dev, 0x016e + i96_stride, 0x0008);
+				}
+#endif
+			}
+		}
+#endif
+#ifdef B43_ARM_96T
+		{
+			/* issue 96: PLL channel setup replay at cal_freq, once */
+			static bool i96t_done;
+			const struct b43_phy_ac_channeltab_e_radio2069 *i96t_e;
+
+			if (!i96t_done) {
+				i96t_done = true;
+				i96t_e = b43_phy_ac_get_channeltab_e_r2069(dev,
+						dev->phy.ac->cal_freq);
+				if (i96t_e)
+					b43_radio_2069_channel_setup(dev, i96t_e);
+			}
+		}
+#endif
 		b43_phy_ac_tempsense(dev);
+#ifdef B43_ARM_96G15A
+		{
+			/*
+			 * issue 96 grid 15 A: the Y2B pulse (0x0728 read, set,
+			 * clear), once, after this tempsense call instead of
+			 * before it
+			 */
+			static bool i96g15a_done;
+
+			if (!i96g15a_done && dev->phy.ac->num_cores &&
+			    dev->phy.ac->coremask) {
+				i96g15a_done = true;
+				b43_phy_read_log(dev, 0x0728);
+				b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+						(u16)~0x03c7, 0x0001);
+				b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD,
+						(u16)~0x03c7, 0x0000);
+			}
+		}
+#endif
 		b43_mac_enable(dev);
 		if (!b43_phy_ac_temp_recal(dev))
 			return false;

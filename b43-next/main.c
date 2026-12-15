@@ -8184,6 +8184,91 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	mutex_unlock(&wl->mutex);
 }
 
+#ifdef B43_ARM_96T2
+/*
+ * issue 96 grid 13: run the whole core, PHY and radio init a second time,
+ * once per module load, as the two init passes of the reference trace.
+ * 96T2 tears the first pass down with b43_wireless_core_exit(), which
+ * disables the core, so b43_wireless_core_init() resets the d11 core
+ * again. 96T2_NORESET frees only the init allocations and keeps the core
+ * enabled, so the second pass skips the core reset.
+ */
+static int b43_i96t2_second_init(struct b43_wldev *dev)
+{
+	static bool i96t2_done;
+
+	if (i96t2_done || b43_status(dev) != B43_STAT_INITIALIZED)
+		return 0;
+	i96t2_done = true;
+#ifdef B43_ARM_96T2_NORESET
+	b43_set_status(dev, B43_STAT_UNINIT);
+	switch (dev->dev->bus_type) {
+#ifdef CONFIG_B43_NEXT_BCMA
+	case B43_BUS_BCMA:
+		bcmn_host_pci_down(dev->dev->bdev->bus);
+		break;
+#endif
+#ifdef CONFIG_B43_NEXT_SSB
+	case B43_BUS_SSB:
+		break;
+#endif
+	}
+	b43_rx_amsdu_free(dev);
+	b43_dma_free(dev);
+	b43_pio_free(dev);
+	b43_beacon_release(dev->wl);
+#else
+	/* exit disables the core: init powers up and runs the core reset */
+	b43_wireless_core_exit(dev);
+#endif
+	b43info(dev->wl, "i96t2: second init pass\n");
+	return b43_wireless_core_init(dev);
+}
+#endif
+
+#if defined(B43_ARM_96G14P) || defined(B43_ARM_96G14P_NOTAB) || \
+	defined(B43_ARM_96G14P_FULL)
+#include "radio_2069.h"
+/*
+ * issue 96 grid 14: put the second RFCTL_CMD bit 0 pulse inside an init
+ * block before the watchdog starts, as in the reference trace, without a
+ * core exit. 96G14P replays the radio 2069 init prologue (0x0728, 0x0720,
+ * 0x0408 clear), the bit 0 pulse and the inittab upload. 96G14P_NOTAB is
+ * the same without the upload. 96G14P_FULL calls b43_radio_2069_init()
+ * again. Once per module load.
+ */
+static void b43_i96p_second_pulse(struct b43_wldev *dev)
+{
+	static bool i96p_done;
+
+	if (i96p_done || b43_status(dev) != B43_STAT_INITIALIZED)
+		return;
+	if (dev->phy.type != B43_PHYTYPE_AC)
+		return;
+	i96p_done = true;
+	b43info(dev->wl, "i96p: second pulse before watchdog\n");
+#ifdef B43_ARM_96G14P_FULL
+	b43_radio_2069_init(dev);
+#else
+	{
+		u16 i96p_728;
+
+		i96p_728 = b43_phy_read_log(dev, 0x0728);
+		b43_phy_write(dev, 0x0728, i96p_728 & 0x7e7f);
+		b43_phy_read_log(dev, 0x0720);
+		b43_phy_write(dev, 0x0720, 0x03ff);
+		b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0000);
+		b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0001);
+		b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0000);
+#ifndef B43_ARM_96G14P_NOTAB
+		if (dev->phy.radio_rev == 4 || dev->dev->chip_id == 0xaa52)
+			r2069_upload_inittabs(dev);
+#endif
+	}
+#endif
+}
+#endif
+
 static int b43_op_start(struct ieee80211_hw *hw)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
@@ -8209,6 +8294,15 @@ static int b43_op_start(struct ieee80211_hw *hw)
 		if (err)
 			goto out_mutex_unlock;
 		did_init = 1;
+#ifdef B43_ARM_96T2
+		err = b43_i96t2_second_init(dev);
+		if (err)
+			goto out_mutex_unlock;
+#endif
+#if defined(B43_ARM_96G14P) || defined(B43_ARM_96G14P_NOTAB) || \
+	defined(B43_ARM_96G14P_FULL)
+		b43_i96p_second_pulse(dev);
+#endif
 	}
 
 	if (b43_status(dev) < B43_STAT_STARTED) {
