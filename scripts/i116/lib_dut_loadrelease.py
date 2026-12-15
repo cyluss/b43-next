@@ -14,6 +14,9 @@ Prints nothing. Callers print counts and decoded channel and width only.
 """
 
 import collections
+import gzip
+import importlib.util
+import pathlib
 import re
 
 SHARED_SEL = "0x10000"
@@ -83,3 +86,216 @@ def redact_obj(*, lines, mac):
 def obj_mac_count(*, lines, mac):
     """Return the count of OBJ lines whose value holds a MAC part."""
     return sum(1 for line in lines if (m := _OBJ_VAL.search(line)) and _holds_mac(int(m.group(2), 16), mac))
+
+
+# -- release redaction (plan section "Redaction decided") ---------------------
+#
+# Input is the decoded ops of `b43trace bus.mmio2ops --format qemu-vfio`.
+# That decoder reads only vfio_region_read/write of region 0 (BAR0) and
+# vfio_pci_write_config. filter_raw() drops every other raw line before the
+# decode as well, so BAR2 lines, vfio_guest_stack and vfio_psm_sample never
+# reach a file, and the job counts them.
+
+
+def _load(path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
+rs = _load(_SCRIPTS / "i98" / "redact_segment.py")
+kp = _load(_SCRIPTS / "i98" / "key_ports.py")
+
+_RAW_EV = re.compile(r"^(?:\d+@\d+\.\d+:|\d{4}-\d\d-\d\dT[\d:.]+Z )?(vfio_\w+)\b(?:\s*\(([^)]*)\))?")
+_ANY_VAL = re.compile(r"\bval=0x([0-9a-fA-F]+)")
+_TPL = re.compile(r"\b(?:REG\.WR off=0x0134|OBJ\.WR addr=0x[0-9a-fA-F]+) val=0x([0-9a-fA-F]+)(?: sel=(\S+))?")
+_MAC_TEXT = re.compile(r"^([0-9a-fA-F]{2})(?:[:-]?([0-9a-fA-F]{2})){5}$")
+# Never read these: they hold Wi-Fi secrets or the board MAC.
+_SECRET_NAMES = re.compile(r"(^wljoin|^psk|^brcmfmac.*\.txt$)", re.IGNORECASE)
+
+Release = collections.namedtuple("Release", "lines srom stats leaks")
+
+
+def check_input_path(path):
+    """Raise ValueError for a path that may hold a secret (never opened)."""
+    path = pathlib.Path(path)
+    if "NetworkManager" in path.parts or _SECRET_NAMES.search(path.name):
+        raise ValueError("refused input path")
+
+
+def parse_macs(text):
+    """Return the MACs (6 bytes each), one per non-empty line."""
+    out = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        hexed = re.sub(r"[:-]", "", line)
+        if not _MAC_TEXT.match(line) or len(hexed) != 12:
+            raise ValueError("bad MAC line")
+        out.append(bytes.fromhex(hexed))
+    return out
+
+
+def mac_parts(mac):
+    """16-bit parts of a MAC at even byte offsets, both byte orders, not 0."""
+    parts = set()
+    for i in range(0, 6, 2):
+        parts.add(int.from_bytes(mac[i : i + 2], "big"))
+        parts.add(int.from_bytes(mac[i : i + 2], "little"))
+    parts.discard(0)
+    return parts
+
+
+def raw_category(line):
+    """keep (BAR0 access or config write), bar2, guest_stack, psm_sample or other."""
+    m = _RAW_EV.match(line)
+    if not m:
+        return "other"
+    ev = m.group(1)
+    if ev == "vfio_pci_write_config":
+        return "keep"
+    if ev in ("vfio_region_read", "vfio_region_write"):
+        return "keep" if ":region0+" in (m.group(2) or "") else "bar2"
+    if ev == "vfio_guest_stack":
+        return "guest_stack"
+    if ev == "vfio_psm_sample":
+        return "psm_sample"
+    return "other"
+
+
+_ISO_NO_FRAC = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)Z ")
+
+
+def normalize_raw(line):
+    """Give an ISO time stamp without fraction a .000000 (the decoder needs %f)."""
+    return _ISO_NO_FRAC.sub(r"\1.000000Z ", line, count=1)
+
+
+def filter_raw(lines):
+    """Return (kept raw lines, normalized; counts per category)."""
+    kept, counts = [], collections.Counter()
+    for line in lines:
+        cat = raw_category(line)
+        counts[cat] += 1
+        if cat == "keep":
+            kept.append(normalize_raw(line))
+    return kept, dict(counts)
+
+
+def _zero_val(line, *, m):
+    return line[: m.start(1)] + "0" * len(m.group(1)) + line[m.end(1) :]
+
+
+def redact_values(*, lines, parts):
+    """Zero any value (OBJ included) that holds a MAC part. SROM lines are left to redact_segment."""
+    out, count = [], 0
+    for line in lines:
+        m = _ANY_VAL.search(line)
+        if m and rs.rt._kind(line) != "SROM" and _holds_mac(int(m.group(1), 16), parts):
+            line = _zero_val(line, m=m)
+            count += 1
+        out.append(line)
+    return out, count
+
+
+def _streams(lines):
+    """{channel: (bytes, [line index per byte])} of template and SHM data writes."""
+    data = collections.defaultdict(lambda: (bytearray(), []))
+    for i, line in enumerate(lines):
+        m = _TPL.search(line)
+        if not m:
+            continue
+        key = ("OBJ", m.group(2)) if line.split()[3].startswith("OBJ") else ("TPL",)
+        buf, idx = data[key]
+        digits = m.group(1)
+        width = max(1, len(digits) // 2)
+        buf += int(digits, 16).to_bytes(width, "little")
+        idx += [i] * width
+    return data
+
+
+def _hits(lines, *, needles):
+    """{name: set of line indexes that carry a byte of a needle}."""
+    hits = {name: [] for name in needles}
+    for buf, idx in _streams(lines).values():
+        for name, values in needles.items():
+            for needle in values:
+                if not needle:
+                    continue
+                start = buf.find(needle)
+                while start >= 0:
+                    hits[name].append({idx[j] for j in range(start, start + len(needle))})
+                    start = buf.find(needle, start + 1)
+    return hits
+
+
+def stream_counts(*, lines, needles):
+    """{name: count of occurrences in template and SHM write streams}."""
+    return {name: len(found) for name, found in _hits(lines, needles=needles).items()}
+
+
+def redact_streams(*, lines, needles):
+    """Zero the values of the writes that carry a needle. Return (lines, zeroed line count)."""
+    rows = set()
+    for found in _hits(lines, needles=needles).values():
+        for group in found:
+            rows |= group
+    out = list(lines)
+    for i in rows:
+        out[i] = _zero_val(out[i], m=_ANY_VAL.search(out[i]))
+    return out, len(rows)
+
+
+def _parts_count(lines, *, parts):
+    return sum(
+        1
+        for line in lines
+        if (m := _ANY_VAL.search(line)) and rs.rt._kind(line) != "SROM" and _holds_mac(int(m.group(1), 16), parts)
+    )
+
+
+def leak_counts(*, lines, srom_mac, station, ap, ssid, srom):
+    """Leak counts after redaction. All must be 0 for a release."""
+    sta_parts = set().union(srom_mac, *(mac_parts(m) for m in station))
+    ap_parts = set().union(*(mac_parts(m) for m in ap)) if ap else set()
+    streams = stream_counts(lines=lines, needles={"station_mac": station, "ap_mac": ap, "ssid": ssid})
+    reasons = rs.check(lines=lines, mac=srom_mac, srom=srom)
+    srom_reasons = [r for r in reasons if "SROM" in r or "srom.txt" in r]
+    other = [r for r in reasons if r not in srom_reasons and r != "MAC value"]
+    key = sum(1 for line in lines if (m := kp.LINE.search(line)) and int(m.group(3), 16) in kp.PORTS)
+    return {
+        "station_mac": _parts_count(lines, parts=sta_parts) + streams["station_mac"],
+        "ap_mac": _parts_count(lines, parts=ap_parts) + streams["ap_mac"],
+        "ssid": streams["ssid"],
+        "srom_mac": len(srom_reasons),
+        "key_port": key,
+        "other": len(other),
+    }
+
+
+def redact_release(*, lines, boot_lines, station, ap, ssid):
+    """Redact one decoded phase file. boot_lines give the SROM (MAC words, srom.txt)."""
+    srom_mac = rs.rt.mac_words(boot_lines)
+    if len(srom_mac) != 3:
+        raise ValueError("SROM MAC words not found in boot phase")
+    srom = rs.srom_text(rs.srom_words(boot_lines))
+    own = rs.rt.mac_words(lines)
+    if own and own != srom_mac:
+        raise ValueError("SROM MAC words differ from boot phase")
+    out, stats = rs.redact(lines=lines, spans=whole_span(lines))
+    parts = set().union(srom_mac, *(mac_parts(m) for m in [*station, *ap]))
+    out, stats["mac_part_count"] = redact_values(lines=out, parts=parts)
+    needles = {"mac": [*station, *ap], "ssid": ssid}
+    out, stats["template_count"] = redact_streams(lines=out, needles=needles)
+    leaks = leak_counts(lines=out, srom_mac=srom_mac, station=station, ap=ap, ssid=ssid, srom=srom)
+    return Release(out, srom, stats, leaks)
+
+
+def write_gzip(*, path, lines):
+    """Same as gzip -9n: level 9, no name, mtime 0."""
+    with open(path, "wb") as raw, gzip.GzipFile(filename="", mode="wb", compresslevel=9, fileobj=raw, mtime=0) as f:
+        for line in lines:
+            f.write(line.encode("utf-8") + b"\n")

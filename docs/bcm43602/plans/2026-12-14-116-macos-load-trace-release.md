@@ -55,6 +55,22 @@ Each load-phase file holds one phase. The span is the whole file (first op to la
 - Drop BAR2 firmware download lines, `vfio_guest_stack` lines and `vfio_psm_sample` lines.
 - Leak counts after redaction (station MAC, AP MAC, SSID, SROM MAC, key ports) must all be 0. Tests use synthetic MAC and SSID values only.
 
+## Drop rules and the decode (decided 2026-12-15)
+
+- `b43trace bus.mmio2ops --format qemu-vfio` reads only `vfio_region_read` and `vfio_region_write` of region 0 (BAR0) and `vfio_pci_write_config` (its line pattern is anchored at the line start). It skips BAR2 lines, `vfio_guest_stack` lines, `vfio_psm_sample` lines and every other line. So the decoded ops never hold them.
+- The job applies the drop rules to the raw lines before the decode anyway (`lib_dut_loadrelease.raw_category`). Reason: the dropped lines never reach a file on disk, and the job counts each kind. The op numbers do not change, because the decoder skips the same lines.
+- The pre-filter also gives an ISO time stamp without a fraction a `.000000` (the decoder needs microseconds, as in `scripts/i86/compare_first_reads.sh`).
+- The decoded ops drop config writes to the window registers and print other config writes as `PCICFG.WR`. `redact_segment.redact` drops `PCICFG` lines.
+- `OBJ.BULKWR` lines (auto-increment runs) hold no values, only a length. Template data in them is not in the release.
+
+## Redaction implemented (`lib_dut_loadrelease.redact_release`)
+
+1. `redact_segment.redact` with the whole-file span: SROM MAC words 0, key port rows dropped, PCICFG and region2 dropped. `srom.txt` comes from the boot phase of the same run.
+2. Any `val=` (OBJ included) that holds a 16-bit part of the SROM MAC, the station MAC or an AP MAC is set to 0. The parts are the byte pairs at even offsets, both byte orders.
+3. Template and SHM write streams: the values of `REG.WR off=0x0134` (template data) and of `OBJ.WR` per `sel` form byte streams (little-endian, file order). Each write that carries a byte of the station MAC, an AP MAC or the SSID, at any byte offset, is set to 0.
+4. Leak counts after redaction: station MAC, AP MAC, SSID, SROM MAC, key port rows, other (region2 or PCICFG). Any count above 0 stops the release of that file and the job exits 1.
+5. Inputs on mbp: `--station-mac-file`, `--ap-mac-file` (one MAC per line, several allowed), `--ssid-file`. The job refuses paths named `wljoin*`, `psk*`, `brcmfmac*.txt` or under `NetworkManager`. It prints no MAC, SSID, register value or SROM value.
+
 ## Open points
 
 - The job needs `scripts/i98/` (PR #115) on the job source ref.
