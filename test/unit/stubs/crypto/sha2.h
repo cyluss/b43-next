@@ -5,14 +5,15 @@
 #include <linux/types.h>
 #include <string.h>
 
+#include "../../../sha256_impl.h"
+
 #define SHA256_DIGEST_SIZE 32
 
-/* Not a real digest: the host harness never loads firmware files. */
-static inline void sha256(const u8 *data __attribute__((unused)),
-			  size_t len __attribute__((unused)),
+/* A real digest: b43 checks the BCM43602 board files with it. */
+static inline void sha256(const u8 *data, size_t len,
 			  u8 out[SHA256_DIGEST_SIZE])
 {
-	memset(out, 0, SHA256_DIGEST_SIZE);
+	b43_test_sha256(data, len, out);
 }
 
 #endif

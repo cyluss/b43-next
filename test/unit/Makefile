@@ -43,7 +43,7 @@ WRAP_SYMS := \
     b43_radio_read b43_radio_write b43_radio_mask b43_radio_set \
     b43_radio_maskset \
     b43_read16 b43_write16 b43_write16f \
-    b43_mac_enable b43_mac_suspend b43_mac_suspend_enable \
+    b43_mac_enable b43_mac_try_suspend b43_mac_suspend b43_mac_suspend_enable \
     b43_mac_bw_set \
     b43_mac_phy_clock_set \
     b43_phyop_switch_analog_generic \
@@ -66,6 +66,21 @@ SCRATCH_SRCS_FULL := $(addprefix $(SCRATCH)/, \
 SRCS := $(SCRATCH_SRCS_FULL) phy_ac_test.c wrap.c main.c
 OBJS := $(patsubst %.c,build/%.o,$(notdir $(SRCS)))
 
+# B43_SROM=FILE: the SROM image through bcma-next/sprom.c's extractor, with
+# ../sprom's loader and the extractor that ../sprom/Makefile cuts out.
+SPROM := ../sprom
+SPROM_GEN := $(SPROM)/extract_r12_gen.c $(SPROM)/ssbn_sprom_gen.h
+OBJS += build/srom_image.o build/data_load.o
+
+$(SPROM_GEN): ../../bcma-next/sprom.c ../../include/ssb-next/ssbn.h
+	$(MAKE) -C $(SPROM) $(notdir $@)
+
+build/srom_image.o: srom_image.c srom_image.h $(SPROM_GEN) $(AC_HDRS) | build
+	$(CC) $(CFLAGS) -I$(SPROM) -I../../include -MMD -MP -c $< -o $@
+
+build/data_load.o: $(SPROM)/data_load.c $(SPROM)/data_load.h | build
+	$(CC) -O0 -g -Wall -Werror -I$(SPROM) -c $< -o $@
+
 vpath %.c .
 
 BIN := ac_trace
@@ -87,9 +102,16 @@ MACBW = /^static void b43_mac_bw_set\(/ { skip = 1; \
 	!skip { print } \
 	skip && /^\}/ { skip = 0 }
 
-$(SCRATCH)/phy_ac.c: $(B43)/phy_ac.c
+# b43_phy_ac_43602_attach() is renamed to b43_phy_ac_43602_attach_board()
+# in the copy: phy_ac_test.c defines the attach op_init calls, which falls
+# back to zero board tables when the board files are missing (#75).
+ATTACH = /^static int b43_phy_ac_43602_attach\(struct b43_wldev \*dev\)$$/ { \
+	print "static int b43_phy_ac_43602_attach(struct b43_wldev *dev);"; \
+	sub(/_attach\(/, "_attach_board(") }
+
+$(SCRATCH)/phy_ac.c: $(B43)/phy_ac.c Makefile
 	@mkdir -p $(SCRATCH)
-	awk '$(MACBW)' $< > $@
+	awk '$(MACBW)' $< | awk '$(ATTACH) { print }' > $@
 
 # The copies are what the objects and gdb point at: not intermediates.
 .PRECIOUS: $(SCRATCH)/%
@@ -112,9 +134,20 @@ trace: $(BIN)
 	@echo "wrote trace.d6220.out ($$(wc -l < trace.d6220.out) lines)"
 
 # The self-tests of ac_trace, which fail with a non-zero exit.
-check: $(BIN)
+# Build the production helpers with a register model in place of the bus.
+build/mac_suspend.inc: $(B43)/main.c | build
+	sed -n '/^static void b43_mac_resume(/,/^void b43_mac_suspend(/{ /^void b43_mac_suspend(/!p; }' $< > $@
+
+build/mac_suspend_test: mac_suspend_test.c build/mac_suspend.inc $(B43)/b43.h
+	awk '/^#define B43_(MACCTL_ENABLED|IRQ_MAC_SUSPENDED|MMIO_MACCTL|MMIO_GEN_IRQ_REASON)[[:space:]]/' $(B43)/b43.h > build/mac_regs.h
+	$(CC) -Wall -Werror -Ibuild -include build/mac_regs.h $< -o $@
+
+check: $(BIN) build/mac_suspend_test
+	./build/mac_suspend_test
+	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) capdiff d6220 > /dev/null
+	./bcm43602_check.sh
 
 clean:
 	rm -rf build $(BIN) trace.*.out

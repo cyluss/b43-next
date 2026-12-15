@@ -1,10 +1,10 @@
 #!/bin/bash
-# BCM43602 (#1539): give the card back to the daily driver after a step 1 probe.
+# BCM43602 (#1539): give the card back to the reference driver after a step 1 probe.
 # Safe to run more than once, and after a failed or timed-out probe (ajob --cleanup).
 # Run as root on the MacBook.
 set -u
 FWDIR=/lib/firmware/b43-1539
-DAILY=bcm43602-daily.service
+REF_UNIT=bcm43602-daily.service
 
 echo "cleanup: start"
 for n in /sys/class/net/*; do
@@ -17,18 +17,18 @@ if [ -d /sys/module/b43_next ]; then
   rmmod b43_next 2>&1 || echo "cleanup: rmmod b43_next failed"
 fi
 rm -rf "$FWDIR"
-# #31: an aborted run can leave the DAILY_SET modprobe file. Remove it and
-# restart the daily unit so the daily driver loads with the host values.
-DAILY_SET_FILE=/run/modprobe.d/zz-b43next-daily-set.conf
-if [ -e "$DAILY_SET_FILE" ]; then
-  rm -f "$DAILY_SET_FILE"
-  echo "daily set file removed"
-  systemctl stop "$DAILY" 2>&1 || true
+# #31: an aborted run can leave the REF_SET modprobe file. Remove it and
+# restart the ref unit so the reference driver loads with the host values.
+REF_SET_FILE=/run/modprobe.d/zz-b43next-ref-set.conf
+if [ -e "$REF_SET_FILE" ]; then
+  rm -f "$REF_SET_FILE"
+  echo "ref set file removed"
+  systemctl stop "$REF_UNIT" 2>&1 || true
   if [ -d /sys/module/bcm43602_min_drv ]; then rmmod bcm43602_min_drv 2>&1 || true; fi
 fi
-if ! systemctl is-active --quiet "$DAILY"; then
-  systemctl start "$DAILY" 2>&1 || echo "cleanup: start $DAILY failed"
+if ! systemctl is-active --quiet "$REF_UNIT"; then
+  systemctl start "$REF_UNIT" 2>&1 || echo "cleanup: start $REF_UNIT failed"
 fi
 echo "cleanup: b43_next loaded: $([ -d /sys/module/b43_next ] && echo yes || echo no)"
-echo "cleanup: $DAILY: $(systemctl is-active "$DAILY" 2>&1)"
-[ ! -d /sys/module/b43_next ] && systemctl is-active --quiet "$DAILY"
+echo "cleanup: $REF_UNIT: $(systemctl is-active "$REF_UNIT" 2>&1)"
+[ ! -d /sys/module/b43_next ] && systemctl is-active --quiet "$REF_UNIT"
