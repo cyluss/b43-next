@@ -585,6 +585,18 @@ struct b43_phy_ac {
 	bool beacon_cck;
 	/* The same field for VHT MCS 0-9, by width (20, 40, 80 MHz). */
 	u16 rate_po_vht[B43_PPR_BW_NUM][B43_PPR_MCS_RATES];
+	/* Issue #2 diagnostics: bit 0 set once the field of the first long
+	 * HT/VHT frame after association is logged; the next loopmon time. */
+	unsigned long bcm43602_field_logged;
+	unsigned long bcm43602_loopmon_next;
+	/* Loopmon ticks since association; odd ticks read cores 2, 1, 0. */
+	unsigned int bcm43602_loopmon_tick;
+	/* bcm43602_649_read_point: last 0x?649 per core read after a TX
+	 * status, reads and bit-15 reads in this second, next log time. */
+	u16 bcm43602_txs_649[3];
+	unsigned int bcm43602_txs_649_reads;
+	unsigned int bcm43602_txs_649_bit15;
+	unsigned long bcm43602_txs_649_next;
 	u8 crs_subband;
 	/* Operating width of the same configuration. */
 	enum nl80211_chan_width cal_width;
@@ -772,6 +784,32 @@ bool b43_phy_ac_radar_poll(struct b43_wldev *dev);
 /* Open-loop TX power; INDEX_DEFAULT is the captured fixed index. */
 #define B43_PHY_AC_TXPWR_INDEX_DEFAULT	0x40
 void b43_phy_ac_txpwr_by_index(struct b43_wldev *dev, u8 idx);
+
+/* BCM43602 (#1548) diagnostics: bcm43602_txpwr_idx and bcm43602_tx_cores. */
+void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev);
+u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev);
+/* BCM43602 TX header core routing: word-0 value, 0 = header as computed. */
+u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev);
+/* Issue #2 diagnostics: bcm43602_txpwr_field and bcm43602_loopmon_s. */
+u16 b43_phy_ac_bcm43602_txpwr_field(struct b43_wldev *dev);
+/*
+ * The HT/VHT TX power field from bcm43602_txpwr_field (@field) and
+ * bcm43602_txhdr_pwr_ref (@ref): @field > 0 wins (clamped to 63), else 16
+ * (the reference driver's value, #2 grid 6) when @ref, else 0 (computed).
+ * Core rev 49 only.
+ */
+static inline u16 b43_phy_ac_bcm43602_txpwr_field_pick(u8 core_rev, int field,
+							int ref)
+{
+	if (core_rev != 49)
+		return 0;
+	if (field > 0)
+		return field > 63 ? 63 : (u16)field;
+	return ref ? 16 : 0;
+}
+void b43_phy_ac_bcm43602_txs_649(struct b43_wldev *dev);
+void b43_phy_ac_bcm43602_assoc(struct b43_wldev *dev);
+void b43_phy_ac_bcm43602_loopmon(struct b43_wldev *dev);
 
 void b43_phy_ac_cal_restore(struct b43_wldev *dev, u16 gate);
 

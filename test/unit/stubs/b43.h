@@ -254,6 +254,7 @@ struct b43_bus_dev {
 	enum b43_bus_type bus_type;
 	u16 chip_id;
 	u16 board_type;	/* come in-tree (bus.h) */
+	u8 core_rev;	/* as in-tree; 0 here keeps the rev 49 diagnostics off */
 	struct ssbn_sprom *bus_sprom;
 	struct bcmn_device *bdev;   /* only meaningful when bus_type==BCMA */
 };
@@ -321,9 +322,16 @@ struct b43_phy {
 	bool do_full_init;
 };
 
+/* As in mac80211: only the association flag the diagnostics read. */
+struct ieee80211_vif {
+	struct { bool assoc; } cfg;
+};
+
 struct b43_wl {
 	struct mutex mutex;
 	struct ieee80211_hw *hw;
+	/* As in-tree: the interface; NULL here, no station is associated. */
+	struct ieee80211_vif *vif;
 	u8 radar_region;
 };
 

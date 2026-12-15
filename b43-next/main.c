@@ -2218,12 +2218,22 @@ static void b43_decode_txstatus(u32 v0, u32 v1, struct b43_txstatus *stat)
 	stat->ba_bitmap = 0;
 }
 
+/* #2 diagnostic bcm43602_649_read_point: read 0x?649 after a TX status. */
+static void b43_txstatus_649(struct b43_wldev *dev)
+{
+	if (IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) &&
+	    dev->phy.type == B43_PHYTYPE_AC && dev->dev->core_rev == 49)
+		b43_phy_ac_bcm43602_txs_649(dev);
+}
+
 void b43_txstatus_poll_ac(struct b43_wldev *dev)
 {
 	struct b43_txstatus stat = {};
 
-	while (b43_txstatus_read_ac(dev, &stat))
+	while (b43_txstatus_read_ac(dev, &stat)) {
 		b43_handle_txstatus(dev, &stat);
+		b43_txstatus_649(dev);
+	}
 }
 
 void b43_txstatus_poll_fw4(struct b43_wldev *dev)
@@ -2252,6 +2262,7 @@ void b43_txstatus_poll_fw4(struct b43_wldev *dev)
 					((u64)(v0 >> 8) << 8) |
 					((u64)v1 << 32);
 				b43_handle_txstatus(dev, &stat);
+				b43_txstatus_649(dev);
 				continue;
 			}
 			/* Not a bitmap package: complete without Block Ack and
@@ -2274,6 +2285,7 @@ void b43_txstatus_poll_fw4(struct b43_wldev *dev)
 			continue;
 		}
 		b43_handle_txstatus(dev, &stat);
+		b43_txstatus_649(dev);
 	}
 }
 
@@ -4699,6 +4711,12 @@ static void do_periodic_work(struct b43_wldev *dev)
 	if (dev->phy.ops->pwork_1sec)
 		dev->phy.ops->pwork_1sec(dev);
 
+	/* #2 diagnostic bcm43602_loopmon_s, off by default. */
+	if (IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) &&
+	    dev->phy.type == B43_PHYTYPE_AC && dev->dev->core_rev == 49 &&
+	    dev->wl->vif && dev->wl->vif->cfg.assoc)
+		b43_phy_ac_bcm43602_loopmon(dev);
+
 	if (dev->periodic_state % ticks)
 		return;
 	state = dev->periodic_state / ticks;
@@ -6517,6 +6535,15 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 	if (dev->phy.type == B43_PHYTYPE_AC &&
 	    changed & BSS_CHANGED_BEACON_ENABLED && conf->enable_beacon)
 		b43_ac_dump_tx_state(dev, "beaconing");
+
+	/* BCM43602 (#1548) diagnostic bcm43602_txpwr_idx, off by default. */
+	if (IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) &&
+	    dev->phy.type == B43_PHYTYPE_AC &&
+	    changed & BSS_CHANGED_ASSOC && vif->cfg.assoc) {
+		b43_phy_ac_bcm43602_txpwr_idx(dev);
+		/* #2 diagnostics bcm43602_txpwr_field and bcm43602_loopmon_s. */
+		b43_phy_ac_bcm43602_assoc(dev);
+	}
 
 	b43_mac_enable(dev);
 
