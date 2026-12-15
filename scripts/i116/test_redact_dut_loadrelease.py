@@ -140,7 +140,7 @@ def test_redact_release_end_to_end_has_no_leaks():
         *_tpl_lines(104, b"\x80\x00\x00\x00" + AP + STA + SSID),
     ]
     result = lr.redact_release(lines=phase, boot_lines=boot, station=[STA], ap=[AP], ssid=[SSID])
-    assert result.leaks == {"station_mac": 0, "ap_mac": 0, "ssid": 0, "srom_mac": 0, "key_port": 0, "other": 0}
+    assert result.leaks == {"station_mac": 0, "ap_mac": 0, "ssid": 0, "srom_mac": 0, "key_port": 0, "other": 0, "ascii_run": 0}
     assert "#100 " in "\n".join(result.lines)  # chanspec kept
     assert result.stats["key_port_count"] == 1
     assert "0x090: 0000 0000 0000" in result.srom
@@ -155,6 +155,64 @@ def test_leak_counts_see_unredacted_input():
     leaks = lr.leak_counts(lines=lines, srom_mac=SROM_MAC, station=[STA], ap=[AP], ssid=[SSID], srom=lr.rs.srom_text(lr.rs.srom_words(boot)))
     assert leaks["ap_mac"] == 1
     assert leaks["ssid"] == 1
+
+
+def _obj16_lines(start, data):
+    data = data + b"\0" * (len(data) % 2)
+    return [
+        f"  1.0 #{start + i} cpu0 OBJ.WR addr=0x{0x200 + i:04x} val=0x{int.from_bytes(data[2 * i : 2 * i + 2], 'little'):04x} sel=0x10000"
+        for i in range(len(data) // 2)
+    ]
+
+
+def test_ascii_runs_boundary_four_bytes():
+    assert lr.ascii_runs(b"\x00abcd\x00") == [(1, 5)]
+    assert lr.ascii_runs(b"\x00abc\x00ab\x00") == []
+    assert lr.ascii_runs(b" ~~ \x7f\x1f") == [(0, 4)]
+    assert lr.ascii_runs(b"\x7fabc\x1fxyz") == []
+
+
+def test_redact_ascii_runs_zeroes_other_ssid_across_lines():
+    other = b"neighbour-ap"  # not in the SSID file
+    lines = ["  1.0 #1 cpu0 PHY.WR addr=0x0001 val=0x0001", *_tpl_lines(2, b"\x00\x00" + other + b"\x00\x01")]
+    assert lr.ascii_run_count(lines) == 1
+    out, stats = lr.redact_ascii_runs(lines)
+    assert stats == {"ascii_run_count": 1, "ascii_run_bytes": len(other)}
+    assert lr.ascii_run_count(out) == 0
+    assert out[0] == lines[0]
+    # The run spans 4 write lines (bytes 2-13 of 4-byte writes), all zeroed.
+    assert all(line.endswith("val=0x00000000") for line in out[1:5])
+
+
+def test_redact_ascii_runs_keeps_three_byte_text():
+    lines = _tpl_lines(1, b"\x00abc\x00\x00\x00\x00")
+    out, stats = lr.redact_ascii_runs(lines)
+    assert out == lines
+    assert stats == {"ascii_run_count": 0, "ascii_run_bytes": 0}
+
+
+def test_redact_ascii_runs_shm_16bit_writes():
+    lines = _obj16_lines(1, b"\x00" + SSID + b"\x00")
+    out, stats = lr.redact_ascii_runs(lines)
+    assert stats["ascii_run_count"] == 1
+    assert lr.stream_counts(lines=out, needles={"ssid": [SSID]}) == {"ssid": 0}
+    assert all(line.endswith("val=0x0000 sel=0x10000") for line in out)
+
+
+def test_redact_release_zeroes_unlisted_ssid():
+    boot = _srom_lines()
+    phase = [*boot, *_tpl_lines(200, b"\x80\x00\x00\x00" + b"otherwifi" + b"\x00\x00\x00")]
+    result = lr.redact_release(lines=phase, boot_lines=boot, station=[STA], ap=[AP], ssid=[SSID])
+    assert result.leaks["ascii_run"] == 0
+    assert result.stats["ascii_run_count"] == 1
+    assert result.stats["ascii_run_bytes"] == len(b"otherwifi")
+
+
+def test_leak_counts_see_ascii_run():
+    boot = _srom_lines()
+    lines = _tpl_lines(1, b"\x00zzzz\x00")
+    leaks = lr.leak_counts(lines=lines, srom_mac=SROM_MAC, station=[STA], ap=[AP], ssid=[SSID], srom=lr.rs.srom_text(lr.rs.srom_words(boot)))
+    assert leaks["ascii_run"] == 1
 
 
 def test_write_gzip_is_deterministic(tmp_path):

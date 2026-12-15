@@ -1818,6 +1818,303 @@ static void b43_phy_ac_chain_pair(struct b43_wldev *dev,
 }
 
 /*
+ * BCM43602 (#1548) diagnostics, both off by default, both core rev 49 only.
+ *
+ * bcm43602_txpwr_idx = 0x00CCBBAA: the low byte of PHY 0x0643 + core * 0x200
+ * (core 0 AA, core 1 BB, core 2 CC) on every wired core, after association
+ * and after every later channel set; bits 15:8 are kept. It is the daily
+ * driver's phy_txpwr_idx_override (bcm43602-driver 87141bba, #584); there
+ * 0x101010 brought core 1 level with core 0 at the AP (#759). b43 does not
+ * write this register otherwise.
+ *
+ * bcm43602_tx_cores: a TX core mask, bit n core n. When set, the core field
+ * of every rate block takes it, and every written cell of the TX core table
+ * takes the cell ANDed with it (the mask itself where no core is left).
+ * 0x5 takes core 1 out of every frame.
+ */
+static unsigned int b43_modparam_bcm43602_txpwr_idx;
+module_param_named(bcm43602_txpwr_idx, b43_modparam_bcm43602_txpwr_idx,
+		   uint, 0444);
+MODULE_PARM_DESC(bcm43602_txpwr_idx,
+		 "BCM43602 (#1548) diagnostic: 0x00CCBBAA into the low byte of PHY 0x?643 per core after association; 0 = not written (default)");
+
+static unsigned int b43_modparam_bcm43602_tx_cores;
+module_param_named(bcm43602_tx_cores, b43_modparam_bcm43602_tx_cores,
+		   uint, 0444);
+MODULE_PARM_DESC(bcm43602_tx_cores,
+		 "BCM43602 (#1548) diagnostic: TX core mask of every frame and TX core cell, 0x5 = cores 0 and 2; 0 = as computed (default)");
+
+/* bcm43602_tx_cores within the wired cores; 0 when off. */
+u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev)
+{
+	if (dev->dev->core_rev != 49)
+		return 0;
+	return (u16)(b43_modparam_bcm43602_tx_cores & dev->phy.ac->coremask);
+}
+
+/*
+ * BCM43602 TX core routing diagnostics (core rev 49). Both are off by
+ * default, and the driver keeps the computed routing.
+ *
+ * The reference driver sends data frames (HT and VHT) on cores 0 and 2 and
+ * legacy OFDM frames on core 1. As a default here it did not help: in two
+ * repeated runs upload failed with that routing alone, and with a raised TX
+ * power index it stayed far below the power index alone. The two
+ * parameters stay for experiments.
+ *
+ * bcm43602_txant: a value for word 0 of every rate block of every frame. The
+ * core field is cleared and the value is ORed in, so 0x140 (320) is cores 0
+ * and 2 and 0x1c0 (448) cores 0, 1 and 2. Bits above 15 are dropped.
+ *
+ * bcm43602_shm_5d6: the core mask of the OFDM cell of the TX core table,
+ * SHARED 0x05d6, written after every write of the table. It must be inside
+ * the wired cores. Unlike bcm43602_tx_cores, no other cell changes. The
+ * microcode replaces the cores of a legacy OFDM frame with this cell.
+ *
+ * 0 or a negative value leaves the computed routing.
+ */
+static int b43_modparam_bcm43602_txant;
+module_param_named(bcm43602_txant, b43_modparam_bcm43602_txant, int, 0444);
+MODULE_PARM_DESC(bcm43602_txant,
+		 "BCM43602 TX header word 0 value, core field cleared then this ORed in, every frame; bits 8:6 cores, 320 (0x140) = cores 0 and 2, 448 (0x1c0) = cores 0 to 2; 0 = off (computed, default)");
+
+static int b43_modparam_bcm43602_shm_5d6;
+module_param_named(bcm43602_shm_5d6, b43_modparam_bcm43602_shm_5d6, int,
+		   0444);
+MODULE_PARM_DESC(bcm43602_shm_5d6,
+		 "BCM43602 OFDM TX core cell (SHARED 0x05d6) core mask, written after every TX core table write, 2 = core 1, 7 = cores 0 to 2; must be inside the wired cores; 0 = off (computed, default)");
+
+/* The word-0 value for every rate block; 0 leaves the header as computed. */
+u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev)
+{
+	int v = b43_modparam_bcm43602_txant;
+
+	if (dev->dev->core_rev != 49 || v <= 0)
+		return 0;
+	return (u16)v;
+}
+
+/* The OFDM cell, logged when the read-back changes. */
+static void b43_phy_ac_bcm43602_shm_5d6(struct b43_wldev *dev)
+{
+	static u32 logged = U32_MAX;
+	struct b43_phy_ac *ac = dev->phy.ac;
+	int param = b43_modparam_bcm43602_shm_5d6;
+	u16 cell = B43_SHM_SH_TXCORE_AC + 2 * B43_PHY_AC_TXCORE_OFDM;
+	u32 v;
+	u16 back;
+
+	if (dev->dev->core_rev != 49 || param <= 0)
+		return;
+	v = (u32)param;
+	if (v & ~(u32)ac->coremask) {
+		if (logged != v << 16) {
+			logged = v << 16;
+			wiphy_info(dev->wl->hw->wiphy,
+				   "BCM43602 shm_5d6 0x%x not written: outside coremask 0x%x\n",
+				   v, (unsigned int)ac->coremask);
+		}
+		return;
+	}
+	ac->txcore[B43_PHY_AC_TXCORE_OFDM] = (u16)v;
+	b43_shm_write16(dev, B43_SHM_SHARED, cell, (u16)v);
+	back = b43_shm_read16(dev, B43_SHM_SHARED, cell);
+	/* Not b43info: it is rate limited and drops lines in a busy log. */
+	if (logged != back) {
+		logged = back;
+		wiphy_info(dev->wl->hw->wiphy,
+			   "BCM43602 shm_5d6 0x%x written to SHARED 0x%04x, read back 0x%04x\n",
+			   v, cell, back);
+	}
+}
+
+void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+	u32 v = b43_modparam_bcm43602_txpwr_idx;
+	u32 back = 0;
+	unsigned int c;
+
+	if (!v || dev->dev->core_rev != 49 || (v & ~0x00ffffffU))
+		return;
+	for_each_set_bit(c, &ac->coremask, ac->num_cores)
+		b43_phy_maskset(dev, 0x0643 + c * 0x0200, (u16)~0x00ff,
+				(u16)((v >> (8 * c)) & 0xff));
+	for_each_set_bit(c, &ac->coremask, ac->num_cores)
+		back |= (u32)(b43_phy_read(dev, 0x0643 + c * 0x0200) & 0xff)
+			<< (8 * c);
+	/* Not b43info: it is rate limited and dropped this line in a busy log. */
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#2) txpwr_idx 0x%06x, read back 0x%06x\n", v, back);
+}
+
+/*
+ * Issue #2 diagnostics, both off by default, both core rev 49 only.
+ *
+ * bcm43602_txpwr_field = N > 0: the TX power offset field of PHY control
+ * word 1 (B43_TXH_AC_PHY1_TXPWR_OFFSET, bits 8:3, half-dB steps under the
+ * target, 0 to 63) takes N in every HT and VHT rate block, in place of the
+ * value computed from the SROM rate offsets (rate_po_vht). Values above 63
+ * are clamped to 63. Legacy rate blocks keep their field. The reference
+ * driver sends its data frames with field 16. 0 = computed (default).
+ *
+ * bcm43602_loopmon_s = N > 0: every N seconds while the station is
+ * associated, one line per wired core with the TX power control registers
+ * 0x?643, 0x?644, 0x?645 bits 9:0 (idle TSSI), 0x?646 bits 7:0 (target),
+ * 0x?649 and 0x?64a bits 6:0 (index), from the periodic work, which holds
+ * wl->mutex and may sleep. Before the core lines, one line with the common
+ * registers 0x0070, 0x0071, 0x0072. Even ticks read the cores in order
+ * 0, 1, 2 and odd ticks 2, 1, 0; every line names the order. 0 = off
+ * (default).
+ */
+static int b43_modparam_bcm43602_txpwr_field;
+module_param_named(bcm43602_txpwr_field, b43_modparam_bcm43602_txpwr_field,
+		   int, 0444);
+MODULE_PARM_DESC(bcm43602_txpwr_field,
+		 "BCM43602 (#2) diagnostic: TX power offset field (half dB, 1 to 63) of every HT/VHT rate block; 0 = computed (default)");
+
+static int b43_modparam_bcm43602_loopmon_s;
+module_param_named(bcm43602_loopmon_s, b43_modparam_bcm43602_loopmon_s,
+		   int, 0444);
+MODULE_PARM_DESC(bcm43602_loopmon_s,
+		 "BCM43602 (#2) diagnostic: log the TX power loop registers of every core every N seconds while associated; 0 = off (default)");
+
+/*
+ * Issue #2 grid (read point x header power), both off by default, both
+ * core rev 49 only.
+ *
+ * bcm43602_txhdr_pwr_ref = 1: every HT and VHT rate block takes TX power
+ * field 16, the reference driver's value (grid 6). bcm43602_txpwr_field > 0
+ * wins over it. 0 = computed (default).
+ *
+ * bcm43602_649_read_point = 1: also read 0x?649 of every core right after
+ * a TX status is processed, and log one line per second with the last
+ * values and how many of the reads that second had bit 15 set. 0 = only
+ * the timer read of bcm43602_loopmon_s (default).
+ */
+static int b43_modparam_bcm43602_txhdr_pwr_ref;
+module_param_named(bcm43602_txhdr_pwr_ref,
+		   b43_modparam_bcm43602_txhdr_pwr_ref, int, 0444);
+MODULE_PARM_DESC(bcm43602_txhdr_pwr_ref,
+		 "BCM43602 (#2) diagnostic: 1 = TX power field 16 (reference) in every HT/VHT rate block; 0 = computed (default)");
+
+static int b43_modparam_bcm43602_649_read_point;
+module_param_named(bcm43602_649_read_point,
+		   b43_modparam_bcm43602_649_read_point, int, 0444);
+MODULE_PARM_DESC(bcm43602_649_read_point,
+		 "BCM43602 (#2) diagnostic: 1 = also read PHY 0x?649 after each TX status, one log line per second; 0 = timer only (default)");
+
+/* The field value (not shifted) for HT/VHT rate blocks; 0 when off. */
+u16 b43_phy_ac_bcm43602_txpwr_field(struct b43_wldev *dev)
+{
+	return b43_phy_ac_bcm43602_txpwr_field_pick(dev->dev->core_rev,
+			b43_modparam_bcm43602_txpwr_field,
+			b43_modparam_bcm43602_txhdr_pwr_ref);
+}
+
+/* After a TX status is processed (bcm43602_649_read_point = 1). */
+void b43_phy_ac_bcm43602_txs_649(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac;
+	unsigned int c, cores;
+	bool bit15 = false;
+
+	if (dev->dev->core_rev != 49 ||
+	    b43_modparam_bcm43602_649_read_point != 1)
+		return;
+	ac = dev->phy.ac;
+	cores = min_t(unsigned int, ac->num_cores,
+		      ARRAY_SIZE(ac->bcm43602_txs_649));
+	for (c = 0; c < cores; c++) {
+		if (!test_bit(c, &ac->coremask))
+			continue;
+		ac->bcm43602_txs_649[c] = b43_phy_read(dev, 0x0649 + c * 0x0200);
+		if (ac->bcm43602_txs_649[c] & 0x8000)
+			bit15 = true;
+	}
+	ac->bcm43602_txs_649_reads++;
+	if (bit15)
+		ac->bcm43602_txs_649_bit15++;
+	if (time_before(jiffies, ac->bcm43602_txs_649_next))
+		return;
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#2) 649 at=txs core0=0x%04x core1=0x%04x core2=0x%04x bit15_count=%u of %u\n",
+		   ac->bcm43602_txs_649[0], ac->bcm43602_txs_649[1],
+		   ac->bcm43602_txs_649[2], ac->bcm43602_txs_649_bit15,
+		   ac->bcm43602_txs_649_reads);
+	ac->bcm43602_txs_649_next = jiffies + HZ;
+	ac->bcm43602_txs_649_reads = 0;
+	ac->bcm43602_txs_649_bit15 = 0;
+}
+
+/* At association: log the next long HT/VHT frame and restart the monitor. */
+void b43_phy_ac_bcm43602_assoc(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+
+	if (dev->dev->core_rev != 49)
+		return;
+	clear_bit(0, &ac->bcm43602_field_logged);
+	ac->bcm43602_loopmon_next = jiffies;
+	ac->bcm43602_loopmon_tick = 0;
+	ac->bcm43602_txs_649_next = jiffies;
+	ac->bcm43602_txs_649_reads = 0;
+	ac->bcm43602_txs_649_bit15 = 0;
+}
+
+/* Called on every periodic work tick while associated. */
+void b43_phy_ac_bcm43602_loopmon(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+	int s = b43_modparam_bcm43602_loopmon_s;
+	char order[B43_PHY_AC_MAX_CORES + 1];
+	unsigned int i, cores, n = 0;
+	u16 r070, r071, r072;
+	bool odd;
+
+	if (dev->dev->core_rev != 49 || s <= 0 ||
+	    time_before(jiffies, ac->bcm43602_loopmon_next))
+		return;
+	ac->bcm43602_loopmon_next = jiffies + (unsigned long)s * HZ;
+	/*
+	 * #2: 0x?649/0x?64a may be one shared register read three times. The
+	 * core order alternates per tick (even 0,1,2, odd 2,1,0), so a value
+	 * that follows the read time and not the core shows up as a swap.
+	 */
+	odd = ac->bcm43602_loopmon_tick++ & 1;
+	cores = min_t(unsigned int, ac->num_cores, B43_PHY_AC_MAX_CORES);
+	for (i = 0; i < cores; i++) {
+		unsigned int c = odd ? cores - 1 - i : i;
+
+		if (test_bit(c, &ac->coremask))
+			order[n++] = '0' + c;
+	}
+	order[n] = '\0';
+	r070 = b43_phy_read(dev, 0x0070);
+	r071 = b43_phy_read(dev, 0x0071);
+	r072 = b43_phy_read(dev, 0x0072);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "b43-phy-ac: loopmon ch %u common: 070 0x%04x 071 0x%04x 072 0x%04x order %s\n",
+		   ac->cal_channel, r070, r071, r072, order);
+	for (i = 0; i < n; i++) {
+		unsigned int core = order[i] - '0';
+		u16 base = core * 0x0200;
+		u16 r643 = b43_phy_read(dev, 0x0643 + base);
+		u16 r644 = b43_phy_read(dev, 0x0644 + base);
+		u16 r645 = b43_phy_read(dev, 0x0645 + base);
+		u16 r646 = b43_phy_read(dev, 0x0646 + base);
+		u16 r649 = b43_phy_read(dev, 0x0649 + base);
+		u16 r64a = b43_phy_read(dev, 0x064a + base);
+
+		wiphy_info(dev->wl->hw->wiphy,
+			   "b43-phy-ac: loopmon ch %u core %u: 643 0x%04x 644 0x%04x 645 0x%04x (0x%03x) 646 0x%04x (0x%02x) 649 0x%04x 64a 0x%04x (0x%02x) order %s\n",
+			   ac->cal_channel, core, r643, r644, r645,
+			   r645 & 0x03ff, r646, r646 & 0x00ff, r649, r64a,
+			   r64a & 0x007f, order);
+	}
+}
+
+/*
  * The cells up to two streams are written; three streams take coremask,
  * which every capture of a three-chain board has at 0x05dc and b43 does not
  * write. CCK goes out on one chain on 2.4 GHz: the MacBookAir6,1's wl
@@ -1829,6 +2126,7 @@ static void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
 	u16 *txcore = dev->phy.ac->txcore;
 	u16 mask = dev->phy.ac->thermal_throttled ?
 		    b43_phy_ac_throttle_chain(dev) : dev->phy.ac->coremask;
+	u16 force = b43_phy_ac_bcm43602_tx_cores(dev);
 	u16 pair[2];
 	unsigned int i;
 
@@ -1840,10 +2138,18 @@ static void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
 	txcore[B43_PHY_AC_TXCORE_NSTS1] = pair[1];
 	txcore[B43_PHY_AC_TXCORE_NSTS1 + 1] =
 		hweight8((u8)pair[1]) > 1 ? pair[1] : mask;
-	txcore[B43_PHY_AC_TXCORE_NSTS1 + 2] = mask;
-	for (i = 0; i <= B43_PHY_AC_TXCORE_NSTS1 + 1; i++)
+	txcore[B43_PHY_AC_TXCORE_NSTS1 + 2] = force ? : mask;
+	for (i = 0; i <= B43_PHY_AC_TXCORE_NSTS1 + 1; i++) {
+		if (force)
+			txcore[i] = txcore[i] & force ? : force;
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_TXCORE_AC + 2 * i,
 				txcore[i]);
+	}
+	b43_phy_ac_bcm43602_shm_5d6(dev);
+	if (dev->dev->core_rev == 49)
+		b43dbg(dev->wl,
+		       "BCM43602 (#1548) TX core cells %04x %04x %04x %04x %04x\n",
+		       txcore[0], txcore[1], txcore[2], txcore[3], txcore[4]);
 }
 
 /*
@@ -11737,6 +12043,9 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 	B43_AC_BLOCK(dev, "done");
 	dev->phy.ac->txpwr_adjust_due = true;
 	dev->phy.ac->tuned = true;
+	/* BCM43602 (#1548): a channel set after association writes it again. */
+	if (dev->wl->vif && dev->wl->vif->cfg.assoc)
+		b43_phy_ac_bcm43602_txpwr_idx(dev);
 	return 0;
 }
 
