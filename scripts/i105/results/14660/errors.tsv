@@ -1,0 +1,6 @@
+source_id	stage	message
+-	tools	missing: unzip
+-	tools	missing: binwalk
+merlin_ac88u	unpack	failed: RT-AC88U_386.14_2.trx.x/sqfs/rom/etc/adsl1/adsl_phy.bin
+merlin_ac5300	unpack	failed: RT-AC5300_386.14_2.trx.x/sqfs/rom/etc/adsl1/adsl_phy.bin
+merlin_ac3100	unpack	failed: RT-AC3100_386.14_2.trx.x/sqfs/rom/etc/adsl1/adsl_phy.bin
