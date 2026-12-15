@@ -18,6 +18,7 @@
 
 */
 
+#include <linux/bitfield.h>
 #include <linux/skbuff.h>
 #include <linux/workqueue.h>
 
@@ -108,6 +109,12 @@ static void b43_mbss_beacons(struct b43_wldev *dev)
 		vif = wl->mbss_vif[i];
 		if (!vif || !vif->bss_conf.enable_beacon)
 			continue;
+		/* A channel switch whose countdown has run out: switch. */
+		if (IS_ENABLED(CONFIG_B43_NEXT_CSA) && vif->bss_conf.csa_active &&
+		    ieee80211_beacon_cntdwn_is_complete(vif, 0)) {
+			ieee80211_csa_finish(vif, 0);
+			continue;
+		}
 		skb = ieee80211_beacon_get(wl->hw, vif, 0);
 		if (!skb)
 			continue;
@@ -151,7 +158,7 @@ static void b43_write_template_common(struct b43_wldev *dev,
 	struct b43_ram_seq seq = { .next = U16_MAX }, *s = NULL;
 	struct b43_plcp_hdr4 plcp;
 
-	if (dev->phy.type == B43_PHYTYPE_AC) {
+	if (b43_ram_in_sequence(dev)) {
 		seq.swap = b43_read32(dev, B43_MMIO_MACCTL) & B43_MACCTL_BE;
 		s = &seq;
 	}
@@ -181,6 +188,14 @@ static void b43_write_beacon_phytxctl(struct b43_wldev *dev, u16 rate)
 	ctl &= ~B43_TXH_PHY_ANT;
 	ctl &= ~B43_TXH_PHY_ENC;
 	ctl |= b43_antenna_to_phyctl(dev, B43_ANTENNA_DEFAULT);
+	/*
+	 * LCN-PHY: the beacon goes on the TX chain mask, as wl 7.14 does on the
+	 * BCM4313 (brcmsmac's _brcms_c_stf_phytxchain_sel()).
+	 */
+	if (dev->phy.type == B43_PHYTYPE_LCN) {
+		ctl &= ~B43_TXH_PHY_ANT;
+		ctl |= FIELD_PREP(B43_TXH_PHY_ANT, dev->txchain);
+	}
 	if (b43_is_cck_rate(rate))
 		ctl |= B43_TXH_PHY_ENC_CCK;
 	else
@@ -482,11 +497,31 @@ void b43_beacon_set_interval(struct b43_wldev *dev, u16 beacon_int)
 	b43dbg(dev->wl, "Set beacon interval to %u\n", beacon_int);
 }
 
-/* An AP's TBTT: the further APs' beacons. */
+/*
+ * A channel switch on the hardware-beaconed AP. The hardware repeats the
+ * template it was given, so the CSA countdown mac80211 keeps in the beacon
+ * only moves when the template is fetched again: once per TBTT while the
+ * switch runs, and when the count is done mac80211 switches.
+ */
+static void b43_beacon_csa_tbtt(struct b43_wl *wl)
+{
+	struct ieee80211_vif *vif = wl->vif;
+
+	if (!IS_ENABLED(CONFIG_B43_NEXT_CSA) || !vif ||
+	    !vif->bss_conf.csa_active)
+		return;
+	if (ieee80211_beacon_cntdwn_is_complete(vif, 0))
+		ieee80211_csa_finish(vif, 0);
+	else
+		b43_beacon_update(wl);
+}
+
+/* An AP's TBTT: the channel switch countdown, the further APs' beacons. */
 bool b43_beacon_tbtt(struct b43_wldev *dev)
 {
 	if (!b43_is_mode(dev->wl, NL80211_IFTYPE_AP))
 		return false;
+	b43_beacon_csa_tbtt(dev->wl);
 	b43_mbss_beacons(dev);
 	return true;
 }

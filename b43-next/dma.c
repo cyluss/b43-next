@@ -1901,12 +1901,125 @@ epoch:
 }
 
 /*
+ * The station and TID of the MPDUs of one AC A-MPDU, for the BAR
+ * bookkeeping: looked up once per TX status, at its first A-MPDU MPDU, as
+ * all of them share both. bsta is NULL when the station is gone. Under the
+ * RCU read lock b43_dma_handle_txstatus() holds (wl->mutex, the interrupt
+ * thread); before b43_fill_txstatus_report(), while info->control.vif is
+ * still valid.
+ */
+struct b43_dma_ampdu_sta {
+	struct b43_sta *bsta;
+	struct ieee80211_vif *vif;
+	u8 ra[ETH_ALEN];
+	u8 tid;
+	u16 queue;
+	bool looked_up;
+};
+
+static void b43_dma_ampdu_sta(struct b43_dma_ampdu_sta *a,
+			      struct ieee80211_tx_info *info,
+			      struct sk_buff *skb)
+{
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
+	struct ieee80211_sta *sta;
+
+	if (a->looked_up)
+		return;
+	a->looked_up = true;
+	if (!info->control.vif || !ieee80211_is_data_qos(hdr->frame_control))
+		return;
+	sta = ieee80211_find_sta(info->control.vif, hdr->addr1);
+	if (!sta)
+		return;
+	a->tid = ieee80211_get_tid(hdr);
+	a->queue = skb_get_queue_mapping(skb);
+	a->vif = info->control.vif;
+	memcpy(a->ra, hdr->addr1, ETH_ALEN);
+	a->bsta = (struct b43_sta *)sta->drv_priv;
+}
+
+/*
  * An MPDU of an A-MPDU that its block ack did not cover: sent once more, its
  * Retry bit set, from the head of its queue, so that it goes out in the next
  * A-MPDU. Only a second miss is reported as lost (and followed by a BAR):
  * a lost MPDU is a lost TCP segment, and 256-QAM loses a few percent of
  * them (b43-next#53). Returns true when the frame was queued again.
  */
+static u16 b43_dma_skb_seq(struct sk_buff *skb)
+{
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
+
+	return IEEE80211_SEQ_TO_SN(le16_to_cpu(hdr->seq_ctrl));
+}
+
+/* An MPDU queued again: remembered until its second status. */
+static bool b43_ampdu_bar_pend_add(struct b43_ampdu_bar *b, u16 seq)
+{
+	if (b->npend >= B43_AMPDU_RESEND_MAX)
+		return false;
+	b->pend[b->npend++] = seq;
+	return true;
+}
+
+static void b43_ampdu_bar_pend_del(struct b43_ampdu_bar *b, u16 seq)
+{
+	unsigned int i;
+
+	for (i = 0; i < b->npend; i++)
+		if (b->pend[i] == seq) {
+			b->pend[i] = b->pend[--b->npend];
+			return;
+		}
+}
+
+/* An MPDU lost for good: the recipient's reorder buffer waits for it. */
+static void b43_ampdu_bar_lost(struct b43_ampdu_bar *b, u16 seq)
+{
+	u16 next = ieee80211_sn_inc(seq);
+
+	if (!b->owed) {
+		b->owed = true;
+		b->hole = seq;
+		b->target = next;
+		return;
+	}
+	if (ieee80211_sn_less(seq, b->hole))
+		b->hole = seq;
+	if (ieee80211_sn_less(b->target, next))
+		b->target = next;
+}
+
+/*
+ * Send the BAR that releases the lost MPDUs, at once: its start sequence is
+ * the target, or the lowest MPDU still queued again below it, so that the
+ * recipient never drops a resend as old. It goes out only when that start
+ * is past the hole; otherwise it waits for the pending resend's second
+ * status. b43-next#104 / #105: holding it back until no resend is pending
+ * kept it back for good under a steady load.
+ */
+static void b43_ampdu_bar_try(struct ieee80211_vif *vif, u8 *ra, u8 tid,
+			      struct b43_ampdu_bar *b)
+{
+	u16 ssn;
+	unsigned int i;
+
+	if (!b->owed || !vif)
+		return;
+	ssn = b->target;
+	for (i = 0; i < b->npend; i++)
+		if (ieee80211_sn_less(b->pend[i], ssn))
+			ssn = b->pend[i];
+	if (!ieee80211_sn_less(b->hole, ssn))
+		return;
+	/* The BAR carries a Starting Sequence Control field: SN << 4 */
+	ieee80211_send_bar(vif, ra, tid, IEEE80211_SN_TO_SEQ(ssn));
+	if (ssn == b->target)
+		b->owed = false;
+	else
+		b->hole = ssn;
+}
+
 static bool b43_dma_ampdu_resend(struct b43_wldev *dev, struct sk_buff *skb)
 {
 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
@@ -2289,6 +2402,17 @@ unsigned int b43_dma_tx_ampdu(struct b43_wldev *dev, u8 queue_prio,
 	return n;
 }
 
+static unsigned int dma_ampdu_max_preload(struct b43_wldev *dev,
+					  struct b43_dmaring *ring)
+{
+	unsigned int fifo = 256 * (dev->txfifo_blocks ?
+				   dev->txfifo_blocks[ring->index] :
+				   B43_AMPDU_TX_DEF_FIFO_BLOCKS);
+
+	return fifo > B43_AMPDU_TX_PRELOAD_RSVD ?
+	       fifo - B43_AMPDU_TX_PRELOAD_RSVD : 0;
+}
+
 /* An A-MPDU suppressed after TX FIFO underflows makes the later ones
  * preload more of the FIFO. */
 static void dma_ampdu_underflow(struct b43_wldev *dev,
@@ -2302,9 +2426,9 @@ static void dma_ampdu_underflow(struct b43_wldev *dev,
 	if (ring->txfunfl_new < B43_AMPDU_TX_UNDERFLOWS)
 		return;
 	ring->txfunfl_new = 0;
-	ring->ampdu_preload = min(ring->ampdu_preload +
-				  B43_AMPDU_TX_PRELOAD_STEP,
-				  B43_AMPDU_TX_MAX_PRELOAD);
+	ring->ampdu_preload = min_t(unsigned int, ring->ampdu_preload +
+				    B43_AMPDU_TX_PRELOAD_STEP,
+				    dma_ampdu_max_preload(dev, ring));
 }
 
 /*
@@ -2462,7 +2586,8 @@ static void dma_txstatus49_single(struct b43_wldev *dev,
 
 /* One frame's status. Returns its ring, NULL when it could not be matched. */
 static struct b43_dmaring *
-dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
+dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
+			struct b43_dma_ampdu_sta *a)
 {
 	const struct b43_dma_ops *ops;
 	struct b43_dmaring *ring;
@@ -2470,6 +2595,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 	static const struct b43_txstatus fake; /* filled with 0 */
 	const struct b43_txstatus *txstat;
 	struct b43_txstatus mpdu;
+	struct b43_ampdu_bar *bar;
+	u16 seq = 0;
 	int slot, firstused;
 	bool frame_succeed;
 	int skip;
@@ -2578,6 +2705,17 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 			 * sent (frame_count 0) and not acknowledged. An MPDU of
 			 * an A-MPDU is acknowledged by its block ack bit.
 			 */
+			bar = NULL;
+			if (info->flags & IEEE80211_TX_CTL_AMPDU) {
+				b43_dma_ampdu_sta(a, info, meta->skb);
+				if (a->bsta)
+					bar = &a->bsta->ampdu_bar[a->tid];
+				seq = b43_dma_skb_seq(meta->skb);
+			}
+			/* A frame queued again has its second status now. */
+			if (bar && ieee80211_has_retry(((struct ieee80211_hdr *)
+					meta->skb->data)->frame_control))
+				b43_ampdu_bar_pend_del(bar, seq);
 			if (unlikely(skip)) {
 				txstat = &fake;
 				if (dev->dev->core_rev == 49)	/* #16 */
@@ -2612,31 +2750,29 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 					 */
 					info->flags &= ~IEEE80211_TX_CTL_AMPDU;
 					txstat = status;
-				} else if (!mpdu.acked &&
+				} else if (!mpdu.acked && (!bar ||
+					   bar->npend < B43_AMPDU_RESEND_MAX) &&
 					   b43_dma_ampdu_resend(dev, meta->skb)) {
+					if (bar)
+						b43_ampdu_bar_pend_add(bar, seq);
 					meta->skb = B43_DMA_PTR_POISON;
 					goto slot_done;
 				} else {
-					if (!mpdu.acked)
+					if (!mpdu.acked) {
 						mpdu.mpdus_lost = ++status->mpdus_lost;
+						if (bar)
+							b43_ampdu_bar_lost(bar, seq);
+					}
 					txstat = &mpdu;
 				}
 			} else {
 				txstat = status;
 			}
+			if (bar)
+				b43_ampdu_bar_try(a->vif, a->ra, a->tid, bar);
 
 			frame_succeed = b43_fill_txstatus_report(dev, info,
 								 txstat);
-			/*
-			 * An MPDU the block ack did not cover is not sent
-			 * again. Past the A-MPDU's last MPDU, have mac80211
-			 * send one BAR when one was lost, as ampdu.c does past
-			 * its last dropped MPDU, or the recipient's reorder
-			 * buffer holds the later MPDUs until its timeout.
-			 */
-			if (txstat == &mpdu && status->mpdus_lost &&
-			    status->mpdu_index + 1 == status->mpdus)
-				info->flags |= IEEE80211_TX_STAT_AMPDU_NO_BACK;
 #ifdef CONFIG_B43_NEXT_DEBUG
 			if (frame_succeed)
 				ring->nr_succeed_tx_packets++;
@@ -2724,6 +2860,7 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 			     const struct b43_txstatus *status)
 {
 	struct b43_txstatus mpdu = *status;
+	struct b43_dma_ampdu_sta a = {};
 	struct b43_dmaring *ring;
 	bool ampdu49 = b43_bcm43602_ampdu_mpdu_count(dev);
 	u8 c0 = (status->cookie & B43_TXID49_COUNTER) >> 9;
@@ -2740,8 +2877,9 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 	}
 
 	mpdu.mpdus_lost = 0;
+	rcu_read_lock();
 	for (mpdu.mpdu_index = 0; ; mpdu.mpdu_index++) {
-		ring = dma_handle_txstatus_one(dev, &mpdu);
+		ring = dma_handle_txstatus_one(dev, &mpdu, &a);
 		/*
 		 * BCM43602 (#1542): one frame per status on core rev 49, unless
 		 * it sends A-MPDUs (#16).
@@ -2764,18 +2902,38 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 			break;
 		}
 	}
+	/*
+	 * A frame queued again can be freed without its second status (a key
+	 * gone in a rekey, a DMA error, a ring torn down), and its count would
+	 * then hold the TID's BAR back for the rest of the session. With the
+	 * ring and the AC's queue both empty nothing can be pending: start the
+	 * count over.
+	 */
+	if (a.bsta && a.bsta->ampdu_bar[a.tid].npend && ring &&
+	    !ring->used_slots && a.queue < B43_QOS_QUEUE_NUM &&
+	    skb_queue_empty(&dev->wl->tx_queue[a.queue])) {
+		a.bsta->ampdu_bar[a.tid].npend = 0;
+		b43_ampdu_bar_try(a.vif, a.ra, a.tid, &a.bsta->ampdu_bar[a.tid]);
+	}
+	rcu_read_unlock();
+}
+
+/* The buffers a frame of @len bytes takes, its RX header included */
+static int dma_rx_frame_slots(struct b43_dmaring *ring, u16 len)
+{
+	return DIV_ROUND_UP(ring->frameoffset + len, ring->rx_buffersize);
 }
 
 /*
- * The buffers a frame of @len bytes takes from @slot on, and whether the
- * device has handed all of them back: they must lie before @current_slot,
- * which the device has not filled yet. The header and its length are in the
- * first buffer, which the device can return while it still fills the others.
+ * Whether the device has handed back all the buffers of the frame of @len
+ * bytes that starts at @slot: they must lie before @current_slot, which the
+ * device has not filled yet. The header and its length are in the first
+ * buffer, which the device can return while it still fills the others.
  */
 static bool dma_rx_frame_complete(struct b43_dmaring *ring, int slot,
 				  int current_slot, u16 len)
 {
-	int need = DIV_ROUND_UP(ring->frameoffset + len, ring->rx_buffersize);
+	int need = dma_rx_frame_slots(ring, len);
 	int done = (current_slot - slot + ring->nr_slots) % ring->nr_slots;
 
 	return need <= done;
@@ -2793,16 +2951,19 @@ static void dma_rx_deliver(struct b43_dmaring *ring, struct sk_buff *skb)
 /*
  * A frame longer than one uncached slot: copied out of the slots it takes
  * into a new skb, each slot poisoned again for the device. *slot is left at
- * the last one.
+ * the last one. A frame that is not to be delivered (@keep false) only has
+ * its slots recycled.
  */
-static void dma_rx_uncached_multi(struct b43_dmaring *ring, int *slot, u16 len)
+static void dma_rx_uncached_multi(struct b43_dmaring *ring, int *slot, u16 len,
+				  bool keep)
 {
 	size_t left = ring->frameoffset + len;
-	struct sk_buff *skb;
+	struct sk_buff *skb = NULL;
 	size_t n;
 	u8 *buf;
 
-	skb = dev_alloc_skb(left);
+	if (keep)
+		skb = dev_alloc_skb(left);
 	for (;;) {
 		buf = b43_rx_slot_buf(ring, *slot);
 		n = min_t(size_t, left, ring->rx_buffersize);
@@ -2863,15 +3024,31 @@ static bool dma_rx_uncached(struct b43_dmaring *ring, int *slot,
 	}
 	if (unlikely(len + ring->frameoffset > ring->rx_buffersize)) {
 		/* Up to 2 bytes of padding precede the PLCP header. */
-		if (unlikely(len > 2 + B43_DMA_RX_MAX_FRAME_LEN)) {
+		bool keep = len <= 2 + B43_DMA_RX_MAX_FRAME_LEN;
+
+		/*
+		 * A frame too long to deliver still took all the slots its
+		 * length says: the ones after the first hold only frame data
+		 * and are recycled with it. A length the ring cannot hold
+		 * recycles the first slot alone.
+		 */
+		if (unlikely(!keep) &&
+		    dma_rx_frame_slots(ring, len) >= ring->nr_slots) {
 			b43dbg(ring->dev->wl,
-			       "DMA RX: Dropping %u-byte frame\n", len);
+			       "DMA RX: Dropping %u-byte frame longer than the ring\n",
+			       len);
 			b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_TOOLONG);
 			goto recycle;
 		}
 		if (!dma_rx_frame_complete(ring, *slot, current_slot, len))
 			return false;
-		dma_rx_uncached_multi(ring, slot, len);
+		if (unlikely(!keep)) {
+			b43dbg(ring->dev->wl,
+			       "DMA RX: Dropping %u-byte giant (%d buffers)\n",
+			       len, dma_rx_frame_slots(ring, len));
+			b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_TOOLONG);
+		}
+		dma_rx_uncached_multi(ring, slot, len, keep);
 		return true;
 	}
 
@@ -2892,18 +3069,23 @@ recycle:
 	return true;
 }
 
-/* A frame longer than one buffer continues in the following ones, which
+/*
+ * A frame longer than one buffer continues in the following ones, which
  * hold only frame data. Copy it into a new skb and recycle the buffers,
- * leaving *slot at the last one. */
-static void dma_rx_multi(struct b43_dmaring *ring, int *slot, u16 len)
+ * leaving *slot at the last one. A frame that is not to be delivered
+ * (@keep false) only has its buffers recycled.
+ */
+static void dma_rx_multi(struct b43_dmaring *ring, int *slot, u16 len,
+			 bool keep)
 {
 	const struct b43_dma_ops *ops = ring->ops;
 	struct b43_dmadesc_meta *meta;
-	struct sk_buff *skb;
+	struct sk_buff *skb = NULL;
 	size_t left = ring->frameoffset + len;
 	size_t n;
 
-	skb = __dev_alloc_skb(left, GFP_ATOMIC);
+	if (keep)
+		skb = __dev_alloc_skb(left, GFP_ATOMIC);
 	for (;;) {
 		ops->idx2desc(ring, *slot, &meta);
 		n = min_t(size_t, left, ring->rx_buffersize);
@@ -2993,17 +3175,31 @@ static bool dma_rx(struct b43_dmaring *ring, int *slot, int current_slot)
 	}
 	if (unlikely(len + ring->frameoffset > ring->rx_buffersize)) {
 		/* Up to 2 bytes of padding precede the PLCP header. */
-		if (likely(len <= 2 + B43_DMA_RX_MAX_FRAME_LEN)) {
-			if (!dma_rx_frame_complete(ring, *slot, current_slot,
-						   len))
-				return false;
-			dma_rx_multi(ring, slot, len);
-			return true;
+		bool keep = len <= 2 + B43_DMA_RX_MAX_FRAME_LEN;
+
+		/*
+		 * As in dma_rx_uncached(): a frame too long to deliver still
+		 * took all the buffers its length says.
+		 */
+		if (unlikely(!keep) &&
+		    dma_rx_frame_slots(ring, len) >= ring->nr_slots) {
+			b43dbg(ring->dev->wl,
+			       "DMA RX: Dropping %u-byte frame longer than the ring\n",
+			       len);
+			b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_TOOLONG);
+			dmaaddr = meta->dmaaddr;
+			goto drop_recycle_buffer;
 		}
-		b43dbg(ring->dev->wl, "DMA RX: Dropping %u-byte frame\n", len);
-		b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_TOOLONG);
-		dmaaddr = meta->dmaaddr;
-		goto drop_recycle_buffer;
+		if (!dma_rx_frame_complete(ring, *slot, current_slot, len))
+			return false;
+		if (unlikely(!keep)) {
+			b43dbg(ring->dev->wl,
+			       "DMA RX: Dropping %u-byte giant (%d buffers)\n",
+			       len, dma_rx_frame_slots(ring, len));
+			b43_rxdiag49_drop(ring->dev, B43_RXD49_DMA_TOOLONG);
+		}
+		dma_rx_multi(ring, slot, len, keep);
+		return true;
 	}
 
 	dmaaddr = meta->dmaaddr;

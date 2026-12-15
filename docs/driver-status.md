@@ -4,14 +4,15 @@ What each PHY family does in this tree, and how the two that b43 does not
 have, the AC-PHY and the LCN40-PHY, are put together. What is open is in
 [`retrace-todo.md`](retrace-todo.md) for the AC-PHY,
 [`n-retrace-todo.md`](n-retrace-todo.md) and
-[`ht-retrace-todo.md`](ht-retrace-todo.md) for the N-PHY and the HT-PHY; the
+[`ht-retrace-todo.md`](ht-retrace-todo.md) for the N-PHY and the HT-PHY,
+[`lcn-retrace-todo.md`](lcn-retrace-todo.md) for the LCN-PHY; the
 AC-PHY's measurements are in [`ac-phy.md`](ac-phy.md), the others' in the
 READMEs of their suites under `test/`.
 
 ## PHY families
 
 `B43_NEXT_PHYS` chooses the families built (top-level README, "Building");
-the default is all of them but the LCN-PHY. A core whose family is not built
+the default is all of them. A core whose family is not built
 is refused at the probe as an unsupported PHY.
 
 | family | bus | what b43-next takes | status |
@@ -20,7 +21,7 @@ is refused at the probe as an unsupported PHY.
 | LP | SSB | rev 2 or lower, radio 2062 or 2063 | b43's |
 | N | SSB, BCMA | below rev 19, radio 2055, 2056, or 2057 rev 8, 9, 14 | b43's, retraced against wl on the BCM43217 |
 | HT | BCMA | rev 1 or lower, radio 2059 | b43's, retraced against wl on the BCM4331 |
-| LCN | BCMA | rev 1 or lower, radio 2064 | not built by default: its init is far from wl's ([`test/phy_lcn`](../test/phy_lcn/README.md)) |
+| LCN | BCMA | rev 1 or lower, radio 2064 | b43's, retraced against wl on the BCM4313 ([`test/phy_lcn`](../test/phy_lcn/README.md)) |
 | LCN40 | BCMA | rev 3, radio 2065 rev 0: the BCM43142 | partial, see [below](#the-lcn40-phy) |
 | AC | BCMA | rev 1 or lower, radio 2069 | BCM4352 and BCM4360 only, see [below](#the-ac-phy) |
 
@@ -34,9 +35,10 @@ traffic on the HP 2230. The scores are in
 
 - Init, channel switch, watchdog and down as wl's on that board, op for op,
   and its calibrations: RC, temperature and TSSI senses, TX I/Q-LO, PAPD.
-- On hardware, RX at 20 MHz works. TX, and 40 MHz either way, are to be
-  tested: at 40 MHz the init matches wl's bus only up to the driver's and
-  the locale's differences.
+- On hardware, at 20 MHz, TX and RX work, HT with A-MPDUs included: as an
+  AP with a phone, about 45 Mbit/s of TCP either way. 40 MHz is to be
+  tested: there the init matches wl's bus only up to the driver's and the
+  locale's differences.
 - 2.4 GHz only: `op_switch_channel()` returns `-EINVAL` on another band.
 - The board: `op_allocate()` refuses a SPROM other than rev 9 or 10
   (`-ENODEV`) and warns on the values b43 does not follow (`aa2g` other than
@@ -45,8 +47,11 @@ traffic on the HP 2230. The scores are in
 - TX power: wl's target, 36 qdBm, within what the PA's curve reaches, and
   the LCN-PHY's per-rate offsets from the SROM's rev 9 rates, under Linux's
   regulatory limits rather than wl's locale.
-- No TX A-MPDUs: `b43_ampdu_tx_host()` is false on it, so the TX block ack
-  sessions are refused; RX ones are accepted.
+- TX A-MPDUs built by b43, as on the LCN-PHY, in the BE FIFO the two share,
+  and TX A-MSDUs built by mac80211 on its fast transmit path, as on the
+  BCM43227.
+- RX A-MSDUs joined from the microcode's pieces as the LCN-PHY's, up to the
+  3839 bytes it announces.
 - No Bluetooth coexistence.
 
 ### Entry points

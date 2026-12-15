@@ -55,6 +55,7 @@
 #define B43_MMIO_PS_STATUS		0x140
 #define B43_MMIO_PMQ_ADDR_LO		0x144
 #define B43_MMIO_PMQ_ADDR_HI		0x148
+#define B43_MMIO_PSM_DEBUG		0x154	/* brcmsmac's psmdebug */
 #define B43_MMIO_RADIO_HWENABLED_HI	0x158
 #define B43_MMIO_MAC_HW_CAP		0x15C	/* MAC capabilities (corerev >= 13) */
 #define B43_MMIO_SHM_CONTROL		0x160
@@ -250,6 +251,8 @@
 #define B43_BFH2_IPALVLSHIFT_3P3	0x0002
 #define B43_BFH2_INTERNDET_TXIQCAL	0x0004
 #define B43_BFH2_XTALBUFOUTEN		0x0008
+#define B43_BFH2_4313_RSP_ANT1		0x0080	/* BCM4313: ACK/CTS on antenna 1 */
+#define B43_BFH2_BTC3WIREONLY		0x0200	/* BT coexistence on 3 wires only */
 
 /* GPIO register offset, in both ChipCommon and PCI core. */
 #define B43_GPIO_CONTROL		0x6c
@@ -455,6 +458,13 @@ enum {
 #define B43_HF_ANTSELMODE	0x000200000000ULL /* Antenna selection mode (rev >= 13 only) */
 #define B43_HF_MLADVW		0x001000000000ULL /* N PHY ML ADV workaround (rev >= 13 only) */
 #define B43_HF_PR45960W		0x080000000000ULL /* PR 45960 workaround (rev >= 13 only) */
+/* The BCM4313's BT coexistence with the 832 microcode */
+#define B43_HF_4313_BTC3WIREONLY	0x000002000000ULL /* HOSTF2 0x0200 */
+#define B43_HF_4313_BTC			0x010000000000ULL /* HOSTF3 0x0100 */
+#define B43_HF_4313_BTC3WIRE		0x200000000000ULL /* HOSTF3 0x2000 */
+/* HOSTF4 and HOSTF5, through b43_mhf_maskset() */
+#define B43_MHF4_EXTPA_ENABLE	0x4000	/* BCM4313's external PA */
+#define B43_MHF5_4313_GPIOCTRL	0x0001	/* BCM4313's BT switch GPIOs */
 
 /* Firmware capabilities field in SHM (Opensource firmware only) */
 #define B43_FWCAPA_HWCRYPTO	0x0001
@@ -848,8 +858,27 @@ struct b43_stats {
  * Per station, in ieee80211_sta::drv_priv: the window of each TID's block
  * ack session on TX, 0 without one.
  */
+/*
+ * An AC A-MPDU TID's resends and BAR (dma.c). pend[] holds the sequence
+ * numbers of the MPDUs queued again whose second status has not come yet;
+ * owed says an MPDU was lost for good: the BAR must release the recipient's
+ * reorder buffer up to target (the highest such MPDU + 1), but never past
+ * an MPDU still pending, or the recipient drops that one as old. hole is the
+ * lowest sequence number the BAR has not released yet.
+ */
+#define B43_AMPDU_RESEND_MAX	32
+struct b43_ampdu_bar {
+	u16 pend[B43_AMPDU_RESEND_MAX];
+	u8 npend;
+	bool owed;
+	u16 hole;
+	u16 target;
+};
+
 struct b43_sta {
 	u8 ampdu_win[IEEE80211_NUM_TIDS];
+	/* AC A-MPDUs (dma.c): the BAR bookkeeping, per TID */
+	struct b43_ampdu_bar ampdu_bar[IEEE80211_NUM_TIDS];
 	/* Beamforming slot of the station plus one, 0 for none. */
 	u8 txbf_slot;
 	/* The A-MPDUs b43 builds, ampdu.c. */
@@ -987,6 +1016,8 @@ struct b43_rxdiag49 {
 	unsigned long plcp_flagged;	/* passed up with RX_FLAG_FAILED_PLCP_CRC */
 	unsigned long to_mac80211;	/* queued for ieee80211_rx_list() */
 	unsigned long legacy_rate_guess; /* legacy frames given the lowest rate (#1540) */
+	/* #35: HT/VHT frames with all-zero SIG, and those given a kept SIG */
+	unsigned long rx_ac_sig_zero, rx_ac_sig_reused;
 	/* #1542: data and EAPOL frames, RX given to mac80211 and TX status */
 	unsigned long rx_data, rx_eapol;
 	/* #1542: unicast frames to our address, and those with the retry bit */
@@ -1186,6 +1217,9 @@ struct b43_wldev {
 	bool qos_enabled;		/* TRUE, if QoS is used. */
 	bool hwcrypto_enabled;		/* TRUE, if HW crypto acceleration is enabled. */
 	bool use_pio;			/* TRUE if next init should use PIO */
+	/* TX FIFO sizes in 256-byte blocks, BK/BE/VI/VO/BCMC/ATIM, as
+	 * b43_txfifo_init_ht() set them; NULL where it did not. */
+	const u8 *txfifo_blocks;
 	/* HT TX and RX core masks; on an N-PHY core, core init applies them. */
 	u8 txchain;
 	u8 rxchain;
@@ -1197,6 +1231,11 @@ struct b43_wldev {
 	u16 rx_ht_channel;
 	u8 rx_ht_plcp[6];
 	bool rx_ht_valid;
+	/* The last HT or VHT SIG of the AC microcode (#35), wl->mutex. */
+	u8 rx_ac_sig[6];
+	u16 rx_ac_sig_ftype;
+	u16 rx_ac_sig_channel;
+	bool rx_ac_sig_valid;
 	/* Acked A-MPDU TX status awaiting its Block Ack bitmap package. */
 	u32 ampdu_txstat[2];
 	bool ampdu_txstat_pending;
@@ -1293,8 +1332,7 @@ struct b43_wldev {
 	unsigned int rx_count;
 #endif
 	/*
-	 * Shadow of the five HOSTFn shared-memory words (b43_mhf_maskset()),
-	 * the AC-PHY's: b43_hf_read() and b43_hf_write() go to the cells.
+	 * Shadow of the five HOSTFn shared-memory words (b43_mhf_maskset()).
 	 *
 	 * The stock driver keeps the same shadow and writes the cell only when
 	 * the word changes, with the clock up and on the current band, so an
@@ -1314,8 +1352,8 @@ struct b43_wldev {
 	bool mhf_hold;
 	/*
 	 * The rate table's direct maps, OFDM and CCK, as wl reads them once at
-	 * the up (b43_rate_dirmap_read()): the AC-PHY's basic rate map takes
-	 * its pointers from here.
+	 * the up (b43_rate_dirmap_read()): the basic rate map takes its
+	 * pointers from here.
 	 */
 	u16 dirmap_ofdm[16];
 	u16 dirmap_cck[16];
@@ -1340,6 +1378,7 @@ struct b43_wldev {
 	 * frame is judged as a single frame (b43_txstatus_ampdu_single()).
 	 */
 	bool bcm43602_tx_ampdu_single_ack;
+	bool dirmap_read;
 };
 
 /* Data structure for the WLAN parts (802.11 cores) of the b43 chip. */
@@ -1487,11 +1526,22 @@ static inline struct b43_wldev *dev_to_b43_wldev(struct device *dev)
 }
 
 /* A pre-AC core b43 runs with HT: an N-PHY one of b43_nphy_ht_cores[], an
- * HT-PHY or an LCN40-PHY. */
+ * HT-PHY, an LCN-PHY or an LCN40-PHY. */
 static inline bool b43_ht_core(struct b43_wldev *dev)
 {
 	return dev->phy.nphy_ht || dev->phy.type == B43_PHYTYPE_HT ||
+	       dev->phy.type == B43_PHYTYPE_LCN ||
 	       dev->phy.type == B43_PHYTYPE_LCN40;
+}
+
+/*
+ * Whether the antenna field of PHY TX control word 0 holds the mask of TX
+ * cores: on the pre-AC cores with HT but the LCN-PHY, whose wl writes an
+ * antenna there (brcmsmac's _brcms_c_stf_phy_txant_upd()).
+ */
+static inline bool b43_phyctl_coremask(struct b43_wldev *dev)
+{
+	return b43_ht_core(dev) && dev->phy.type != B43_PHYTYPE_LCN;
 }
 
 /* HT on a pre-AC core, as b43_setup_bands() declared it to mac80211. */

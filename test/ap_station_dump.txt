@@ -1,0 +1,24 @@
+Station 02:00:00:00:00:09 (on wlan1)
+	inactive time:	900 ms
+	rx packets:	5
+	tx packets:	7
+	tx retries:	0
+	tx failed:	0
+	signal:  	-70 dBm
+	tx bitrate:	6.0 MBit/s
+	rx bitrate:	6.0 MBit/s
+Station 02:00:00:00:00:01 (on wlan1)
+	inactive time:	10 ms
+	rx bytes:	123456
+	rx packets:	1200
+	tx bytes:	654321
+	tx packets:	3000
+	tx retries:	150
+	tx failed:	2
+	rx drop misc:	4
+	signal:  	-45 [-47, -48] dBm
+	signal avg:	-46 [-48, -49] dBm
+	tx bitrate:	433.3 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 1
+	rx bitrate:	390.0 MBit/s VHT-MCS 8 80MHz short GI VHT-NSS 1
+	expected throughput:	300.5Mbps
+	authorized:	yes

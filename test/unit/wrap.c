@@ -1414,6 +1414,23 @@ void __wrap_b43_mac_suspend(struct b43_wldev *dev)
 		b43_test_emit_mctrl(~B43_MACCTL_ENABLED, 0);
 }
 
+unsigned int b43_test_fail_suspend_at;
+unsigned int b43_test_restarts;
+
+void b43_controller_restart(struct b43_wldev *dev, const char *reason)
+{
+	b43_test_restarts++;
+}
+
+
+bool __wrap_b43_mac_try_suspend(struct b43_wldev *dev)
+{
+	if (b43_test_fail_suspend_at && !--b43_test_fail_suspend_at)
+		return false;
+	__wrap_b43_mac_suspend(dev);
+	return true;
+}
+
 void __wrap_b43_mac_suspend_enable(struct b43_wldev *dev) { (void)dev; }
 void __wrap_b43_mac_phy_clock_set(struct b43_wldev *dev, bool on)
 { (void)dev; (void)on; }
@@ -1532,6 +1549,7 @@ void b43_rate_dirmap_read(struct b43_wldev *dev)
 	for (i = 0; i < 16; i++)
 		dev->dirmap_cck[i] = b43_shm_read16(dev, B43_SHM_SHARED,
 						    B43_SHM_SH_CCKDIRECT + 2 * i);
+	dev->dirmap_read = true;
 }
 
 /* ============ template RAM (TPL) ============
@@ -1762,8 +1780,9 @@ void bcmn_cc_mask32(struct bcmn_drv_cc *cc, u16 offset, u32 mask)
 }
 
 /*
- * Chipcommon reads and writes of the BCM43602 OTP reader. No profile has
- * chip 0xaa52, so no capture holds them: not traced, and reads return 0.
+ * Chipcommon reads and writes of the BCM43602 OTP reader. The bcm43602
+ * profile has chip 0xaa52, but no capture of this suite holds its OTP reads:
+ * not traced, and reads return 0.
  */
 u32 bcmn_cc_read32(struct bcmn_drv_cc *cc, u16 offset)
 {

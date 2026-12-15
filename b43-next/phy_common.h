@@ -34,8 +34,12 @@ struct b43_cal_entry;
 #define B43_PHYVER_TYPE			0x0F00
 #define B43_PHYVER_VERSION		0x00FF
 
-/* PHY writes need to be flushed if we reach limit, unless each address
- * write is read back (b43_flush_writes()). */
+/*
+ * PHY and radio writes on a PCI host are flushed before the one past the
+ * limit, unless each address write is read back (b43_flush_writes()): a PHY
+ * write by reading PHY_VER, a radio write by reading MACCTL. As wl, every
+ * read and read-modify-write leaves the count at 1.
+ */
 #define B43_MAX_WRITES_IN_ROW		24
 
 /**
@@ -80,10 +84,12 @@ enum b43_txpwr_result {
 /**
  * struct b43_phy_operations - Function pointers for PHY ops.
  *
- * @allocate:		Allocate and initialise the PHY data structures.
+ * @allocate:		Allocate and initialise the PHY data structures,
+ * 			with devm, so they are freed when the device unbinds.
  * 			Must not be NULL.
- * @free:		Destroy and free the PHY data structures.
- * 			Must not be NULL.
+ * @free:		Undo the PHY's state outside its data structures,
+ * 			such as the chipcontrol bits set at init.
+ * 			Can be NULL, if not required.
  *
  * @prepare_structs:	Prepare the PHY data structures.
  * 			The data structures allocated in @allocate are
