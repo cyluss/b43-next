@@ -249,6 +249,37 @@ def redact_streams(*, lines, needles):
     return out, len(rows)
 
 
+# Any SSID (neighbour APs, saved networks) is text in a template or SHM write
+# stream. Every run of ASCII_RUN_MIN_BYTES or more printable ASCII bytes is
+# zeroed, so the SSID file is not the only guard (#123).
+ASCII_RUN_MIN_BYTES = 4
+_ASCII_RUN = re.compile(rb"[\x20-\x7e]{%d,}" % ASCII_RUN_MIN_BYTES)
+
+
+def ascii_runs(buf):
+    """[(start, end)] of the printable ASCII runs of ASCII_RUN_MIN_BYTES or more."""
+    return [m.span() for m in _ASCII_RUN.finditer(bytes(buf))]
+
+
+def ascii_run_count(lines):
+    """Count of printable ASCII runs in template and SHM write streams."""
+    return sum(len(ascii_runs(buf)) for buf, _ in _streams(lines).values())
+
+
+def redact_ascii_runs(lines):
+    """Zero the writes that carry a byte of an ASCII run. Return (lines, stats with counts only)."""
+    rows, run_count, run_bytes = set(), 0, 0
+    for buf, idx in _streams(lines).values():
+        for start, end in ascii_runs(buf):
+            run_count += 1
+            run_bytes += end - start
+            rows.update(idx[start:end])
+    out = list(lines)
+    for i in rows:
+        out[i] = _zero_val(out[i], m=_ANY_VAL.search(out[i]))
+    return out, {"ascii_run_count": run_count, "ascii_run_bytes": run_bytes}
+
+
 def _parts_count(lines, *, parts):
     return sum(
         1
@@ -273,6 +304,7 @@ def leak_counts(*, lines, srom_mac, station, ap, ssid, srom):
         "srom_mac": len(srom_reasons),
         "key_port": key,
         "other": len(other),
+        "ascii_run": ascii_run_count(lines),
     }
 
 
@@ -290,8 +322,150 @@ def redact_release(*, lines, boot_lines, station, ap, ssid):
     out, stats["mac_part_count"] = redact_values(lines=out, parts=parts)
     needles = {"mac": [*station, *ap], "ssid": ssid}
     out, stats["template_count"] = redact_streams(lines=out, needles=needles)
+    out, ascii_stats = redact_ascii_runs(out)
+    stats.update(ascii_stats)
     leaks = leak_counts(lines=out, srom_mac=srom_mac, station=station, ap=ap, ssid=ssid, srom=srom)
     return Release(out, srom, stats, leaks)
+
+
+# -- MAC discovery (#121) -----------------------------------------------------
+#
+# The places are the redaction rules of the b43-next-traces README and of
+# bcm43602-driver tools/lib_mmio_b43next.py:
+# - SROM words 0x48-0x4a: station MAC, each word big-endian (b43 sprom_get_mac).
+# - SHM 0x078c-0x0791 (sel 0x10000): station MAC, little-endian words.
+# - RCMTA (sel 0x40000): row r is cells 2r (MAC bytes 0-3) and 2r+1 (bytes 4-5,
+#   flags above). Row 0x3e is the BSSID (AP), row 0x3f the station.
+# - AMT data port 0x42a after a 0x428 control write: three little-endian words.
+#   The role is not known, so these MACs are "other" and are redacted as well.
+# All-zero and all-ones MACs and incomplete fields are skipped.
+
+SROM_MAC_WORDS = (0x48, 0x49, 0x4A)
+SHM_MACADDR = 0x078C
+RCMTA_SEL = "0x40000"
+RCMTA_ROLE = {0x3E: ("ap", "rcmta_bssid"), 0x3F: ("station", "rcmta_self")}
+AMT_CTL = 0x0428
+AMT_DATA = 0x042A
+_SROM_RD = re.compile(r"\bSROM\.RD\s+word=0x([0-9a-fA-F]+)\s+val=0x([0-9a-fA-F]+)")
+_REG_WR = re.compile(r"\bREG\.WR\s+off=0x([0-9a-fA-F]+)\s+val=0x([0-9a-fA-F]+)")
+
+MacFinds = collections.namedtuple("MacFinds", "station ap other sources")
+
+
+class MacConflict(ValueError):
+    """MAC candidates contradict each other or the input file, or one is missing."""
+
+
+def _real(mac):
+    return mac not in (bytes(6), b"\xff" * 6)
+
+
+def _srom_mac(lines):
+    words = {}
+    for line in lines:
+        m = _SROM_RD.search(line)
+        if m and int(m.group(1), 16) in SROM_MAC_WORDS:
+            words.setdefault(int(m.group(1), 16), set()).add(int(m.group(2), 16))
+    if any(len(v) > 1 for v in words.values()):
+        raise MacConflict("SROM MAC words differ between reads")
+    if len(words) != 3:
+        return None
+    mac = b"".join(next(iter(words[w])).to_bytes(2, "big") for w in SROM_MAC_WORDS)
+    return mac if _real(mac) else None
+
+
+def find_macs(lines):
+    """Return MacFinds: station, AP and other MACs (in order, repeats kept) and counts per source."""
+    finds = {"station": [], "ap": [], "other": []}
+    sources = collections.Counter()
+
+    def add(role, source, mac):
+        if _real(mac):
+            finds[role].append(mac)
+            sources[source] += 1
+
+    srom = _srom_mac(lines)
+    if srom:
+        add("station", "srom", srom)
+    shm, rows, amt = {}, {}, None
+    for line in lines:
+        m = _OBJ.search(line)
+        if m and m.group(1) == "WR":
+            addr, digits, sel = int(m.group(2), 16), m.group(3), m.group(4)
+            if sel == SHARED_SEL and len(digits) == 4 and 0 <= addr - SHM_MACADDR < 6:
+                shm[addr] = int(digits, 16)
+                if addr == SHM_MACADDR + 4 and len(shm) == 3:
+                    add("station", "shm_macaddr", b"".join(shm[SHM_MACADDR + 2 * i].to_bytes(2, "little") for i in range(3)))
+                    shm = {}
+            elif sel == RCMTA_SEL and len(digits) == 8 and addr // 2 in RCMTA_ROLE:
+                row, half = divmod(addr, 2)
+                cells = rows.setdefault(row, {})
+                cells[half] = int(digits, 16)
+                if half == 1 and 0 in cells:
+                    mac = cells[0].to_bytes(4, "little") + (cells[1] & 0xFFFF).to_bytes(2, "little")
+                    add(*RCMTA_ROLE[row], mac)
+                    rows[row] = {}
+            continue
+        r = _REG_WR.search(line)
+        if not r:
+            continue
+        off = int(r.group(1), 16)
+        if off == AMT_CTL:
+            amt = []
+        elif off == AMT_DATA and amt is not None and len(r.group(2)) == 4:
+            amt.append(int(r.group(2), 16))
+            if len(amt) == 3:
+                add("other", "amt", b"".join(w.to_bytes(2, "little") for w in amt))
+                amt = None
+    return MacFinds(finds["station"], finds["ap"], finds["other"], dict(sources))
+
+
+def merge_finds(finds):
+    """Join the MacFinds of several files."""
+    sources = collections.Counter()
+    for f in finds:
+        sources.update(f.sources)
+    return MacFinds(
+        [m for f in finds for m in f.station],
+        [m for f in finds for m in f.ap],
+        [m for f in finds for m in f.other],
+        dict(sources),
+    )
+
+
+def _unique(macs):
+    return list(dict.fromkeys(macs))
+
+
+def resolve_macs(*, found, station_file, ap_file):
+    """Return ([station], AP MACs, other MACs). A file must agree with the trace.
+
+    station_file and ap_file are lists of MACs or None (no file)."""
+    station = _unique(found.station)
+    if len(station) > 1:
+        raise MacConflict("station MAC candidates differ")
+    if station_file is not None:
+        if len(station_file) != 1 or (station and station != station_file):
+            raise MacConflict("station MAC file differs from the trace")
+        station = list(station_file)
+    if not station:
+        raise MacConflict("no station MAC")
+    ap = _unique(found.ap)
+    if ap_file is not None:
+        if not set(ap) <= set(ap_file):
+            raise MacConflict("AP MAC in the trace is not in the file")
+        ap = _unique(ap_file)
+    if not ap:
+        raise MacConflict("no AP MAC")
+    other = [m for m in _unique(found.other) if m not in station and m not in ap]
+    return station, ap, other
+
+
+def mac_summary(found):
+    """One line with counts and source kinds, no values."""
+    src = ", ".join(f"{k} {v}" for k, v in sorted(found.sources.items())) or "none"
+    counts = ", ".join(f"{k} {len(_unique(getattr(found, k)))}" for k in ("station", "ap", "other"))
+    return f"mac sources: {src}; {counts}"
 
 
 def write_gzip(*, path, lines):

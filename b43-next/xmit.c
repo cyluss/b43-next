@@ -875,6 +875,110 @@ static void b43_txhdr_ac_legacy49(struct b43_txhdr_ac_rate *r)
 }
 
 /*
+ * BCM43602 (#1548) diagnostic: bcm43602_tx_cores (phy_ac.c) into the core
+ * field of every rate block. For the arrival check, the first frame of each
+ * encoding longer than 1000 bytes logs its rate and its cores.
+ */
+static void b43_txhdr_ac_cores49(struct b43_wldev *dev,
+				 struct b43_txhdr_ac *txhdr, unsigned int n,
+				 const struct b43_tx_rate *t, unsigned int len)
+{
+	static unsigned long seen;
+	u16 force = IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) ?
+		    b43_phy_ac_bcm43602_tx_cores(dev) : 0;
+	unsigned int i;
+
+	for (i = 0; force && i < n; i++) {
+		u16 phy0 = le16_to_cpu(txhdr->rate[i].phy_ctl[0]);
+
+		phy0 &= ~B43_TXH_AC_PHY0_CORES;
+		phy0 |= FIELD_PREP(B43_TXH_AC_PHY0_CORES, force);
+		txhdr->rate[i].phy_ctl[0] = cpu_to_le16(phy0);
+	}
+	if (len > 1000 && !test_and_set_bit(t->enc, &seen))
+		b43info(dev->wl,
+			"BCM43602 (#1548) first long frame: enc %d rate %u nss %u bw %u len %u cores 0x%x\n",
+			t->enc, t->rate, t->nss, t->bw, len,
+			(unsigned int)FIELD_GET(B43_TXH_AC_PHY0_CORES,
+				le16_to_cpu(txhdr->rate[0].phy_ctl[0])));
+}
+
+/*
+ * BCM43602 TX core routing (phy_ac.c, b43_phy_ac_bcm43602_txant()): with all
+ * three TX chains the core field of every rate block becomes cores 0 and 2,
+ * which keeps data off the weak core 1, as the reference driver fills that
+ * word; bcm43602_txant overrides it. The core field is cleared, then the
+ * value ORed in. It runs after bcm43602_tx_cores, so an explicit
+ * bcm43602_txant wins over that knob in the header (the default routing is
+ * off while bcm43602_tx_cores is set). The first frame of each encoding logs
+ * word 0 before and after.
+ */
+static void b43_txhdr_ac_txant49(struct b43_wldev *dev,
+				 struct b43_txhdr_ac *txhdr, unsigned int n,
+				 const struct b43_tx_rate *t, unsigned int len)
+{
+	static unsigned long seen;
+	u16 txant = IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) ?
+		    b43_phy_ac_bcm43602_txant(dev) : 0;
+	u16 before = le16_to_cpu(txhdr->rate[0].phy_ctl[0]);
+	unsigned int i;
+
+	if (!txant)
+		return;
+	for (i = 0; i < n; i++) {
+		u16 phy0 = le16_to_cpu(txhdr->rate[i].phy_ctl[0]);
+
+		phy0 &= ~B43_TXH_AC_PHY0_CORES;
+		txhdr->rate[i].phy_ctl[0] = cpu_to_le16(phy0 | txant);
+	}
+	/* Not b43info: it is rate limited and drops lines in a busy log. */
+	if (!test_and_set_bit(t->enc, &seen))
+		wiphy_info(dev->wl->hw->wiphy,
+			   "BCM43602 txant 0x%x: enc %d rate %u nss %u bw %u len %u blocks %u word0 0x%04x -> 0x%04x cores 0x%x\n",
+			   txant, t->enc, t->rate, t->nss, t->bw, len, n,
+			   before, le16_to_cpu(txhdr->rate[0].phy_ctl[0]),
+			   (unsigned int)FIELD_GET(B43_TXH_AC_PHY0_CORES,
+				le16_to_cpu(txhdr->rate[0].phy_ctl[0])));
+}
+
+/*
+ * Issue #2 diagnostic: bcm43602_txpwr_field (phy_ac.c) into the TX power
+ * offset field of PHY control word 1 of every HT and VHT rate block; legacy
+ * blocks keep theirs. For the arrival check in every arm, also when the
+ * parameter is off, the first HT or VHT frame of at least 1000 bytes after
+ * association logs word 1 and the field as written.
+ */
+static void b43_txhdr_ac_txpwr49(struct b43_wldev *dev,
+				 struct b43_txhdr_ac *txhdr, unsigned int n,
+				 const struct b43_tx_rate *t, unsigned int len)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+	u16 field = IS_ENABLED(CONFIG_B43_NEXT_PHY_AC) ?
+		    b43_phy_ac_bcm43602_txpwr_field(dev) : 0;
+	u16 phy1;
+	unsigned int i;
+
+	for (i = 0; field && i < n; i++) {
+		if (t[i].enc != B43_TX_HT && t[i].enc != B43_TX_VHT)
+			continue;
+		phy1 = le16_to_cpu(txhdr->rate[i].phy_ctl[1]);
+		phy1 &= ~B43_TXH_AC_PHY1_TXPWR_OFFSET;
+		phy1 |= FIELD_PREP(B43_TXH_AC_PHY1_TXPWR_OFFSET, field);
+		txhdr->rate[i].phy_ctl[1] = cpu_to_le16(phy1);
+	}
+	if (len < 1000 || (t[0].enc != B43_TX_HT && t[0].enc != B43_TX_VHT) ||
+	    test_and_set_bit(0, &ac->bcm43602_field_logged))
+		return;
+	phy1 = le16_to_cpu(txhdr->rate[0].phy_ctl[1]);
+	/* Not b43info: it is rate limited and drops lines in a busy log. */
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#2) txpwr_field %u: enc %s mcs %u nss %u bw %u len %u word1 0x%04x field %u\n",
+		   (unsigned int)field, t[0].enc == B43_TX_VHT ? "vht" : "ht",
+		   t[0].rate, t[0].nss, t[0].bw, len, phy1,
+		   (unsigned int)FIELD_GET(B43_TXH_AC_PHY1_TXPWR_OFFSET, phy1));
+}
+
+/*
  * One HT rate, as the DSL-3580L's 6.30 lays it out (wlc_acphy_txctl0/1/2_calc(),
  * wlc_compute_plcp()) and as gonsolo's port sends it under 832.127 on MCS
  * 0-15 at 20 MHz: frame type 2 and the cores of the stream count's class in
@@ -1281,6 +1385,11 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	}
 	if (c49 && t[0].enc == B43_TX_OFDM)
 		b43_txhdr_ac_legacy49(&txhdr->rate[0]);	/* BCM43602 (#1542) */
+	if (c49) {
+		b43_txhdr_ac_cores49(dev, txhdr, n, &t[0], len);
+		b43_txhdr_ac_txant49(dev, txhdr, n, &t[0], len);
+		b43_txhdr_ac_txpwr49(dev, txhdr, n, &t[0], len);
+	}
 	if (t[0].enc == B43_TX_HT || t[0].enc == B43_TX_VHT)
 		b43_txhdr_ac_mcs_duration(dev, skb, info,
 					  b43_tx_ref_rate(&t[n - 1]));

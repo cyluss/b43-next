@@ -8,6 +8,7 @@
 
 #include "b43.h"
 #include "xmit.h"
+#include "phy_ac.h"
 
 extern struct ieee80211_sta *txhdr_sta;
 
@@ -118,6 +119,28 @@ unsigned int b43_phy_center_channel(struct b43_wldev *dev)
 u8 b43_ieee80211_antenna_sanitize(struct b43_wldev *dev, u8 antenna_nr)
 {
 	return 0;
+}
+
+/* The BCM43602 (#2, #1548) diagnostics are off, as by default. */
+u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev)
+{
+	return 0;
+}
+
+u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev)
+{
+	return 0;
+}
+
+/* #2: the module parameters as the cases set them; 0 = default. */
+int txhdr_txpwr_field_param;
+int txhdr_txhdr_pwr_ref_param;
+
+u16 b43_phy_ac_bcm43602_txpwr_field(struct b43_wldev *dev)
+{
+	return b43_phy_ac_bcm43602_txpwr_field_pick(dev->dev->core_rev,
+						    txhdr_txpwr_field_param,
+						    txhdr_txhdr_pwr_ref_param);
 }
 
 void __rcu_read_lock(void)
