@@ -26,12 +26,13 @@ Release a redacted copy of each existing macOS load-phase trace on mbp, with `sr
 - Refutation: H1 is refuted by one file with another channel or width. H2 is refuted if all files decode to ch40, 20 MHz. A file with no chanspec write counts for no hypothesis (expected for boot, upload and download).
 - The chanspec is the write of SHM shared word 0x50 (byte address 0xa0, `OBJ.WR addr=0x00a0 ... sel=0x10000` in the decoded ops). bcm43602-driver `tools/qemu_macos/measure_trace_init_phases.py` uses the same landmark (`shm:0x0050`).
 - Arrival: the trace is the chip side, so the decoded chanspec reached the chip. The AP side of these runs was not recorded. This is a limit.
+- Result (2026-12-15, local script on mbp): H1 refuted, H2 holds. All runs are 20 MHz: ch40 (195949, 200619, 202452, 232351), ch36 (204441, 205206), ch149 (205856, 211234). No run writes an 80 MHz chanspec. The table is in the issue body. The capture does not set the AP width (bcm43602-driver #1627).
 
 ## Spans
 
 Each load-phase file holds one phase. The span is the whole file (first op to last op). The #89 spans do not apply to these files. `scripts/i89/redact_release.sh` stays unchanged.
 
-## Job steps (one job on mbp, `scripts/i116/new_dut_loadrelease.sh`)
+## Job steps (one job on mbp, `scripts/i116/new_dut_loadrelease.py`, Python only: no new `.sh`, user 2026-12-14)
 
 1. Select the files of the stamps above.
 2. For each file: decompress to a private temp directory on mbp (removed on exit). Decode with `b43trace bus.mmio2ops --format qemu-vfio`.
@@ -47,7 +48,13 @@ Each load-phase file holds one phase. The span is the whole file (first op to la
 - Only the redacted releases, `srom.txt` (MAC words 0), counts, decoded channel and width, and sha256 go to `$AJOB_OUT_DIR`.
 - This file, the job output and the issue hold no register values, no MAC, no SSID, no passphrase, no SROM values and no vendor or Apple symbol names.
 
+## Redaction decided (user, claude-arch window, 2026-12-14)
+
+- Replace the station MAC and the AP MAC (BSSID) everywhere, including OBJ and template writes. The job reads the AP MAC on mbp from the trace or the run output and never prints it.
+- Zero or replace the SSID bytes in template writes.
+- Drop BAR2 firmware download lines, `vfio_guest_stack` lines and `vfio_psm_sample` lines.
+- Leak counts after redaction (station MAC, AP MAC, SSID, SROM MAC, key ports) must all be 0. Tests use synthetic MAC and SSID values only.
+
 ## Open points
 
-- The assoc and sta phases can hold the AP MAC (BSSID) and SSID bytes in SHM or template writes. The #89 and #98 checks do not look for them. This needs a decision before publishing.
 - The job needs `scripts/i98/` (PR #115) on the job source ref.
