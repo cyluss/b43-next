@@ -39,7 +39,7 @@ sys.path.insert(0, str(_HERE))
 import lib_dut_loadrelease as lr  # noqa: E402
 
 PHASES = ("boot", "sta", "assoc", "upload", "download", "idle")
-LEAK_KEYS = ("station_mac", "ap_mac", "ssid", "srom_mac", "key_port", "other")
+LEAK_KEYS = ("station_mac", "ap_mac", "ssid", "srom_mac", "key_port", "other", "ascii_run")
 RAW_KEYS = ("keep", "bar2", "guest_stack", "psm_sample", "other")
 
 

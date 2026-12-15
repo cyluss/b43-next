@@ -249,6 +249,37 @@ def redact_streams(*, lines, needles):
     return out, len(rows)
 
 
+# Any SSID (neighbour APs, saved networks) is text in a template or SHM write
+# stream. Every run of ASCII_RUN_MIN_BYTES or more printable ASCII bytes is
+# zeroed, so the SSID file is not the only guard (#123).
+ASCII_RUN_MIN_BYTES = 4
+_ASCII_RUN = re.compile(rb"[\x20-\x7e]{%d,}" % ASCII_RUN_MIN_BYTES)
+
+
+def ascii_runs(buf):
+    """[(start, end)] of the printable ASCII runs of ASCII_RUN_MIN_BYTES or more."""
+    return [m.span() for m in _ASCII_RUN.finditer(bytes(buf))]
+
+
+def ascii_run_count(lines):
+    """Count of printable ASCII runs in template and SHM write streams."""
+    return sum(len(ascii_runs(buf)) for buf, _ in _streams(lines).values())
+
+
+def redact_ascii_runs(lines):
+    """Zero the writes that carry a byte of an ASCII run. Return (lines, stats with counts only)."""
+    rows, run_count, run_bytes = set(), 0, 0
+    for buf, idx in _streams(lines).values():
+        for start, end in ascii_runs(buf):
+            run_count += 1
+            run_bytes += end - start
+            rows.update(idx[start:end])
+    out = list(lines)
+    for i in rows:
+        out[i] = _zero_val(out[i], m=_ANY_VAL.search(out[i]))
+    return out, {"ascii_run_count": run_count, "ascii_run_bytes": run_bytes}
+
+
 def _parts_count(lines, *, parts):
     return sum(
         1
@@ -273,6 +304,7 @@ def leak_counts(*, lines, srom_mac, station, ap, ssid, srom):
         "srom_mac": len(srom_reasons),
         "key_port": key,
         "other": len(other),
+        "ascii_run": ascii_run_count(lines),
     }
 
 
@@ -290,6 +322,8 @@ def redact_release(*, lines, boot_lines, station, ap, ssid):
     out, stats["mac_part_count"] = redact_values(lines=out, parts=parts)
     needles = {"mac": [*station, *ap], "ssid": ssid}
     out, stats["template_count"] = redact_streams(lines=out, needles=needles)
+    out, ascii_stats = redact_ascii_runs(out)
+    stats.update(ascii_stats)
     leaks = leak_counts(lines=out, srom_mac=srom_mac, station=station, ap=ap, ssid=ssid, srom=srom)
     return Release(out, srom, stats, leaks)
 
