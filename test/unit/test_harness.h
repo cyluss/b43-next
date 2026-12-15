@@ -62,6 +62,7 @@ void b43_test_mac_reset(void);
 u16 b43_phy_ac_bss_cc(struct b43_wldev *dev);
 u16 b43_phy_ac_bss_beacon_phyctl1(struct b43_wldev *dev);
 void b43_phy_ac_prb_rsp_plcp_pass(struct b43_wldev *dev, unsigned int ssid_len);
+int b43_phy_ac_capdiff_selftest(void);
 
 extern unsigned int b43_test_fail_suspend_at;
 extern unsigned int b43_test_restarts;

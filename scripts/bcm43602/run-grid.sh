@@ -18,7 +18,14 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${AJOB_OUT:-$PWD/build-out}"
 GRID="${GRID:?set GRID, e.g. GRID='base=/novht=bcm43602_vht=0'}"
-bash "$HERE/build-module.sh"
+# #49: the debugfs build, so each arm reads back its PHY words on the chip
+# (phy-readback.sh). GRID_READBACK=0 builds and runs without it.
+READBACK="${GRID_READBACK:-1}"
+if [ "$READBACK" = 1 ]; then
+  B43_NEXT_DEBUG=y bash "$HERE/build-module.sh"
+else
+  bash "$HERE/build-module.sh"
+fi
 KO="$OUT/b43-next.ko"
 RC=0
 : > "$OUT/grid.txt"
@@ -40,7 +47,7 @@ for arm in "${ARMS[@]}"; do
   mkdir -p "$dir"
   echo "== arm $name: ${args:-default} ref_set: ${dset:-none}" | tee -a "$OUT/grid.txt"
   r=0
-  AJOB_OUT="$dir" PROBE_SPEED=1 PROBE_EXTRA_ARGS="${args//,/ }" REF_SET="$dset" \
+  AJOB_OUT="$dir" PROBE_SPEED=1 PROBE_READBACK="$READBACK" PROBE_EXTRA_ARGS="${args//,/ }" REF_SET="$dset" \
     bash "$HERE/probe-step3.sh" "$KO" > "$dir/probe.log" 2>&1 || r=$?
   echo "probe exit $r" | tee -a "$OUT/grid.txt"
   [ "$r" = 0 ] || RC=1
