@@ -56,6 +56,29 @@ With the 512-word image femctrl is 2 and the femctrl==2 branch runs (#66). PHY 0
 
 Trace: attach, macOS 12.7.4 (21H1123), Wi-Fi driver bundle 1400.1.1. Window: ops 8683 to 29571.
 
+## Public-data baseline (`make_inputs.sh`)
+
+`make_inputs.sh` builds the `equiv.py` inputs from public data only and runs `equiv.py --wl`:
+
+    GATE_TMP=DIR sh make_inputs.sh TRACES_CHECKOUT [TRACE_TOOLS_CHECKOUT]
+
+- Vendor ops: the macOS attach trace, decoded by `decode.sh`.
+- SROM: `srom_public.py` takes words 256-511 from the trace (CC reads 0x0a00-0x0bff) and writes them as a 512-word image with words 0-255 zero.
+- Ranges: the 8 init phases, the `phases.py` rows that begin at "reset off" and have radio ops.
+- Port trace: `../unit/ac_trace full bcm43602`, 2.4 GHz channel 1, 20 MHz, reads from the trace, cut at our first MAC enable. No board files (`B43_FW_DIR` is empty).
+- wl: the four 2.4 GHz 20 MHz BCM4360 rev 3 captures `cold-2g20`, `hot-2g20`, `cold-2g20-sta`, `hot-2g20-sta`.
+
+Result (2026-12-11), 508 invariant registers:
+
+| Count | Equal | Equal in written bits | Different | Missing |
+|---|---|---|---|---|
+| Registers | 247 | 74 | 72 | 115 |
+| Table cells (1186 invariant) | 643 | | 118 | 425 |
+
+wl: M==W 214, M!=W 77, W-varies 28, W-none 189. M==W with the port different 39, missing 25.
+
+Limit: without the board files, `op_init` returns -2 at its entry (the 5 GHz TX gain file does not load). `mode_init`, `tables_init` and `init_regs` do not run. The ADC words 0x033a-0x0349 then take the warm-cycle values. So this baseline does not test the values that `op_init` writes.
+
 ## Why the order score is low
 
 - The macOS driver is not wl. Our code follows wl's order (it is scored against the D6220 wl captures in `../unit`).
