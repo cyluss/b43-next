@@ -84,10 +84,12 @@ enum b43_txpwr_result {
 /**
  * struct b43_phy_operations - Function pointers for PHY ops.
  *
- * @allocate:		Allocate and initialise the PHY data structures.
+ * @allocate:		Allocate and initialise the PHY data structures,
+ * 			with devm, so they are freed when the device unbinds.
  * 			Must not be NULL.
- * @free:		Destroy and free the PHY data structures.
- * 			Must not be NULL.
+ * @free:		Undo the PHY's state outside its data structures,
+ * 			such as the chipcontrol bits set at init.
+ * 			Can be NULL, if not required.
  *
  * @prepare_structs:	Prepare the PHY data structures.
  * 			The data structures allocated in @allocate are
