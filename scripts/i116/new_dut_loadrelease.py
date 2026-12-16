@@ -1,7 +1,7 @@
 """#116: make the redacted releases of the macOS load-phase traces. Runs on mbp.
 
   new_dut_loadrelease.py TRACE_DIR --ssid-file F [--station-mac-file F] [--ap-mac-file F]
-      [--stamps S,S] [--b43trace PATH] [--out-dir DIR]
+      [--stamps S,S] --b43trace-src DIR [--out-dir DIR]
 
 TRACE_DIR holds vfio-trace-load-<phase>-<stamp>.log.zst. Default stamps:
 all 20261213-* runs and 20261210-232351.
@@ -15,9 +15,12 @@ Paths named wljoin*, psk*, brcmfmac*.txt or under NetworkManager are refused.
 
 Per file: zstd -dc, drop every raw line except BAR0 accesses and config
 writes (BAR2, vfio_guest_stack and vfio_psm_sample counted and dropped),
-decode with `b43trace bus.mmio2ops --format qemu-vfio`, decode the
+decode with b43trace.bus.mmio2ops (format qemu-vfio), decode the
 chanspec writes, redact (lib_dut_loadrelease.redact_release), count leaks.
 Raw and decoded files live in a private temp dir that is removed on exit.
+--b43trace-src: the src folder of b43-next-trace-tools. One decoder reads all
+phases of a run in order, because the core list is in the boot phase only
+(#125). An access to an unknown core is a leak count.
 
 Writes to --out-dir (default $AJOB_OUT_DIR): <name>-redacted-ops.txt.gz
 (gzip -9n), srom.txt (MAC words 0), summary.txt, counts.tsv, sha256.txt.
@@ -27,6 +30,7 @@ Prints names, counts, MAC source kinds and decoded band, channel and width only.
 
 import argparse
 import hashlib
+import importlib
 import os
 import pathlib
 import shutil
@@ -39,7 +43,7 @@ sys.path.insert(0, str(_HERE))
 import lib_dut_loadrelease as lr  # noqa: E402
 
 PHASES = ("boot", "sta", "assoc", "upload", "download", "idle")
-LEAK_KEYS = ("station_mac", "ap_mac", "ssid", "srom_mac", "key_port", "other", "ascii_run")
+LEAK_KEYS = ("station_mac", "ap_mac", "ssid", "srom_mac", "key_port", "other", "ascii_run", "key_table", "unknown_core")
 RAW_KEYS = ("keep", "bar2", "guest_stack", "psm_sample", "other")
 
 
@@ -58,8 +62,10 @@ def _default_stamps(trace_dir):
     return [s for s in stamps if s.startswith("20261213-") or s == "20261210-232351"]
 
 
-def _decode(src, *, ops, b43trace):
-    """Filter and decode one raw file into `ops` (private temp dir). Return raw counts."""
+def _decode(src, *, ops, mmio2ops, decoder):
+    """Filter and decode one raw file into `ops` (private temp dir). Return raw counts.
+
+    `decoder` keeps its state from the phases before. The line format is that of `b43trace mmio2ops`."""
     raw = ops.with_suffix(".raw")
     counts = dict.fromkeys(RAW_KEYS, 0)
     with subprocess.Popen(["zstd", "-q", "-dc", str(src)], stdout=subprocess.PIPE, text=True) as zp, open(
@@ -72,12 +78,9 @@ def _decode(src, *, ops, b43trace):
                 f.write(lr.normalize_raw(line))
     if zp.returncode:
         raise RuntimeError("zstd failed")
-    subprocess.run(
-        [b43trace, "bus.mmio2ops", "--format", "qemu-vfio", str(raw), "-o", str(ops)],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    with open(ops, "w", encoding="utf-8") as f:
+        for n, (ts, line) in enumerate(decoder.decode(mmio2ops.PARSERS["qemu-vfio"](str(raw))), start=1):
+            f.write(f"{ts:15.6f} #{n:<8} cpu0 {line}\n")
     raw.unlink()
     return counts
 
@@ -93,12 +96,15 @@ def _emit(text, *, summary):
 
 def _decode_all(args, *, stamps, tmp, summary):
     """Decode every file once. Return ({stamp: [(phase, ops path, raw counts)]}, MacFinds)."""
+    sys.path.insert(0, args.b43trace_src)
+    mmio2ops = importlib.import_module("b43trace.bus.mmio2ops")
     runs, finds = {}, []
     for stamp in stamps:
         if not (args.trace_dir / f"vfio-trace-load-boot-{stamp}.log.zst").is_file():
             _emit(f"{stamp}: no boot file, run skipped", summary=summary)
             continue
         runs[stamp] = []
+        decoder = mmio2ops.Decoder()
         for phase in PHASES:
             name = f"vfio-load-{phase}-{stamp}"
             src = args.trace_dir / f"vfio-trace-load-{phase}-{stamp}.log.zst"
@@ -106,7 +112,7 @@ def _decode_all(args, *, stamps, tmp, summary):
                 _emit(f"{name}: no file", summary=summary)
                 continue
             ops = tmp / f"{name}.ops"
-            counts = _decode(src, ops=ops, b43trace=args.b43trace)
+            counts = _decode(src, ops=ops, mmio2ops=mmio2ops, decoder=decoder)
             finds.append(lr.find_macs(_read_ops(ops)))
             runs[stamp].append((phase, ops, counts))
     return runs, lr.merge_finds(finds)
@@ -119,7 +125,7 @@ def main():
     p.add_argument("--ap-mac-file", default=None)
     p.add_argument("--ssid-file", required=True)
     p.add_argument("--stamps", default="")
-    p.add_argument("--b43trace", default="b43trace")
+    p.add_argument("--b43trace-src", required=True)
     p.add_argument("--out-dir", default=os.environ.get("AJOB_OUT_DIR", ""))
     args = p.parse_args()
     if not args.out_dir:
