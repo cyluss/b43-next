@@ -280,6 +280,43 @@ def redact_ascii_runs(lines):
     return out, {"ascii_run_count": run_count, "ascii_run_bytes": run_bytes}
 
 
+# The key table in SHM, 392 words (#125). The driver clears it at bring-up and
+# writes key material at the join. A bulk line has no values.
+KEY_TABLE_ADDRS = range(0x110C, 0x141C)
+# An access to a core without a name: the decoder did not see the boot phase.
+_UNKNOWN_CORE = re.compile(r"\bCORE\.(?:WR|RD)\s+base=")
+
+
+def _key_table_match(line):
+    """Match of an OBJ line with a value that is not 0 in the key table, else None."""
+    m = _OBJ.search(line)
+    if not m or m.group(4) != SHARED_SEL or int(m.group(2), 16) not in KEY_TABLE_ADDRS or not int(m.group(3), 16):
+        return None
+    return _ANY_VAL.search(line)
+
+
+def redact_key_table(lines):
+    """Zero the key table values. Return (lines, zeroed line count)."""
+    out, count = [], 0
+    for line in lines:
+        m = _key_table_match(line)
+        if m:
+            line = _zero_val(line, m=m)
+            count += 1
+        out.append(line)
+    return out, count
+
+
+def key_table_count(lines):
+    """Count of key table accesses with a value that is not 0."""
+    return sum(1 for line in lines if _key_table_match(line))
+
+
+def unknown_core_count(lines):
+    """Count of accesses that the decoder could not give to a core. The other checks do not see them."""
+    return sum(1 for line in lines if _UNKNOWN_CORE.search(line))
+
+
 def _parts_count(lines, *, parts):
     return sum(
         1
@@ -305,6 +342,8 @@ def leak_counts(*, lines, srom_mac, station, ap, ssid, srom):
         "key_port": key,
         "other": len(other),
         "ascii_run": ascii_run_count(lines),
+        "key_table": key_table_count(lines),
+        "unknown_core": unknown_core_count(lines),
     }
 
 
@@ -318,6 +357,7 @@ def redact_release(*, lines, boot_lines, station, ap, ssid):
     if own and own != srom_mac:
         raise ValueError("SROM MAC words differ from boot phase")
     out, stats = rs.redact(lines=lines, spans=whole_span(lines))
+    out, stats["key_table_count"] = redact_key_table(out)
     parts = set().union(srom_mac, *(mac_parts(m) for m in [*station, *ap]))
     out, stats["mac_part_count"] = redact_values(lines=out, parts=parts)
     needles = {"mac": [*station, *ap], "ssid": ssid}

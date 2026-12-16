@@ -140,7 +140,8 @@ def test_redact_release_end_to_end_has_no_leaks():
         *_tpl_lines(104, b"\x80\x00\x00\x00" + AP + STA + SSID),
     ]
     result = lr.redact_release(lines=phase, boot_lines=boot, station=[STA], ap=[AP], ssid=[SSID])
-    assert result.leaks == {"station_mac": 0, "ap_mac": 0, "ssid": 0, "srom_mac": 0, "key_port": 0, "other": 0, "ascii_run": 0}
+    assert result.leaks == {"station_mac": 0, "ap_mac": 0, "ssid": 0, "srom_mac": 0, "key_port": 0, "other": 0, "ascii_run": 0,
+                            "key_table": 0, "unknown_core": 0}
     assert "#100 " in "\n".join(result.lines)  # chanspec kept
     assert result.stats["key_port_count"] == 1
     assert "0x090: 0000 0000 0000" in result.srom
@@ -213,6 +214,28 @@ def test_leak_counts_see_ascii_run():
     lines = _tpl_lines(1, b"\x00zzzz\x00")
     leaks = lr.leak_counts(lines=lines, srom_mac=SROM_MAC, station=[STA], ap=[AP], ssid=[SSID], srom=lr.rs.srom_text(lr.rs.srom_words(boot)))
     assert leaks["ascii_run"] == 1
+
+
+def test_redact_key_table_zeroes_table_values_only():
+    def obj(addr, *, sel="0x10000"):
+        return f"  1.0 #1 cpu0 OBJ.WR addr=0x{addr:04x} val=0x1234 sel={sel}"
+
+    lines = [obj(0x110A), obj(0x110C), obj(0x141A), obj(0x141C), obj(0x1110, sel="0x40000")]
+    assert lr.key_table_count(lines) == 2
+    out, count = lr.redact_key_table(lines)
+    assert count == 2
+    assert lr.key_table_count(out) == 0
+    assert [a == b for a, b in zip(lines, out)] == [True, False, False, True, True]
+    assert out[1] == "  1.0 #1 cpu0 OBJ.WR addr=0x110c val=0x0000 sel=0x10000"
+
+
+def test_unknown_core_count():
+    lines = [
+        "  1.0 #1 cpu0 CORE.WR base=0x18001000 off=0x0164 val=0x00000001",
+        "  1.0 #2 cpu0 CORE.RD core=0x83e off=0x0000 val=0x00000001",
+        "  1.0 #3 cpu0 REG.WR off=0x0120 val=0x0001",
+    ]
+    assert lr.unknown_core_count(lines) == 1
 
 
 def test_write_gzip_is_deterministic(tmp_path):
