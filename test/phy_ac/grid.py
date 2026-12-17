@@ -7,6 +7,7 @@ OPS are decoded phase files of the captures (.gz or text). Two stages:
 
 - init: a phase is a core reset release, followed by PHY and radio ops, up to
   the next reset or MAC enable. The macOS driver does it on 2.4 GHz channel 1.
+  The short reset at the start of a boot writes no table and does not count.
 - move: the state from the last init phase up to the first MAC enable after
   the driver writes CHANSPEC to SHM 0x00a0. A reset, the next chanspec write
   or the end of the file also ends it.
@@ -82,6 +83,10 @@ def merged(model):
     return regs, cells
 
 
+def with_tables(states):
+    return [s for s in states if s[1]]
+
+
 def invariant(maps):
     keys = set(maps[0]).intersection(*maps[1:])
     return {k: maps[0][k] for k in keys if len({m[k] for m in maps}) == 1}
@@ -96,7 +101,8 @@ def compare(states, port):
         'missing' if c not in port[1] else ('equal' if port[1][c] == v else 'different')
         for c, v in cinv.items())
     return {'samples': len(states), 'every': len(set(full[0]).intersection(*full[1:])),
-            'invariant': len(inv), 'regs': regs, 'cells_invariant': len(cinv), 'cells': cells}
+            'invariant': len(inv), 'regs': regs, 'cells_invariant': len(cinv), 'cells': cells,
+            'tables': collections.Counter(c[0] for c, v in cinv.items() if port[1].get(c, v) != v)}
 
 
 def report(stage, result):
@@ -105,6 +111,7 @@ def report(stage, result):
     print('  registers: ' + ', '.join(f"{n} {result['regs'][n]}" for n in equiv.REG_CLASSES))
     print(f"  table cells invariant {result['cells_invariant']}: "
           + ', '.join(f"{n} {result['cells'][n]}" for n in equiv.CELL_CLASSES))
+    print('  different cells by table: ' + ', '.join(f'{t:#x} {n}' for t, n in sorted(result['tables'].items())))
 
 
 def main(argv=None):
@@ -122,7 +129,7 @@ def main(argv=None):
         lines = list(equiv._lines(path))
         ranges = find_ranges(lines, getattr(a, 'chanspec', None))
         if ranges:
-            states += [merged(m) for m in equiv.replay(lines, ranges)]
+            states += with_tables([merged(m) for m in equiv.replay(lines, ranges)])
     if not states:
         print(f"{a.stage}: samples 0")
         return 1

@@ -60,6 +60,18 @@ def test_compare_counts_only_invariant_registers():
     assert (r['samples'], r['every'], r['invariant']) == (2, 3, 2)
     assert dict(r['regs']) == {'equal': 1, 'different': 1}
     assert dict(r['cells']) == {'missing': 1}
+    assert not r['tables']
+
+
+def test_different_cells_are_counted_by_table():
+    r = grid.compare([({}, {(7, 0): (1,), (7, 1): (2,), (9, 0): (3,)})], ({}, {(7, 0): (5,), (7, 1): (2,)}))
+    assert dict(r['tables']) == {7: 1}
+    assert dict(r['cells']) == {'different': 1, 'equal': 1, 'missing': 1}
+
+
+def test_phase_without_table_writes_does_not_count():
+    full = ({}, {(7, 0): (1,)})
+    assert grid.with_tables([({}, {}), full]) == [full]
 
 
 def test_srom_words_uses_byte_offsets():
