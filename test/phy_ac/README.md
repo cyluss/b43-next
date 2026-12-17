@@ -95,8 +95,8 @@ With board files:
 | init | 58 | 508 | 286 | 76 | 58 | 88 | 1006 | 145 | 32 |
 | ch6, 20 MHz | 4 | 504 | 296 | 77 | 36 | 95 | 1062 | 500 | 32 |
 | ch40, 40 MHz | 1 | 529 | 259 | 76 | 100 | 94 | 1259 | 375 | 32 |
-| ch36, 80 MHz | 5 | 486 | 261 | 75 | 59 | 91 | 1263 | 365 | 32 |
-| ch149, 80 MHz | 10 | 482 | 257 | 75 | 59 | 91 | 1256 | 372 | 32 |
+| ch36, 80 MHz | 5 | 486 | 265 | 75 | 55 | 91 | 1263 | 365 | 32 |
+| ch149, 80 MHz | 10 | 482 | 261 | 75 | 55 | 91 | 1256 | 372 | 32 |
 
 Without board files the register counts of every stage are the same. In the init stage 625 cells are equal and 526 are different.
 
@@ -106,7 +106,7 @@ Without board files the register counts of every stage are the same. In the init
 |---|---|---|
 | every stage in which the register counts | 28 | 92 |
 | 5 GHz stages only | 33 | 2 |
-| 80 MHz stages only | 4 | 0 |
+| 80 MHz stages only | 0 | 0 |
 | init only | 26 | 0 |
 | ch40, 40 MHz only | 28 | 0 |
 | ch6, 20 MHz only | 0 | 4 |
