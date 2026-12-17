@@ -79,6 +79,45 @@ wl: M==W 214, M!=W 77, W-varies 28, W-none 189. M==W with the port different 39,
 
 Limit: without the board files, `op_init` returns -2 at its entry (the 5 GHz TX gain file does not load). `mode_init`, `tables_init` and `init_regs` do not run. The ADC words 0x033a-0x0349 then take the warm-cycle values. So this baseline does not test the values that `op_init` writes.
 
+## Grid of four channels and widths (`run_grid.py`, 2026-12-17, #128)
+
+The references are the four `vfio-sta-*` captures of the traces repository at commit `58a3749`. The port runs once for the init stage and once for each channel move. Both sides end at the first MAC enable after the stage.
+
+    python3 build_ac_trace.py            # in a job, AC_TRACE goes to $AJOB_OUT_DIR
+    python3 run_grid.py BOARD_DIR --bin AC_TRACE --out DIR [--fw DIR]
+
+A register or cell counts only when its last value is the same in all macOS samples of the stage.
+
+With board files:
+
+| Stage | Samples | Registers | Equal | Equal in written bits | Different | Missing | Cells equal | Cells different | Cells missing |
+|---|---|---|---|---|---|---|---|---|---|
+| init | 58 | 508 | 286 | 76 | 58 | 88 | 1006 | 145 | 32 |
+| ch6, 20 MHz | 4 | 504 | 296 | 77 | 36 | 95 | 1062 | 500 | 32 |
+| ch40, 40 MHz | 1 | 529 | 259 | 76 | 100 | 94 | 1259 | 375 | 32 |
+| ch36, 80 MHz | 5 | 486 | 261 | 75 | 59 | 91 | 1263 | 365 | 32 |
+| ch149, 80 MHz | 10 | 482 | 257 | 75 | 59 | 91 | 1256 | 372 | 32 |
+
+Without board files the register counts of every stage are the same. In the init stage 625 cells are equal and 526 are different.
+
+`scope.tsv` in the output folder has one row for each register that differs. Registers by scope:
+
+| Scope | Different | Missing |
+|---|---|---|
+| every stage in which the register counts | 28 | 92 |
+| 5 GHz stages only | 33 | 2 |
+| 80 MHz stages only | 4 | 0 |
+| init only | 26 | 0 |
+| ch40, 40 MHz only | 28 | 0 |
+| ch6, 20 MHz only | 0 | 4 |
+| other | 14 | 0 |
+
+Limits:
+
+- The 40 MHz stage has one sample. Every register counts as invariant there, also one that changes from run to run. So its 100 different registers are an upper bound, and the 28 registers of "ch40 only" are not proven differences.
+- A difference from macOS is not by itself a fault. A fix needs a measurement on the device.
+- The captures hold no values for the redacted accesses, so those are not compared.
+
 ## Why the order score is low
 
 - The macOS driver is not wl. Our code follows wl's order (it is scored against the D6220 wl captures in `../unit`).
