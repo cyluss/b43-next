@@ -1,6 +1,6 @@
 """Scores the AC-PHY port against the four macOS grid captures (#128).
 
-  python3 run_grid.py BOARD_DIR --bin AC_TRACE [--out DIR] [--fw DIR]
+  python3 run_grid.py BOARD_DIR [--bin AC_TRACE] [--out DIR] [--fw DIR]
 
 BOARD_DIR is bcm43602-rev1/macbook-pro-2015 of a b43-next-traces checkout. It
 has srom.txt (words 0-255, MAC words 0) and the captures. Words 256-511 come
@@ -63,7 +63,7 @@ def run_port(a, *, name, channel, width, oracle):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n', maxsplit=1)[0])
     ap.add_argument('board', type=pathlib.Path)
-    ap.add_argument('--bin', required=True)
+    ap.add_argument('--bin', default=os.path.join(os.environ.get('AJOB_IN_DIR', ''), 'ac_trace'))
     ap.add_argument('--out', default=os.environ.get('AJOB_OUT_DIR'), type=pathlib.Path)
     ap.add_argument('--fw', default='')
     a = ap.parse_args(argv)
