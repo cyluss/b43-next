@@ -12,6 +12,7 @@ each cell for the move stage. Its reads come from the first macOS range of
 the same stage. It is cut at our first MAC enable. Only counts are printed.
 """
 import argparse
+import collections
 import os
 import pathlib
 import re
@@ -25,6 +26,7 @@ import srom_public
 # folder, channel, width, chanspec
 CELLS = (('vfio-sta-2g6-20', 6, 20, 0x1006), ('vfio-sta-5g36-40', 40, 40, 0xd926),
          ('vfio-sta-5g36-80', 36, 80, 0xe02a), ('vfio-sta-5g149-80', 149, 80, 0xe09b))
+GROUPS = {'5 GHz': {c[0] for c in CELLS if c[1] > 14}, '80 MHz': {c[0] for c in CELLS if c[2] == 80}}
 HERE = pathlib.Path(__file__).resolve().parent
 
 
@@ -60,6 +62,23 @@ def run_port(a, *, name, channel, width, oracle):
     return rc, str(cut)
 
 
+def write_scope(path, results):
+    """Prints how many registers differ in which captures. path gets one row
+    per register with its class in each stage (- means not invariant there)."""
+    counts = collections.Counter()
+    rows = ['\t'.join(('kind', 'addr', 'different', 'missing', *results))]
+    for kind, addr in sorted(set().union(*(r['by_reg'] for r in results.values()))):
+        stages = {s: r['by_reg'][kind, addr] for s, r in results.items() if (kind, addr) in r['by_reg']}
+        scopes = [grid.scope(stages, cls, GROUPS) for cls in ('different', 'missing')]
+        counts.update((cls, s) for cls, s in zip(('different', 'missing'), scopes) if s)
+        if any(scopes):
+            rows.append('\t'.join((kind, f'{addr:#06x}', *(s or '-' for s in scopes), *(stages.get(s, '-') for s in results))))
+    path.write_text('\n'.join(rows) + '\n')
+    print('registers by scope:')
+    for (cls, name), n in sorted(counts.items()):
+        print(f'  {cls}, {name}: {n}')
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n', maxsplit=1)[0])
     ap.add_argument('board', type=pathlib.Path)
@@ -83,7 +102,8 @@ def main(argv=None):
     rc, port = run_port(a, name='init', channel=1, width=20, oracle=oracle)
     failed += rc != 0
     files = [phase_file(a.board, c[0], p) for c in CELLS for p in ('boot', 'sta')]
-    grid.main(['init', port, *files])
+    results = {'init': grid.score(port, files)}
+    grid.report('init', results['init'])
 
     for cell, channel, width, chanspec in CELLS:
         ops = phase_file(a.board, cell, 'sta')
@@ -91,7 +111,9 @@ def main(argv=None):
         write_oracle(oracle, ops, chanspec)
         rc, port = run_port(a, name=cell, channel=channel, width=width, oracle=oracle)
         failed += rc != 0
-        grid.main(['move', port, hex(chanspec), ops])
+        results[cell] = grid.score(port, [ops], chanspec)
+        grid.report('move', results[cell])
+    write_scope(a.out / 'scope.tsv', results)
     return 1 if failed else 0
 
 

@@ -74,6 +74,25 @@ def test_phase_without_table_writes_does_not_count():
     assert grid.with_tables([({}, {}), full]) == [full]
 
 
+def test_scope_names_the_widest_group_that_fits():
+    groups = {'5 GHz': {'b', 'c', 'd'}, '80 MHz': {'c', 'd'}}
+    bad, ok = 'different', 'equal'
+    assert grid.scope({'a': bad, 'b': bad, 'c': bad, 'd': bad}, bad, groups) == 'every stage'
+    assert grid.scope({'a': ok, 'b': bad, 'c': bad, 'd': bad}, bad, groups) == '5 GHz'
+    assert grid.scope({'a': ok, 'b': ok, 'c': bad, 'd': bad}, bad, groups) == '80 MHz'
+    assert grid.scope({'a': ok, 'b': bad, 'c': ok, 'd': ok}, bad, groups) == 'one stage'
+    assert grid.scope({'a': bad, 'b': bad, 'c': ok, 'd': ok}, bad, groups) == 'other'
+    assert grid.scope({'a': ok}, bad, groups) is None
+
+
+def test_scope_file_has_one_row_for_each_register_that_differs(tmp_path):
+    results = {'init': {'by_reg': {('PHY', 1): 'different', ('PHY', 2): 'equal'}},
+               'x': {'by_reg': {('PHY', 1): 'different'}}}
+    run_grid.write_scope(tmp_path / 's.tsv', results)
+    rows = (tmp_path / 's.tsv').read_text().splitlines()
+    assert rows[1:] == ['PHY\t0x0001\tevery stage\t-\tdifferent\tdifferent']
+
+
 def test_srom_words_uses_byte_offsets():
     text = "0x000: 0001 0002 0003 0004 0005 0006 0007 0008\n0x010: 0009 000a 000b 000c 000d 000e 000f 0010\n"
     assert run_grid.srom_words(text) == {i: i + 1 for i in range(16)}

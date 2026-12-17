@@ -96,13 +96,39 @@ def compare(states, port):
     """states and port are (registers, cells) pairs. Returns the counts."""
     full = [{k: v for k, (v, kn) in regs.items() if kn == equiv.FULL} for regs, _ in states]
     inv, cinv = invariant(full), invariant([c for _, c in states])
-    regs = collections.Counter(equiv.classify(port[0].get(k), v) for k, v in inv.items())
+    by_reg = {k: equiv.classify(port[0].get(k), v) for k, v in inv.items()}
+    regs = collections.Counter(by_reg.values())
     cells = collections.Counter(
         'missing' if c not in port[1] else ('equal' if port[1][c] == v else 'different')
         for c, v in cinv.items())
     return {'samples': len(states), 'every': len(set(full[0]).intersection(*full[1:])),
-            'invariant': len(inv), 'regs': regs, 'cells_invariant': len(cinv), 'cells': cells,
+            'invariant': len(inv), 'regs': regs, 'by_reg': by_reg, 'cells_invariant': len(cinv), 'cells': cells,
             'tables': collections.Counter(c[0] for c, v in cinv.items() if port[1].get(c, v) != v)}
+
+
+def score(port_trace, ops, chanspec=None):
+    """compare() of one port trace with the phases or moves of the ops files."""
+    states = []
+    for path in ops:
+        lines = list(equiv._lines(path))
+        ranges = find_ranges(lines, chanspec)
+        if ranges:
+            states += with_tables([merged(m) for m in equiv.replay(lines, ranges)])
+    return compare(states, merged(equiv.replay(port_trace))) if states else None
+
+
+def scope(stages, cls, groups):
+    """Where a register has class cls. stages is {stage: class} with the stages
+    that can be compared. groups is {name: stage set}, widest first."""
+    bad = {s for s, c in stages.items() if c == cls}
+    if not bad:
+        return None
+    if len(stages) > 1 and bad == set(stages):
+        return 'every stage'
+    for name, members in groups.items():
+        if len(bad) > 1 and bad == members & set(stages):
+            return name
+    return 'one stage' if len(bad) == 1 else 'other'
 
 
 def report(stage, result):
@@ -124,16 +150,11 @@ def main(argv=None):
             p.add_argument('chanspec', type=lambda s: int(s, 16))
         p.add_argument('ops', nargs='+')
     a = ap.parse_args(argv)
-    states = []
-    for path in a.ops:
-        lines = list(equiv._lines(path))
-        ranges = find_ranges(lines, getattr(a, 'chanspec', None))
-        if ranges:
-            states += with_tables([merged(m) for m in equiv.replay(lines, ranges)])
-    if not states:
+    result = score(a.port_trace, a.ops, getattr(a, 'chanspec', None))
+    if result is None:
         print(f"{a.stage}: samples 0")
         return 1
-    report(a.stage, compare(states, merged(equiv.replay(a.port_trace))))
+    report(a.stage, result)
     return 0
 
 
