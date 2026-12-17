@@ -1,5 +1,6 @@
 """Tests of grid.py with synthetic ops only (#128)."""
 import pathlib
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -91,6 +92,12 @@ def test_scope_file_has_one_row_for_each_register_that_differs(tmp_path):
     run_grid.write_scope(tmp_path / 's.tsv', results)
     rows = (tmp_path / 's.tsv').read_text().splitlines()
     assert rows[1:] == ['PHY\t0x0001\tevery stage\t-\tdifferent\tdifferent']
+
+
+def test_binary_without_execute_bit_is_copied_with_it(tmp_path):
+    (tmp_path / 'in').write_text('#!/bin/sh\nexit 3\n')
+    (tmp_path / 'in').chmod(0o644)
+    assert subprocess.run([run_grid.executable_copy(tmp_path / 'in', tmp_path)], check=False).returncode == 3
 
 
 def test_srom_words_uses_byte_offsets():

@@ -16,6 +16,7 @@ import collections
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
@@ -49,6 +50,14 @@ def write_oracle(path, ops, chanspec=None):
     start, end = grid.find_ranges(lines, chanspec)[0]
     with open(path, 'w') as f:
         f.writelines(ln for ln in lines if (n := grid.NUMBER.search(ln)) and start <= int(n[1]) <= end)
+
+
+def executable_copy(binary, out):
+    """A copy of binary in out with the execute bit, which a copy from a build host does not keep."""
+    path = out / 'ac_trace'
+    shutil.copyfile(binary, path)
+    path.chmod(0o755)
+    return str(path)
 
 
 def run_port(a, *, name, channel, width, oracle):
@@ -89,7 +98,8 @@ def main(argv=None):
     if a.out is None:
         ap.error('--out is needed outside a job')
     a.out.mkdir(parents=True, exist_ok=True)
-    words = srom_words((a.board / 'srom.txt').read_text())
+    a.bin = executable_copy(a.bin, a.out)
+    words =srom_words((a.board / 'srom.txt').read_text())
     words |= srom_public.public_words(equiv._lines(phase_file(a.board, CELLS[0][0], 'boot')))
     print(f'srom words {len(words)}')
     if len(words) != srom_public.WORDS:
