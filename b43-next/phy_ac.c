@@ -6817,6 +6817,9 @@ static void b43_phy_ac_afe_gain_regs_reemit(struct b43_wldev *dev)
  * trace (black-box, about 70 setups, ops #22487-#381365), with no read
  * before them: a per-chip constant, not band, channel, calibration or SROM
  * dependent. One card was observed, so board-to-board change is not checked.
+ * Its gain in step 3 is 0x00bf at 80 MHz too, as at 40 MHz (#131).
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-5g36-80/
+ *   vfio-sta-redacted-ops.txt.gz; 390166-390169]
  */
 static void b43_phy_ac_chanspec_tail(struct b43_wldev *dev)
 {
@@ -6840,7 +6843,8 @@ static void b43_phy_ac_chanspec_tail(struct b43_wldev *dev)
 
 	if (b43_current_band(dev->wl) != NL80211_BAND_5GHZ)
 		gain = 0x00ff;
-	else if (dev->wl->hw->conf.chandef.width == NL80211_CHAN_WIDTH_80)
+	else if (dev->wl->hw->conf.chandef.width == NL80211_CHAN_WIDTH_80 &&
+		 !is_43602)
 		gain = 0x0100;
 
 	/*
