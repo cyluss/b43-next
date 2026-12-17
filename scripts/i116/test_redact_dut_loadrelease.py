@@ -141,7 +141,7 @@ def test_redact_release_end_to_end_has_no_leaks():
     ]
     result = lr.redact_release(lines=phase, boot_lines=boot, station=[STA], ap=[AP], ssid=[SSID])
     assert result.leaks == {"station_mac": 0, "ap_mac": 0, "ssid": 0, "srom_mac": 0, "key_port": 0, "other": 0, "ascii_run": 0,
-                            "key_table": 0, "unknown_core": 0}
+                            "key_table": 0, "unknown_core": 0, "rcmta_mac": 0}
     assert "#100 " in "\n".join(result.lines)  # chanspec kept
     assert result.stats["key_port_count"] == 1
     assert "0x090: 0000 0000 0000" in result.srom
@@ -227,6 +227,23 @@ def test_redact_key_table_zeroes_table_values_only():
     assert lr.key_table_count(out) == 0
     assert [a == b for a, b in zip(lines, out)] == [True, False, False, True, True]
     assert out[1] == "  1.0 #1 cpu0 OBJ.WR addr=0x110c val=0x0000 sel=0x10000"
+
+
+def test_redact_release_zeroes_unlisted_rcmta_row_and_keeps_flags():
+    boot = _srom_lines()
+    phase = [
+        *boot,
+        "  1.0 #200 cpu0 OBJ.WR addr=0x0062 val=0x0d0c0b0a sel=0x40000",
+        "  1.0 #201 cpu0 OBJ.RD addr=0x0063 val=0x80060f0e sel=0x40000",
+        "  1.0 #202 cpu0 OBJ.RD addr=0x0064 val=0xffffffff sel=0x40000",
+    ]
+    assert lr.rcmta_mac_count(phase) == 2
+    result = lr.redact_release(lines=phase, boot_lines=boot, station=[STA], ap=[AP], ssid=[SSID])
+    assert result.leaks["rcmta_mac"] == 0
+    assert result.stats["rcmta_count"] == 2
+    assert result.lines[-3].endswith("val=0x00000000 sel=0x40000")
+    assert result.lines[-2].endswith("val=0x80060000 sel=0x40000")
+    assert result.lines[-1].endswith("val=0xffffffff sel=0x40000")
 
 
 def test_unknown_core_count():

@@ -312,6 +312,34 @@ def key_table_count(lines):
     return sum(1 for line in lines if _key_table_match(line))
 
 
+# RCMTA (sel 0x40000, #127): cell 2r holds MAC bytes 0-3 of row r, the low half of
+# cell 2r+1 holds bytes 4-5 and its high half the flags. Every row is redacted.
+RCMTA_SEL = "0x40000"
+
+
+def _rcmta_redacted(line):
+    """The line with the MAC bytes of an RCMTA cell set to 0, or None when there is nothing to set."""
+    m = _OBJ.search(line)
+    if not m or m.group(4) != RCMTA_SEL:
+        return None
+    value, digits = int(m.group(3), 16), m.group(3)
+    new = value & 0xFFFF0000 if int(m.group(2), 16) % 2 else 0
+    if value == new or value == 0xFFFFFFFF:
+        return None
+    return line[: m.start(3)] + f"{new:0{len(digits)}x}" + line[m.end(3) :]
+
+
+def redact_rcmta(lines):
+    """Zero the MAC bytes of all RCMTA rows, keep the flags. Return (lines, changed line count)."""
+    new = [_rcmta_redacted(line) for line in lines]
+    return [line if n is None else n for line, n in zip(lines, new)], sum(n is not None for n in new)
+
+
+def rcmta_mac_count(lines):
+    """Count of RCMTA cells with MAC bytes that are not 0."""
+    return sum(1 for line in lines if _rcmta_redacted(line) is not None)
+
+
 def unknown_core_count(lines):
     """Count of accesses that the decoder could not give to a core. The other checks do not see them."""
     return sum(1 for line in lines if _UNKNOWN_CORE.search(line))
@@ -344,6 +372,7 @@ def leak_counts(*, lines, srom_mac, station, ap, ssid, srom):
         "ascii_run": ascii_run_count(lines),
         "key_table": key_table_count(lines),
         "unknown_core": unknown_core_count(lines),
+        "rcmta_mac": rcmta_mac_count(lines),
     }
 
 
@@ -358,6 +387,7 @@ def redact_release(*, lines, boot_lines, station, ap, ssid):
         raise ValueError("SROM MAC words differ from boot phase")
     out, stats = rs.redact(lines=lines, spans=whole_span(lines))
     out, stats["key_table_count"] = redact_key_table(out)
+    out, stats["rcmta_count"] = redact_rcmta(out)
     parts = set().union(srom_mac, *(mac_parts(m) for m in [*station, *ap]))
     out, stats["mac_part_count"] = redact_values(lines=out, parts=parts)
     needles = {"mac": [*station, *ap], "ssid": ssid}
@@ -375,15 +405,17 @@ def redact_release(*, lines, boot_lines, station, ap, ssid):
 # - SROM words 0x48-0x4a: station MAC, each word big-endian (b43 sprom_get_mac).
 # - SHM 0x078c-0x0791 (sel 0x10000): station MAC, little-endian words.
 # - RCMTA (sel 0x40000): row r is cells 2r (MAC bytes 0-3) and 2r+1 (bytes 4-5,
-#   flags above). Row 0x3e is the BSSID (AP), row 0x3f the station.
+#   flags above). Row 0x3e is the BSSID (AP), row 0x3f the station. The role of
+#   the other rows is not known: "other". They count in reads as well, because a
+#   block write has no values (#127).
 # - AMT data port 0x42a after a 0x428 control write: three little-endian words.
 #   The role is not known, so these MACs are "other" and are redacted as well.
 # All-zero and all-ones MACs and incomplete fields are skipped.
 
 SROM_MAC_WORDS = (0x48, 0x49, 0x4A)
 SHM_MACADDR = 0x078C
-RCMTA_SEL = "0x40000"
 RCMTA_ROLE = {0x3E: ("ap", "rcmta_bssid"), 0x3F: ("station", "rcmta_self")}
+RCMTA_OTHER = ("other", "rcmta_other")
 AMT_CTL = 0x0428
 AMT_DATA = 0x042A
 _SROM_RD = re.compile(r"\bSROM\.RD\s+word=0x([0-9a-fA-F]+)\s+val=0x([0-9a-fA-F]+)")
@@ -414,6 +446,24 @@ def _srom_mac(lines):
     return mac if _real(mac) else None
 
 
+def _rcmta_macs(lines):
+    """Yield (role, source, MAC) of each RCMTA row: writes of the rows with a role, any access of the others."""
+    low = {}
+    for line in lines:
+        m = _OBJ.search(line)
+        if not m or m.group(4) != RCMTA_SEL or len(m.group(3)) != 8:
+            continue
+        (row, half), value = divmod(int(m.group(2), 16), 2), int(m.group(3), 16)
+        if m.group(1) == "RD" and row in RCMTA_ROLE:
+            continue
+        key = (m.group(1), row)
+        if half == 0:
+            low[key] = value
+        elif key in low:
+            mac = low.pop(key).to_bytes(4, "little") + (value & 0xFFFF).to_bytes(2, "little")
+            yield *RCMTA_ROLE.get(row, RCMTA_OTHER), mac
+
+
 def find_macs(lines):
     """Return MacFinds: station, AP and other MACs (in order, repeats kept) and counts per source."""
     finds = {"station": [], "ap": [], "other": []}
@@ -427,7 +477,9 @@ def find_macs(lines):
     srom = _srom_mac(lines)
     if srom:
         add("station", "srom", srom)
-    shm, rows, amt = {}, {}, None
+    for role, source, mac in _rcmta_macs(lines):
+        add(role, source, mac)
+    shm, amt = {}, None
     for line in lines:
         m = _OBJ.search(line)
         if m and m.group(1) == "WR":
@@ -437,14 +489,6 @@ def find_macs(lines):
                 if addr == SHM_MACADDR + 4 and len(shm) == 3:
                     add("station", "shm_macaddr", b"".join(shm[SHM_MACADDR + 2 * i].to_bytes(2, "little") for i in range(3)))
                     shm = {}
-            elif sel == RCMTA_SEL and len(digits) == 8 and addr // 2 in RCMTA_ROLE:
-                row, half = divmod(addr, 2)
-                cells = rows.setdefault(row, {})
-                cells[half] = int(digits, 16)
-                if half == 1 and 0 in cells:
-                    mac = cells[0].to_bytes(4, "little") + (cells[1] & 0xFFFF).to_bytes(2, "little")
-                    add(*RCMTA_ROLE[row], mac)
-                    rows[row] = {}
             continue
         r = _REG_WR.search(line)
         if not r:

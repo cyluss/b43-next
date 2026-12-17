@@ -8,8 +8,8 @@ all 20261213-* runs and 20261210-232351.
 --ssid-file: the SSID bytes (one SSID per line).
 --station-mac-file, --ap-mac-file (optional, #121): one MAC per line (several
 AP MACs allowed). The tool finds the MACs in the decoded ops of all files
-(lib_dut_loadrelease.find_macs: SROM MAC words, SHM 0x078c, RCMTA rows 0x3e
-and 0x3f, AMT). A given file must agree with the trace. Without a file the
+(lib_dut_loadrelease.find_macs: SROM MAC words, SHM 0x078c, all RCMTA rows,
+AMT). A given file must agree with the trace. Without a file the
 found MACs are used. Contradicting or missing MACs: exit 1.
 Paths named wljoin*, psk*, brcmfmac*.txt or under NetworkManager are refused.
 
@@ -43,7 +43,8 @@ sys.path.insert(0, str(_HERE))
 import lib_dut_loadrelease as lr  # noqa: E402
 
 PHASES = ("boot", "sta", "assoc", "upload", "download", "idle")
-LEAK_KEYS = ("station_mac", "ap_mac", "ssid", "srom_mac", "key_port", "other", "ascii_run", "key_table", "unknown_core")
+LEAK_KEYS = ("station_mac", "ap_mac", "ssid", "srom_mac", "key_port", "other", "ascii_run", "key_table", "unknown_core",
+             "rcmta_mac")
 RAW_KEYS = ("keep", "bar2", "guest_stack", "psm_sample", "other")
 
 
