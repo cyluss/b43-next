@@ -4,6 +4,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import grid  # noqa: E402
+import run_grid  # noqa: E402
 
 RESET_ON, RESET_OFF = 'WRAP.WR off=0x0800 val=0x00000001', 'WRAP.WR off=0x0800 val=0x00000000'
 MAC_ON, MAC_OFF = 'MAC.MCTRL val=0x00000001', 'MAC.MCTRL val=0x00000000'
@@ -59,3 +60,8 @@ def test_compare_counts_only_invariant_registers():
     assert (r['samples'], r['every'], r['invariant']) == (2, 3, 2)
     assert dict(r['regs']) == {'equal': 1, 'different': 1}
     assert dict(r['cells']) == {'missing': 1}
+
+
+def test_srom_words_uses_byte_offsets():
+    text = "0x000: 0001 0002 0003 0004 0005 0006 0007 0008\n0x010: 0009 000a 000b 000c 000d 000e 000f 0010\n"
+    assert run_grid.srom_words(text) == {i: i + 1 for i in range(16)}
