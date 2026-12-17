@@ -57,9 +57,17 @@ def test_find_macs_all_sources():
 
 
 def test_find_macs_skips_zero_rows_and_incomplete_fields():
-    lines = _rcmta(0x3E, bytes(6), flags=0) + _shm(STA)[:2] + _srom(STA)[:2] + _rcmta(0x3D, PEER)
+    lines = _rcmta(0x3E, bytes(6), flags=0) + _shm(STA)[:2] + _srom(STA)[:2] + _rcmta(0x31, PEER)[:1]
     found = lr.find_macs(lines)
     assert not found.station and not found.ap and not found.other
+
+
+@pytest.mark.parametrize("op", ["WR", "RD"])
+def test_find_macs_other_rcmta_row(op):
+    lines = [line.replace("OBJ.WR", f"OBJ.{op}") for line in _rcmta(0x31, PEER)]
+    found = lr.find_macs(lines)
+    assert (found.station, found.ap, found.other) == ([], [], [PEER])
+    assert found.sources == {"rcmta_other": 1}
 
 
 def test_find_macs_differing_srom_words_conflict():
