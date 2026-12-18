@@ -86,6 +86,13 @@ The references are the four `vfio-sta-*` captures of the traces repository at co
     python3 build_ac_trace.py            # in a job, AC_TRACE goes to $AJOB_OUT_DIR
     python3 run_grid.py BOARD_DIR --bin AC_TRACE --out DIR [--fw DIR]
 
+As jobs, the trace match (`run_trace_match.py`) is two jobs (#182):
+
+1. Build job: `uv run test/phy_ac/build_ac_trace.py`, kind `build`, on the build host (kang-pc-arch). An arm sets `AC_EXTRA_CFLAGS` on this job. The run job does not build, so the variable has no effect there.
+2. Run job: `uv run test/phy_ac/run_trace_match.py` on mbp with `--input-job <build job>`. It reads `ac_trace` from `$AJOB_IN_DIR`.
+
+Without an input build job, `run_grid.py` stops with exit 2 and a stderr line that names the missing `ac_trace` path.
+
 A register or cell counts only when its last value is the same in all macOS samples of the stage.
 
 With board files:

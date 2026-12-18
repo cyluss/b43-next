@@ -52,6 +52,14 @@ def write_oracle(path, ops, chanspec=None):
         f.writelines(ln for ln in lines if (n := grid.NUMBER.search(ln)) and start <= int(n[1]) <= end)
 
 
+def missing_binary_message(binary):
+    """None when binary exists, else the stderr line that names the missing build input (#182)."""
+    if os.path.isfile(binary):
+        return None
+    return (f'run_grid: ac_trace not found at {binary!r}. The job needs an input build job: '
+            'submit test/phy_ac/build_ac_trace.py first, then this job with --input-job <build job>')
+
+
 def executable_copy(binary, out):
     """A copy of binary in out with the execute bit, which a copy from a build host does not keep."""
     path = out / 'ac_trace'
@@ -97,6 +105,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.out is None:
         ap.error('--out is needed outside a job')
+    if (msg := missing_binary_message(a.bin)) is not None:
+        print(msg, file=sys.stderr)
+        return 2
     a.out.mkdir(parents=True, exist_ok=True)
     a.bin = executable_copy(a.bin, a.out)
     words =srom_words((a.board / 'srom.txt').read_text())
