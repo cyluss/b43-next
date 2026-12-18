@@ -511,6 +511,85 @@ static void b43_phy_ac_r176(struct b43_wldev *dev, u16 bit, bool high)
 			b43_phy_ac_r176_set(modparam_bcm43602_r176_macos, bit, high));
 }
 
+/*
+ * Test arm of #177 (chip 0xaa52, PHY rev 18), off by default: four registers
+ * that macOS writes in the channel setup and this driver does not.
+ *
+ * bcm43602_chan_setup_macos = GROUPS,W1,...,W8. GROUPS has one bit for each
+ * group, and the words are in the order of enum b43_phy_ac_chset_word. The
+ * runs take the words from the public capture (test/phy_ac/make_chset_arg.py),
+ * so no captured value is in this file. With fewer than 9 elements the arm is
+ * off.
+ *
+ *  - B43_CHSET_AFE: 0x1749 has one word in the mode init and one after the
+ *    AFE bank goes off.
+ *  - B43_CHSET_TABLE: 0x0363 (read-modify-write, the word follows the band)
+ *    and 0x16db (one word), around the first #176 step of 0x0176.
+ *  - B43_CHSET_FARROW: 0x0d32, after 0x0197 and 0x0198. The word follows the
+ *    width.
+ *
+ * macOS writes the second group only in the init and when the band changes,
+ * and the third only in the init and when the width changes. This driver does
+ * the full setup on each channel move, so the arm writes them each time.
+ */
+#define B43_CHSET_AFE		0x1
+#define B43_CHSET_TABLE		0x2
+#define B43_CHSET_FARROW	0x4
+/* The bits of 0x0363 that differ between the two bands in the captures. */
+#define B43_CHSET_0363_MASK	0x0087
+
+enum b43_phy_ac_chset_word {
+	B43_CHSET_W_GROUPS,
+	B43_CHSET_W_1749_ON,
+	B43_CHSET_W_1749_OFF,
+	B43_CHSET_W_0363_2G,
+	B43_CHSET_W_0363_5G,
+	B43_CHSET_W_16DB,
+	B43_CHSET_W_0D32_20,	/* the three widths in the order of enum b43_ppr_bw */
+	B43_CHSET_W_0D32_40,
+	B43_CHSET_W_0D32_80,
+	B43_CHSET_W_NUM,
+};
+
+static ushort modparam_bcm43602_chan_setup_macos[B43_CHSET_W_NUM];
+static unsigned int modparam_bcm43602_chan_setup_macos_count;
+module_param_array_named(bcm43602_chan_setup_macos, modparam_bcm43602_chan_setup_macos,
+			 ushort, &modparam_bcm43602_chan_setup_macos_count, 0444);
+MODULE_PARM_DESC(bcm43602_chan_setup_macos, "BCM43602 (#177) test arm: group bits (1 = PHY 0x1749, 2 = 0x0363 and 0x16db, 4 = 0x0d32), then 8 words: 0x1749 on, off; 0x0363 at 2.4, 5 GHz; 0x16db; 0x0d32 at 20, 40, 80 MHz; fewer than 9 = off (default)");
+
+/* True when @group of the #177 arm applies. */
+static bool b43_phy_ac_chan_setup_on(unsigned int count, u16 groups, u16 group,
+				     u16 chip_id, u8 phy_rev)
+{
+	return count == B43_CHSET_W_NUM && (groups & group) &&
+	       chip_id == 0xaa52 && phy_rev == 18;
+}
+
+/* The 0x0d32 word of a channel width. */
+static enum b43_phy_ac_chset_word b43_phy_ac_chan_setup_0d32(enum nl80211_chan_width width)
+{
+	return B43_CHSET_W_0D32_20 + b43_ppr_bw(width);
+}
+
+/*
+ * One access of the #177 arm: the bits @mask of @reg from word @w. A full
+ * write for mask 0xffff, else a read-modify-write. No access when @group is off.
+ */
+static void b43_phy_ac_chan_setup(struct b43_wldev *dev, u16 group, u16 reg,
+				  u16 mask, enum b43_phy_ac_chset_word w)
+{
+	const ushort *words = modparam_bcm43602_chan_setup_macos;
+
+	if (!b43_phy_ac_chan_setup_on(modparam_bcm43602_chan_setup_macos_count,
+				      words[B43_CHSET_W_GROUPS], group,
+				      dev->dev->chip_id, dev->phy.rev))
+		return;
+	if (mask == 0xffff)
+		b43_phy_write(dev, reg, words[w]);
+	else
+		b43_phy_maskset(dev, reg, (u16)~mask, words[w] & mask);
+}
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -938,6 +1017,8 @@ static void b43_phy_ac_mode_init(struct b43_wldev *dev)
 	b43_phy_write(dev, 0x1726, 0x0000);
 	b43_phy_write(dev, 0x1727, 0x0000);
 	b43_phy_write(dev, 0x1750, 0x0000);
+	/* #177 arm */
+	b43_phy_ac_chan_setup(dev, B43_CHSET_AFE, 0x1749, 0xffff, B43_CHSET_W_1749_ON);
 
 	/*
 	 * Through the helper rather than inline, so that @status_mask follows
@@ -4749,9 +4830,16 @@ static u16 b43_phy_ac_post_rfseq_misc_setup(struct b43_wldev *dev)
 	if (hweight8(dev->phy.ac->coremask) != dev->phy.ac->num_cores)
 		b43_phy_ac_rxcore_setstate(dev, dev->phy.ac->coremask);
 
-	/* #176 arm: macOS does this right before the lock of the TX gain table */
+	/*
+	 * #176 and #177 arms: macOS does these three right before the lock of
+	 * the TX gain table.
+	 */
+	b43_phy_ac_chan_setup(dev, B43_CHSET_TABLE, 0x0363, B43_CHSET_0363_MASK,
+			      b43_current_band(dev->wl) == NL80211_BAND_5GHZ ?
+			      B43_CHSET_W_0363_5G : B43_CHSET_W_0363_2G);
 	b43_phy_ac_r176(dev, B43_R176_BAND_BIT,
 			b43_current_band(dev->wl) == NL80211_BAND_5GHZ);
+	b43_phy_ac_chan_setup(dev, B43_CHSET_TABLE, 0x16db, 0xffff, B43_CHSET_W_16DB);
 	gate = b43_phy_ac_tbl_write_lock(dev);
 	if (dev->dev->chip_id == 0xaa52) {
 		/*
@@ -5846,6 +5934,9 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 		b43_phy_write(dev, 0x0197, 0x001e);
 		b43_phy_write(dev, 0x0198, 0x0014);
 	}
+	/* #177 arm */
+	b43_phy_ac_chan_setup(dev, B43_CHSET_FARROW, 0x0d32, 0xffff,
+			      b43_phy_ac_chan_setup_0d32(dev->phy.ac->cal_width));
 	b43_phy_ac_tbl_write_unlock(dev, gate);
 
 	/*
@@ -8343,6 +8434,9 @@ static void b43_phy_ac_afe_arm(struct b43_wldev *dev,
 	b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x0002, 0);
 	b43_phy_write(dev, 0x0417, v417);
 	b43_phy_write(dev, 0x0416, v416);
+	if (mode == B43_PHY_AC_AFE_OFF)		/* #177 arm */
+		b43_phy_ac_chan_setup(dev, B43_CHSET_AFE, 0x1749, 0xffff,
+				      B43_CHSET_W_1749_OFF);
 }
 
 /*

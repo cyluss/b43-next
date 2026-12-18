@@ -17,8 +17,10 @@ arm must not have all fields. It prints counts and pass or fail, no value.
 Arm lpf49 (#143) is different when it is off: if the chip already has the
 capture value, its line is a note and the check of the other arms can pass.
 This is the expected case when arm afe728 is on and the radio follows it.
-Arms ana (#175) and regrst (#176) get the same note: the chip can have the
-words at reset.
+Arms ana (#175), regrst (#176) and chset1, chset2, chset4 (#177) get the same
+note: the chip can have the words at reset.
+The three #177 arms are the groups of one module argument. One run of
+make_chset_arg.py gives the argument for all of them that are named.
 --mode chip also prints "chip_clear <name>: pass" for PHY 0x0460 and 0x0410
 when no bit of the register is set, or "fail" when a bit is set (#146). These
 lines do not depend on the arms and do not change the exit code.
@@ -30,16 +32,19 @@ import subprocess
 import sys
 
 import make_ana_arg
+import make_chset_arg
 import make_r176_arg
 import make_regrst_arg
 
 HERE = pathlib.Path(__file__).resolve().parent
 BOARD_DEFAULT = '/home/kang/repos/b43-next-traces/bcm43602-rev1/macbook-pro-2015'
-MAKERS = ('tpc80', 'r08ec', 'r33', 'clip', 'lpf49', 'afe728', 'ana', 'regrst', 'r176')
-# These can have the capture value without their arm (#143, #175, #176), so that is no failure.
-OFF_MAY_EQUAL = ('lpf49', 'ana', 'regrst')
+# The group bits of the #177 arm.
+CHSET = {'chset1': 1, 'chset2': 2, 'chset4': 4}
+MAKERS = ('tpc80', 'r08ec', 'r33', 'clip', 'lpf49', 'afe728', 'ana', 'regrst', 'r176', *CHSET)
+# These can have the capture value without their arm (#143, #175-#177), so that is no failure.
+OFF_MAY_EQUAL = ('lpf49', 'ana', 'regrst', *CHSET)
 # These have an array argument.
-ARRAYS = ('ana', 'regrst', 'r176')
+ARRAYS = ('ana', 'regrst', 'r176', *CHSET)
 # Registers of which no bit is expected to be set on the chip (#146, #147).
 CLEAR_REGISTERS = (('phy_0460', 'PHY', 0x0460), ('phy_0410', 'PHY', 0x0410))
 # MMIO (address, data) register pairs of b43.h.
@@ -49,7 +54,7 @@ ACCESS = {'PHY': (0x3fc, 0x3fe), 'RAD': (0x3d8, 0x3da)}
 def maker_path(name):
     if name not in MAKERS:
         raise ValueError(f'unknown maker {name!r}, use one of {", ".join(MAKERS)}')
-    return HERE / f'make_{name}_arg.py'
+    return HERE / f'make_{"chset" if name in CHSET else name}_arg.py'
 
 
 def maker_names(text):
@@ -57,21 +62,27 @@ def maker_names(text):
 
 
 def maker_words(makers, *, board=BOARD_DEFAULT, run=subprocess.run):
-    """The name=value words of all makers. Raises RuntimeError on a maker failure."""
-    words = []
+    """The name=value word of each maker. The CHSET names all get the word with their groups together.
+    Raises RuntimeError on a maker failure."""
+    words, chset = [], None
+    groups = ['--groups', str(sum(bit for name, bit in CHSET.items() if name in makers))]
     for name in makers:
-        r = run([sys.executable, str(maker_path(name)), str(board)],
+        if name in CHSET and chset:
+            words.append(chset)
+            continue
+        r = run([sys.executable, str(maker_path(name)), str(board), *(groups if name in CHSET else [])],
                 capture_output=True, text=True, check=False)
         got = r.stdout.split()
         if r.returncode != 0 or len(got) != 1 or '=' not in got[0]:
             raise RuntimeError(f'maker {name} failed (exit {r.returncode})')
         words.append(got[0])
+        chset = got[0] if name in CHSET else chset
     return words
 
 
 def load_words(base, *, makers, board=BOARD_DEFAULT, run=subprocess.run):
     """The module load words of one arm: base, then the makers' words."""
-    return list(base) + maker_words(makers, board=board, run=run)
+    return list(base) + list(dict.fromkeys(maker_words(makers, board=board, run=run)))
 
 
 def numbers(text):
@@ -125,6 +136,12 @@ def chip_fields(arm, word):
                 for addr, want in zip(make_regrst_arg.REGS, word)]
     if arm == 'r176':  # the state on 5 GHz at 80 MHz
         return [('PHY', 0x0176, bit, word[1] & bit) for bit in r176_bits]
+    if arm in CHSET:  # the state on 5 GHz at 80 MHz
+        want = dict(zip(make_chset_arg.WORDS, word[1:]))
+        band = make_chset_arg.BAND_MASK
+        return {'chset1': [('PHY', 0x1749, 0xffff, want['1749_ON'])],
+                'chset2': [('PHY', 0x0363, band, want['0363_5G'] & band), ('PHY', 0x16db, 0xffff, want['16DB'])],
+                'chset4': [('PHY', 0x0d32, 0xffff, want['0D32_80'])]}[arm]
     raise ValueError(f'unknown arm {arm!r}')
 
 

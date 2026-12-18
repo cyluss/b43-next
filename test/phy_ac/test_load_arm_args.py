@@ -6,6 +6,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import load_arm_args  # noqa: E402
 import make_ana_arg  # noqa: E402
+import make_chset_arg  # noqa: E402
 import make_regrst_arg  # noqa: E402
 
 BASE = ['fwpostfix=-1539', 'verbose=3', 'bcm43602_tx=1']
@@ -66,10 +67,20 @@ def test_read_back_fail_and_missing(tmp_path):
     assert got == [('bcm43602_tpc80_macos', False), ('bcm43602_clip_macos', False)]
 
 
+def test_chset_names_give_one_argument_with_their_groups():
+    calls = []
+    run = fake_run({'make_chset_arg.py': (0, 'bcm43602_chan_setup_macos=5,1\n'), 'make_clip_arg.py': (0, 'c=1\n')}, calls)
+    words = load_arm_args.load_words(BASE, makers=['chset1', 'clip', 'chset4'], board='B', run=run)
+    assert words == BASE + ['bcm43602_chan_setup_macos=5,1', 'c=1']
+    assert [cmd[2:] for cmd in calls] == [['B', '--groups', '5'], ['B']]
+
+
 # Made-up argument words and a made-up chip state that has all of their fields.
+CHSET_WORD = [7] + [0x0680 + n for n in range(len(make_chset_arg.WORDS))]
 CHIP_WORDS = {'tpc80': 0x2b1c, 'r08ec': 0x000d, 'r33': 0x15071, 'clip': 0x0110, 'lpf49': 0x15a5a,
               'afe728': 0x11000, 'ana': [0x0100 + n for n in range(len(make_ana_arg.WRITES))],
-              'regrst': [0x0540 + n for n in range(len(make_regrst_arg.REGS))], 'r176': [0x0541, 0x0563]}
+              'regrst': [0x0540 + n for n in range(len(make_regrst_arg.REGS))], 'r176': [0x0541, 0x0563],
+              **dict.fromkeys(load_arm_args.CHSET, CHSET_WORD)}
 CHIP_ON = {('PHY', 0x0070): 0xe100, ('PHY', 0x0071): 0x031c, ('PHY', 0x1641): 0x7f2b,
            ('RAD', 0x08ec): 0x0f5e,
            ('RAD', 0x0033): 0x5e7f, ('RAD', 0x0233): 0x5071, ('RAD', 0x0433): 0x5071,
@@ -80,6 +91,9 @@ CHIP_ON = {('PHY', 0x0070): 0xe100, ('PHY', 0x0071): 0x031c, ('PHY', 0x1641): 0x
 CHIP_ON |= {('PHY', addr): word for addr, word in zip(make_ana_arg.WRITES, CHIP_WORDS['ana'])}
 CHIP_ON |= {('PHY', addr): word for addr, word in zip(make_regrst_arg.REGS, CHIP_WORDS['regrst'])}
 CHIP_ON['PHY', 0x0176] = CHIP_WORDS['r176'][1]
+# On 5 GHz at 80 MHz. Of 0x0363 only the bits of the band count.
+CHIP_ON |= {('PHY', 0x1749): CHSET_WORD[1], ('PHY', 0x0363): CHSET_WORD[4] ^ 0xff78,
+            ('PHY', 0x16db): CHSET_WORD[5], ('PHY', 0x0d32): CHSET_WORD[8]}
 R176_OFF = {('PHY', 0x0176): CHIP_WORDS['r176'][0]}
 
 
@@ -94,7 +108,8 @@ def test_chip_arm_on_needs_all_fields():
                      'arm_chip r33 on equal=3 of 3: pass', 'arm_chip clip on equal=2 of 2: pass',
                      'arm_chip lpf49 on equal=3 of 3: pass', 'arm_chip afe728 on equal=3 of 3: pass',
                      'arm_chip ana on equal=13 of 13: pass', 'arm_chip regrst on equal=10 of 10: pass',
-                     'arm_chip r176 on equal=2 of 2: pass']
+                     'arm_chip r176 on equal=2 of 2: pass', 'arm_chip chset1 on equal=1 of 1: pass',
+                     'arm_chip chset2 on equal=2 of 2: pass', 'arm_chip chset4 on equal=1 of 1: pass']
 
 
 def test_chip_arm_on_with_one_wrong_field_fails():
@@ -171,10 +186,23 @@ def test_chip_regrst_and_r176_compare_their_own_bits_of_0176():
     assert lines[8] == 'arm_chip r176 off equal=2 of 2: fail'
     lines, ok = chip_lines(without, CHIP_ON | R176_OFF)
     assert ok
-    assert lines[7:] == ['arm_chip regrst on equal=10 of 10: pass', 'arm_chip r176 off equal=0 of 2: pass']
+    assert lines[7:9] == ['arm_chip regrst on equal=10 of 10: pass', 'arm_chip r176 off equal=0 of 2: pass']
     lines, ok = chip_lines(list(CHIP_WORDS), CHIP_ON | {('PHY', 0x0176): CHIP_ON['PHY', 0x0176] ^ 0x0400})
     assert not ok
-    assert lines[7:] == ['arm_chip regrst on equal=9 of 10: fail', 'arm_chip r176 on equal=2 of 2: pass']
+    assert lines[7:9] == ['arm_chip regrst on equal=9 of 10: fail', 'arm_chip r176 on equal=2 of 2: pass']
+
+
+def test_chip_chset_groups_are_separate():
+    # chset2 is on. chset1 is off and differs, and chset4 is off and equal.
+    on = [n for n in CHIP_WORDS if n not in ('chset1', 'chset4')]
+    lines, ok = chip_lines(on, CHIP_ON | {('PHY', 0x1749): CHSET_WORD[2]})
+    assert ok
+    assert lines[9:] == ['arm_chip chset1 off equal=0 of 1: pass', 'arm_chip chset2 on equal=2 of 2: pass',
+                         'arm_chip chset4 off equal=1 of 1: note (arm off has the capture value)']
+    # The 2.4 GHz word of 0x0363 and the 40 MHz word of 0x0d32 are not the state at 80 MHz.
+    lines, ok = chip_lines(list(CHIP_WORDS), CHIP_ON | {('PHY', 0x0363): CHSET_WORD[3], ('PHY', 0x0d32): CHSET_WORD[7]})
+    assert not ok
+    assert lines[10:] == ['arm_chip chset2 on equal=1 of 2: fail', 'arm_chip chset4 on equal=0 of 1: fail']
 
 
 def test_array_argument_compares_each_element(tmp_path):
@@ -188,7 +216,7 @@ def test_array_argument_compares_each_element(tmp_path):
 def test_chip_mode_takes_the_array_argument(tmp_path, capsys):
     for name in ('mmio16write', 'mmio16read'):
         (tmp_path / name).write_text('')
-    run = fake_run({f'make_{n}_arg.py': (0, f'bcm43602_{n}_macos={",".join(map(hex, v)) if n in load_arm_args.ARRAYS else hex(v)}\n')
+    run = fake_run({load_arm_args.maker_path(n).name: (0, f'bcm43602_{n}_macos={",".join(map(hex, v)) if n in load_arm_args.ARRAYS else hex(v)}\n')
                     for n, v in CHIP_WORDS.items()})
     assert load_arm_args.main(['--mode', 'chip', '--makers', 'ana', '--dfs-dir', str(tmp_path)], run=run) == 1
     assert 'arm_chip ana on equal=0 of 13: fail' in capsys.readouterr().out
@@ -223,7 +251,7 @@ def test_chip_clear_without_a_read_is_not_a_fail_of_the_register():
 def chip_main(tmp_path, monkeypatch, *, state, makers=tuple(CHIP_WORDS), failed=()):
     (tmp_path / 'mmio16write').write_text('')
     monkeypatch.setattr(load_arm_args, 'chip_reader', lambda _dir: lambda kind, addr: state[kind, addr])
-    run = fake_run({f'make_{n}_arg.py': (
+    run = fake_run({load_arm_args.maker_path(n).name: (
         int(n in failed), f'bcm43602_{n}_macos={",".join(map(hex, v)) if n in load_arm_args.ARRAYS else hex(v)}\n')
                     for n, v in CHIP_WORDS.items()})
     return load_arm_args.main(['--mode', 'chip', '--makers', ','.join(makers), '--dfs-dir', str(tmp_path)], run=run)
