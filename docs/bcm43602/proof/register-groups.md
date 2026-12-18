@@ -40,9 +40,14 @@ For per-core registers, the core stride is 0x200.
 
 | Register | Kind | 80 MHz | Writing function | File:line |
 |---|---|---|---|---|
-| 0x0033 | RAD | yes | `b43_phy_ac_channel_setup`, `b43_phy_ac_rxgain_aa52`, `b43_phy_ac_pre_init_frontend` (core 0) | phy_ac.c:5263, 6051, 7657 |
-| 0x0233 | RAD | yes | same functions (core 1) | phy_ac.c:5263, 6051, 7657 |
-| 0x0433 | RAD | yes | same functions (core 2) | phy_ac.c:5263, 6051, 7657 |
+| 0x0033 | RAD | yes | `b43_phy_ac_pre_init_frontend`, `b43_phy_ac_post_noise_shaping_core_transition`, `b43_phy_ac_channel_setup` (core 0) | phy_ac.c:7892, 6262, 5471 |
+| 0x0233 | RAD | yes | same functions (core 1) | phy_ac.c:7892, 6262, 5471 |
+| 0x0433 | RAD | yes | same functions (core 2) | phy_ac.c:7892, 6262, 5471 |
+
+On chip 0xaa52, `b43_phy_ac_pre_init_frontend` (phy_ac.c:7892) is the only write in the default build.
+`b43_phy_ac_post_noise_shaping_core_transition` (phy_ac.c:6262) writes it only with the #144 arm at 5 GHz 80 MHz.
+`b43_phy_ac_channel_setup` (phy_ac.c:5471) skips the write on chip 0xaa52 (phy_ac.c:5462).
+`b43_phy_ac_rxgain_aa52` writes no register. It is not a writer.
 
 ## RX clip and CRS detection
 
@@ -93,7 +98,7 @@ No group has only registers that do not differ at 80 MHz.
 
 In job 16213, macOS writes 92 registers that the fork never writes in any trace stage.
 The list comes from `test/phy_ac/count_scope.py SCOPE --list-missing-every` on the scope.tsv of job 16213.
-The name comes from `b43-next/phy_ac.h`. Only 0x0020 has a name there. `radio_2069.h` has no register names.
+The name comes from `b43-next/phy_ac.h`. None of the 92 addresses has a register name there. `radio_2069.h` has no register names.
 The group comes from the code in `b43-next/phy_ac.c` that refers to the address, or from a plan in `docs/bcm43602/plans/`.
 Code under an issue-96 arm (`B43_ARM_96*`) is not in the default build.
 For per-core registers, the core stride is 0x200.
@@ -114,14 +119,24 @@ For per-core registers, the core stride is 0x200.
 | Unknown | 27 | 4 | 31 |
 | **Total** | **67** | **25** | **92** |
 
+The "Unknown" group of 31 has five subgroups in `plans/169-unknown-missing-registers.md`:
+
+| Subgroup | Registers | Count | Issue |
+|---|---|---|---|
+| A. Analog on reset, rev 18 block after the power detector | PHY 0x0c10, 0x0c11, 0x0141, 0x015e, 0x16d5, 0x17d0-0x17d5, 0x17dc, 0x1c11 | 13 | #175 |
+| B. Reg on reset, rev 18 additions | PHY 0x0027, 0x0176, 0x02d6, 0x02d7, 0x03c4, 0x0836-0x0839, 0x0852 | 10 | #176 |
+| C. Channel setup, rev 18 single writes | PHY 0x1749, 0x0363, 0x16db, 0x0d32 | 4 | #177 |
+| D. Radio init per-core bit | RAD 0x003c, 0x023c, 0x043c | 3 | #178 |
+| E. TX power control enable radio write | RAD 0x065d | 1 | #179 |
+
 ## Table
 
 | Space | Address | Name | Group | Source |
 |---|---|---|---|---|
-| PHY | 0x0020 | `B43_PHY_AC_RF_SEQ_RST2RX` | RF sequencer | phy_ac.h |
+| PHY | 0x0020 | - | RF sequencer (candidate) | no fork write, plans/167-rf-sequencer.md |
 | PHY | 0x0026 | - | PHY reset init, rev 1 only | phy_ac.c:5031 |
 | PHY | 0x0027 | - | unknown | - |
-| PHY | 0x0042 | - | Channel switch | phy_ac.c:12734 (`b43_phy_ac_op_switch_channel` end) |
+| PHY | 0x0042 | - | Channel switch | phy_ac.c:12785 (`b43_phy_ac_op_switch_channel` end, the fork writes it, the trace lacks it, plans/168-channel-switch-0042.md step 0) |
 | PHY | 0x0141 | - | unknown | - |
 | PHY | 0x015e | - | unknown | - |
 | PHY | 0x0176 | - | unknown | - |
@@ -212,6 +227,9 @@ For per-core registers, the core stride is 0x200.
 | RAD | 0x065d | - | unknown | - |
 
 ## Notes
+
+- PHY 0x0020 has no register name. `B43_PHY_AC_RF_SEQ_RST2RX` (phy_ac.h:54) has the same number, but it is a bit value for the trigger register `B43_PHY_AC_RF_SEQ_TRIG` (0x402, phy_ac.h:45). It is not the name of address 0x0020. No fork code writes PHY 0x0020. See `plans/167-rf-sequencer.md`.
+- PHY 0x0042: the fork writes bit 15 at the end of `b43_phy_ac_op_switch_channel` (phy_ac.c:12785), but the trace of job 16213 has no fork write of 0x0042. See step 0 of `plans/168-channel-switch-0042.md`.
 
 - The temperature sense group is in the default build, but the fork does not write these registers in any trace stage. Thus the fork does not run that step in the traced paths. This is an assumption from the trace, not a readback.
 - The power detector on reset block is the largest group with a known function. The default build skips it at PHY rev >= 2 (phy_ac.c:4781).
