@@ -334,8 +334,8 @@ static int b43_phy_ac_lpf49_selftest(void)
 	int fails = 0;
 
 	for (i = 0; i < ARRAY_SIZE(gate); i++) {
-		if (b43_phy_ac_lpf49_on(gate[i].param, gate[i].chip, gate[i].rev,
-					gate[i].band, gate[i].width) != gate[i].on) {
+		if (b43_phy_ac_afe_arm_on(gate[i].param, gate[i].chip, gate[i].rev,
+					  gate[i].band, gate[i].width) != gate[i].on) {
 			fprintf(stderr, "capdiff: lpf49 gate case %u FAIL\n", i);
 			fails++;
 		}
@@ -347,6 +347,54 @@ static int b43_phy_ac_lpf49_selftest(void)
 	}
 	if (modparam_bcm43602_lpf49_macos != 0) {
 		fprintf(stderr, "capdiff: lpf49 default not off FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
+ * Self-test of the second #143 arm (bcm43602_afe728_macos). The parameters
+ * are made-up test patterns, not captured values. It has the gate of the
+ * bcm43602_lpf49_macos arm. Off: the driver's field. On: bits 13:11 of the
+ * parameter and nothing else. The parameter starts at 0. Returns the count
+ * of failures.
+ */
+static int b43_phy_ac_afe728_selftest(void)
+{
+	static const struct {
+		unsigned int param;
+		u16 chip;
+		u8 rev;
+		enum nl80211_band band;
+		enum nl80211_chan_width width;
+		u16 want;
+	} field[] = {
+		{ 0, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, 0x2000 },
+		{ 0x1000, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, 0x2000 },
+		{ 0x11000, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, 0x1000 },
+		{ 0x10000, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, 0x0000 },
+		{ 0x1d7ff, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, 0x1000 },
+		{ 0x11000, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_40, 0x2000 },
+		{ 0x11000, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_20, 0x2000 },
+		{ 0x11000, 0xaa52, 18, NL80211_BAND_2GHZ, NL80211_CHAN_WIDTH_80, 0x2000 },
+		{ 0x11000, 0xaa52, 17, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, 0x2000 },
+		{ 0x11000, 0x4360, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, 0x2000 },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(field); i++) {
+		bool on = b43_phy_ac_afe_arm_on(field[i].param, field[i].chip,
+						field[i].rev, field[i].band,
+						field[i].width);
+
+		if (b43_phy_ac_afe728_field(field[i].param, on, 0x2000) != field[i].want) {
+			fprintf(stderr, "capdiff: afe728 case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	if (modparam_bcm43602_afe728_macos != 0) {
+		fprintf(stderr, "capdiff: afe728 default not off FAIL\n");
 		fails++;
 	}
 	return fails;
@@ -449,6 +497,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_r33_selftest();
 	fails += b43_phy_ac_clip_selftest();
 	fails += b43_phy_ac_lpf49_selftest();
+	fails += b43_phy_ac_afe728_selftest();
 	fails += b43_phy_ac_pwrdet_reset_selftest();
 	return fails;
 }

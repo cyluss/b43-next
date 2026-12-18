@@ -268,14 +268,32 @@ static unsigned int modparam_bcm43602_lpf49_macos;
 module_param_named(bcm43602_lpf49_macos, modparam_bcm43602_lpf49_macos, uint, 0444);
 MODULE_PARM_DESC(bcm43602_lpf49_macos, "BCM43602 (#143) test arm: radio 0x?49 = N bits 15:0 at the end of the AFE/LPF stage on 5 GHz 80 MHz; N bit 16 = enable; 0 = off (default)");
 
-#define B43_LPF49_ENABLE	0x10000
+#define B43_AFE_ARM_ENABLE	0x10000	/* both #143 arms */
 
-/* True when the #143 arm applies: enable bit, chip 0xaa52, PHY rev 18, 5 GHz 80 MHz. */
-static bool b43_phy_ac_lpf49_on(unsigned int param, u16 chip_id, u8 phy_rev,
-				enum nl80211_band band,
-				enum nl80211_chan_width width)
+/*
+ * Second test arm of #143, with the same conditions. Off by default.
+ *
+ * bcm43602_afe728_macos = N with bit 16 set gives PHY 0x0728, 0x0928 and
+ * 0x0b28 bits 13:11 from N bits 13:11, where b43_phy_ac_channel_setup() sets
+ * this field. No other bit and no radio register changes. It is the last
+ * step that chooses the field: the later calibrations save the register,
+ * change it and write the saved value back. The run takes N from the public
+ * capture (test/phy_ac/make_afe728_arg.py), so no captured value is in this
+ * file. 0 = driver as now (default). bcm43602_afe728 is another parameter:
+ * it sets the field after the RC calibration only.
+ */
+static unsigned int modparam_bcm43602_afe728_macos;
+module_param_named(bcm43602_afe728_macos, modparam_bcm43602_afe728_macos, uint, 0444);
+MODULE_PARM_DESC(bcm43602_afe728_macos, "BCM43602 (#143) test arm: PHY 0x?728 bits 13:11 = N bits 13:11 in the channel setup on 5 GHz 80 MHz; N bit 16 = enable; 0 = off (default)");
+
+#define B43_AFE728_FIELD_MASK	0x3800
+
+/* True when a #143 arm applies: enable bit, chip 0xaa52, PHY rev 18, 5 GHz 80 MHz. */
+static bool b43_phy_ac_afe_arm_on(unsigned int param, u16 chip_id, u8 phy_rev,
+				  enum nl80211_band band,
+				  enum nl80211_chan_width width)
 {
-	return (param & B43_LPF49_ENABLE) && chip_id == 0xaa52 && phy_rev == 18 &&
+	return (param & B43_AFE_ARM_ENABLE) && chip_id == 0xaa52 && phy_rev == 18 &&
 	       band == NL80211_BAND_5GHZ && width == NL80211_CHAN_WIDTH_80;
 }
 
@@ -283,6 +301,20 @@ static bool b43_phy_ac_lpf49_on(unsigned int param, u16 chip_id, u8 phy_rev,
 static u16 b43_phy_ac_lpf49_word(unsigned int param)
 {
 	return (u16)(param & 0xffff);
+}
+
+/* Bits 13:11 of PHY 0x?728 in the channel setup: the parameter's when on, else @dflt. */
+static u16 b43_phy_ac_afe728_field(unsigned int param, bool on, u16 dflt)
+{
+	return on ? (u16)(param & B43_AFE728_FIELD_MASK) : dflt;
+}
+
+/* b43_phy_ac_afe_arm_on() for @dev and the module parameter @param. */
+static bool b43_phy_ac_afe_arm_dev(struct b43_wldev *dev, unsigned int param)
+{
+	return b43_phy_ac_afe_arm_on(param, dev->dev->chip_id, dev->phy.rev,
+				     b43_current_band(dev->wl),
+				     dev->phy.ac->cal_width);
 }
 
 /*
@@ -963,10 +995,7 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 				b43_radio_mask(dev, 0x0049 + co, (u16)~clr49[k]);
 		}
 		/* #143 arm: the word of the macOS capture */
-		if (b43_phy_ac_lpf49_on(modparam_bcm43602_lpf49_macos,
-					dev->dev->chip_id, dev->phy.rev,
-					b43_current_band(dev->wl),
-					dev->phy.ac->cal_width))
+		if (b43_phy_ac_afe_arm_dev(dev, modparam_bcm43602_lpf49_macos))
 			b43_radio_write(dev, 0x0049 + co,
 					b43_phy_ac_lpf49_word(modparam_bcm43602_lpf49_macos));
 #ifdef B43_ARM_96K
@@ -5458,18 +5487,22 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 	{
 		unsigned int core;
 		unsigned int num_cores = dev->phy.ac->num_cores;
+#ifdef B43_ARM_96G
+		u16 afe_728 = 0x3800;	/* macOS capture, issue 96 */
+#else
+		u16 afe_728 = 0x0800;
+#endif
+
+		/* #143 arm: the field from bcm43602_afe728_macos when it is on */
+		afe_728 = b43_phy_ac_afe728_field(modparam_bcm43602_afe728_macos,
+				b43_phy_ac_afe_arm_dev(dev, modparam_bcm43602_afe728_macos),
+				afe_728);
 
 		for (core = 0; core < num_cores; core++) {
 			u16 stride = (u16)(core * 0x200);
 
-#ifdef B43_ARM_96G
-			/* macOS capture, issue 96 */
 			b43_phy_maskset(dev, 0x0728 + stride,
-					(u16)~0x3800, 0x3800);
-#else
-			b43_phy_maskset(dev, 0x0728 + stride,
-					(u16)~0x3800, 0x0800);
-#endif
+					(u16)~B43_AFE728_FIELD_MASK, afe_728);
 			b43_phy_maskset(dev, 0x0721 + stride,
 					(u16)~0x4000, 0x4000);
 		}
