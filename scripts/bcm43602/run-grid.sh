@@ -13,7 +13,7 @@
 #   modprobe.d file and read back by probe-step3.sh). Example: GRID='base=/r0=ref:txrate_vht=0'. A REF_SET
 #   in the environment applies to every arm, before the arm's own items.
 #   #157: an item "make:NAME" (NAME in tpc80, r08ec, r33, clip, lpf49,
-#   afe728, ana) runs
+#   afe728, ana, regrst, r176) runs
 #   test/phy_ac/make_NAME_arg.py on mbp and loads the fork with its printed
 #   name=value. The value is not logged. speed.txt gets
 #   "arm_arg <param>: pass|fail"; a fail adds "arm_valid: no".

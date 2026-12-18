@@ -441,22 +441,40 @@ static int b43_phy_ac_pwrdet_reset_selftest(void)
 	return fails;
 }
 
-/*
- * AC_ANA_RESET_MACOS=W1,...,W18 sets the parameter of the #175 arm before
- * main(), as the module load line does. run_trace_match.py --ana-reset gives
- * it. Unset: the arm stays off.
- */
-__attribute__((constructor)) static void b43_test_ana_reset_env(void)
+/* Reads up to @size words from W1,W2,... in the environment. Returns the count. */
+static unsigned int b43_test_env_words(const char *name, ushort *words,
+				       unsigned int size)
 {
-	const char *p = getenv("AC_ANA_RESET_MACOS");
+	const char *p = getenv(name);
 	unsigned int n = 0;
 	char *end;
 
-	while (p && *p && n < ARRAY_SIZE(modparam_bcm43602_ana_reset_macos)) {
-		modparam_bcm43602_ana_reset_macos[n++] = (u16)strtoul(p, &end, 0);
+	while (p && *p && n < size) {
+		words[n++] = (u16)strtoul(p, &end, 0);
 		p = *end == ',' ? end + 1 : NULL;
 	}
-	modparam_bcm43602_ana_reset_macos_count = n;
+	return n;
+}
+
+/*
+ * These set the array parameters of the #175 and #176 arms before main(), as
+ * the module load line does. run_trace_match.py --ana-reset, --reg-reset and
+ * --r176 give them. Unset: the arm stays off.
+ */
+__attribute__((constructor)) static void b43_test_array_params_env(void)
+{
+	modparam_bcm43602_ana_reset_macos_count =
+		b43_test_env_words("AC_ANA_RESET_MACOS",
+				   modparam_bcm43602_ana_reset_macos,
+				   ARRAY_SIZE(modparam_bcm43602_ana_reset_macos));
+	modparam_bcm43602_reg_reset_macos_count =
+		b43_test_env_words("AC_REG_RESET_MACOS",
+				   modparam_bcm43602_reg_reset_macos,
+				   ARRAY_SIZE(modparam_bcm43602_reg_reset_macos));
+	modparam_bcm43602_r176_macos_count =
+		b43_test_env_words("AC_R176_MACOS",
+				   modparam_bcm43602_r176_macos,
+				   ARRAY_SIZE(modparam_bcm43602_r176_macos));
 }
 
 /*
@@ -508,6 +526,75 @@ static int b43_phy_ac_ana_reset_selftest(void)
 	}
 	if (!getenv("AC_ANA_RESET_MACOS") && modparam_bcm43602_ana_reset_macos_count != 0) {
 		fprintf(stderr, "capdiff: ana_reset default not off FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
+ * Self-test of the #176 arms (bcm43602_reg_reset_macos, bcm43602_r176_macos).
+ * The counts and words are made-up test patterns. Fewer words than the
+ * parameter has, or not chip 0xaa52 PHY rev 18: no access. Each register of
+ * the block has a word, the first arm leaves the two bits of the second arm
+ * alone, and the second arm sets one bit at a time. Without the environment
+ * words the parameters have no words (off). Returns the count of failures.
+ */
+static int b43_phy_ac_reg_reset_selftest(void)
+{
+	static const struct {
+		unsigned int count;
+		unsigned int want;
+		u16 chip;
+		u8 rev;
+		bool on;
+	} gate[] = {
+		{ 0, 10, 0xaa52, 18, false },
+		{ 1, 10, 0xaa52, 18, false },
+		{ 9, 10, 0xaa52, 18, false },
+		{ 10, 10, 0xaa52, 18, true },
+		{ 10, 10, 0xaa52, 17, false },
+		{ 10, 10, 0xaa52, 1, false },
+		{ 10, 10, 0x4360, 18, false },
+		{ 0, 2, 0xaa52, 18, false },
+		{ 1, 2, 0xaa52, 18, false },
+		{ 2, 2, 0xaa52, 18, true },
+		{ 2, 2, 0xaa52, 17, false },
+		{ 2, 2, 0x4360, 18, false },
+	};
+	static const ushort words[2] = { 0xffdf, 0x0020 };
+	unsigned int i, j, found = 0;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		if (b43_phy_ac_reg_reset_on(gate[i].count, gate[i].want, gate[i].chip,
+					    gate[i].rev) != gate[i].on) {
+			fprintf(stderr, "capdiff: reg_reset gate case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_reg_reset_block); i++)
+		for (j = 0; j < ARRAY_SIZE(b43_phy_ac_reg_reset_regs); j++)
+			found += b43_phy_ac_reg_reset_regs[j] == b43_phy_ac_reg_reset_block[i];
+	if (ARRAY_SIZE(b43_phy_ac_reg_reset_regs) != 10 ||
+	    ARRAY_SIZE(b43_phy_ac_reg_reset_block) != 19 || found != 19) {
+		fprintf(stderr, "capdiff: reg_reset table FAIL\n");
+		fails++;
+	}
+	if (b43_phy_ac_reg_reset_bits(0x0176) != 0xffdd ||
+	    b43_phy_ac_reg_reset_bits(0x0836) != 0xffff) {
+		fprintf(stderr, "capdiff: reg_reset bits FAIL\n");
+		fails++;
+	}
+	if (b43_phy_ac_r176_set(words, B43_R176_BAND_BIT, false) != 0x0002 ||
+	    b43_phy_ac_r176_set(words, B43_R176_BAND_BIT, true) != 0x0000 ||
+	    b43_phy_ac_r176_set(words, B43_R176_WIDTH_BIT, false) != 0x0000 ||
+	    b43_phy_ac_r176_set(words, B43_R176_WIDTH_BIT, true) != 0x0020) {
+		fprintf(stderr, "capdiff: r176 set FAIL\n");
+		fails++;
+	}
+	if ((!getenv("AC_REG_RESET_MACOS") && modparam_bcm43602_reg_reset_macos_count != 0) ||
+	    (!getenv("AC_R176_MACOS") && modparam_bcm43602_r176_macos_count != 0)) {
+		fprintf(stderr, "capdiff: reg_reset default not off FAIL\n");
 		fails++;
 	}
 	return fails;
@@ -572,6 +659,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_afe728_selftest();
 	fails += b43_phy_ac_pwrdet_reset_selftest();
 	fails += b43_phy_ac_ana_reset_selftest();
+	fails += b43_phy_ac_reg_reset_selftest();
 	return fails;
 }
 
