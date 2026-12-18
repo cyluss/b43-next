@@ -150,6 +150,38 @@ static bool b43_phy_ac_tpc80_dev_on(struct b43_wldev *dev)
 				   dev->dev->core_rev, dev->phy.ac->cal_width);
 }
 
+/*
+ * Test arm of #148 (chip 0xaa52, PHY rev 18). Off by default.
+ *
+ * bcm43602_r08ec_macos = N with bit 3 set adds the two radio 0x08ec
+ * read-modify-writes that macOS does at the end of every chanspec tail,
+ * right after the PHY 0x00ec-0x00f5 writes, in the macOS order:
+ *   - bits 6:4 take bits 2:0 of N;
+ *   - bit 0 is cleared.
+ * Bit 3 is the enable, so a field of 0 can be set too. The run takes N
+ * from the public capture (test/phy_ac/make_r08ec_arg.py), so no captured
+ * value is in this file. 0 = driver as now (default).
+ */
+static unsigned int modparam_bcm43602_r08ec_macos;
+module_param_named(bcm43602_r08ec_macos, modparam_bcm43602_r08ec_macos, uint, 0444);
+MODULE_PARM_DESC(bcm43602_r08ec_macos, "BCM43602 (#148) test arm: at the chanspec tail end, radio 0x08ec bits 6:4 = N bits 2:0, then bit 0 clear; N bit 3 = enable; 0 = off (default)");
+
+#define B43_R08EC_ENABLE	0x0008
+#define B43_R08EC_FIELD_MASK	0x0070
+#define B43_R08EC_BIT0		0x0001
+
+/* True when the #148 arm applies: enable bit set, chip 0xaa52, PHY rev 18. */
+static bool b43_phy_ac_r08ec_on(unsigned int param, u16 chip_id, u8 phy_rev)
+{
+	return (param & B43_R08EC_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
+}
+
+/* The set bits of the first read-modify-write (bits 6:4). */
+static u16 b43_phy_ac_r08ec_field(unsigned int param)
+{
+	return (u16)((param & 0x7) << 4);
+}
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -6948,6 +6980,14 @@ static void b43_phy_ac_chanspec_tail(struct b43_wldev *dev)
 		else
 			b43_phy_write(dev, post_bw1f_raw[i].reg,
 				      post_bw1f_raw[i].val);
+	}
+
+	/* #148 arm: the two macOS radio 0x08ec read-modify-writes. */
+	if (b43_phy_ac_r08ec_on(modparam_bcm43602_r08ec_macos,
+				dev->dev->chip_id, dev->phy.rev)) {
+		b43_radio_maskset(dev, 0x08ec, (u16)~B43_R08EC_FIELD_MASK,
+				  b43_phy_ac_r08ec_field(modparam_bcm43602_r08ec_macos));
+		b43_radio_mask(dev, 0x08ec, (u16)~B43_R08EC_BIT0);
 	}
 }
 
