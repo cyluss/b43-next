@@ -12,6 +12,11 @@
 #   arm's REF_SET (reference driver parameter, set at load time through a
 #   modprobe.d file and read back by probe-step3.sh). Example: GRID='base=/r0=ref:txrate_vht=0'. A REF_SET
 #   in the environment applies to every arm, before the arm's own items.
+#   #157: an item "make:NAME" (NAME in tpc80, r08ec, r33, clip) runs
+#   test/phy_ac/make_NAME_arg.py on mbp and loads the fork with its printed
+#   name=value. The value is not logged. speed.txt gets
+#   "arm_arg <param>: pass|fail"; a fail adds "arm_valid: no".
+#   Example: GRID='a=/b=make:tpc80'.
 # Each arm writes into $AJOB_OUT/arm-<name>/. grid.txt lists every arm's
 # speed lines. The exit code is 1 when a probe run fails its cleanup.
 set -euo pipefail
@@ -35,19 +40,22 @@ for arm in "${ARMS[@]}"; do
   rest="${arm#*=}"
   # #31: items "ref:NAME=VALUE" go to REF_SET, the rest to the fork.
   args=""
+  makers=""
   dset="${REF_SET:-}"
   IFS=',' read -r -a items <<< "$rest"
   for it in "${items[@]}"; do
     case "$it" in
       ref:*) dset="${dset:+$dset,}${it#ref:}" ;;
+      make:*) makers="${makers:+$makers,}${it#make:}" ;;
       *) args="${args:+$args,}$it" ;;
     esac
   done
   dir="$OUT/arm-$name"
   mkdir -p "$dir"
-  echo "== arm $name: ${args:-default} ref_set: ${dset:-none}" | tee -a "$OUT/grid.txt"
+  echo "== arm $name: ${args:-default} arg_makers: ${makers:-none} ref_set: ${dset:-none}" | tee -a "$OUT/grid.txt"
   r=0
-  AJOB_OUT="$dir" PROBE_SPEED=1 PROBE_READBACK="$READBACK" PROBE_EXTRA_ARGS="${args//,/ }" REF_SET="$dset" \
+  AJOB_OUT="$dir" PROBE_SPEED=1 PROBE_READBACK="$READBACK" PROBE_EXTRA_ARGS="${args//,/ }" \
+    PROBE_ARG_MAKERS="$makers" REF_SET="$dset" \
     bash "$HERE/probe-step3.sh" "$KO" > "$dir/probe.log" 2>&1 || r=$?
   echo "probe exit $r" | tee -a "$OUT/grid.txt"
   [ "$r" = 0 ] || RC=1

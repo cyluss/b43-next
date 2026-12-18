@@ -118,6 +118,18 @@ Limits:
 - A difference from macOS is not by itself a fault. A fix needs a measurement on the device.
 - The captures hold no values for the redacted accesses, so those are not compared.
 
+## Arm module arguments on the device (`load_arm_args.py`, #157)
+
+In `scripts/bcm43602/run-grid.sh`, an arm item `make:NAME` names a maker.
+NAME is one of `tpc80`, `r08ec`, `r33`, `clip`.
+Example: `GRID='a=/b=make:tpc80'`.
+
+- At load time on mbp, `probe-step3.sh` runs `make_NAME_arg.py` on the public captures.
+- It adds the printed `name=value` to the `insmod` line. No file or log line holds the value.
+- `module_args.txt` and `grid.txt` show only the maker names.
+- After the load, the tool reads `/sys/module/b43_next/parameters/<name>`.
+- `speed.txt` gets `arm_arg <name>: pass` or `fail`. A fail adds `arm_valid: no`, and the run is invalid.
+
 ## Why the order score is low
 
 - The macOS driver is not wl. Our code follows wl's order (it is scored against the D6220 wl captures in `../unit`).
