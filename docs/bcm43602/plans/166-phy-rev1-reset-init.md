@@ -12,6 +12,12 @@ It gives register addresses and function names only. It gives no captured regist
 - Why rev 1 only: the function comment says rev 1 is "the only verified rev". The block comes from router captures (capture-ref lines in the comment), and these chips are PHY rev 1. No rev 18 source was used for the gate. So the gate records what was verified, not a known rev 18 difference.
 - The other rev 1 gate in this block (`B43_PHY_AC_REG_TBL_WRITE_GATE` bits 5:2) is not in the 2 registers. The arm does not change it.
 
+## Result of the trace match
+
+- Job 16647 ran the arm with both writes. 0x0026 became equal in all five stages. 0x01ca became different in all five stages.
+- macOS writes 0x01ca at the same place, but bit 12 is set before and after each write. The rev 1 write clears it.
+- So H3 applies to 0x01ca. The arm writes 0x0026 only. The text below is the plan before this result.
+
 ## Change for arm B
 
 - Module parameter `bcm43602_reset_init_macos` (uint, default 0 = arm A, no change). Bit 0 is the enable bit.
