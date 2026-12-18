@@ -457,9 +457,9 @@ static unsigned int b43_test_env_words(const char *name, ushort *words,
 }
 
 /*
- * These set the array parameters of the #175 and #176 arms before main(), as
- * the module load line does. run_trace_match.py --ana-reset, --reg-reset and
- * --r176 give them. Unset: the arm stays off.
+ * These set the array parameters of the #175, #176 and #177 arms before
+ * main(), as the module load line does. run_trace_match.py --ana-reset,
+ * --reg-reset, --r176 and --chan-setup give them. Unset: the arm stays off.
  */
 __attribute__((constructor)) static void b43_test_array_params_env(void)
 {
@@ -475,6 +475,10 @@ __attribute__((constructor)) static void b43_test_array_params_env(void)
 		b43_test_env_words("AC_R176_MACOS",
 				   modparam_bcm43602_r176_macos,
 				   ARRAY_SIZE(modparam_bcm43602_r176_macos));
+	modparam_bcm43602_chan_setup_macos_count =
+		b43_test_env_words("AC_CHAN_SETUP_MACOS",
+				   modparam_bcm43602_chan_setup_macos,
+				   ARRAY_SIZE(modparam_bcm43602_chan_setup_macos));
 }
 
 /*
@@ -601,6 +605,64 @@ static int b43_phy_ac_reg_reset_selftest(void)
 }
 
 /*
+ * Self-test of the #177 arm (bcm43602_chan_setup_macos). The counts and group
+ * bits are made-up test patterns. Fewer than 9 elements, or the bit of the
+ * group clear, or not chip 0xaa52 PHY rev 18: no access. Each group has its
+ * own bit, and each width has its own 0x0d32 word. Without AC_CHAN_SETUP_MACOS
+ * the parameter has no elements (off). Returns the count of failures.
+ */
+static int b43_phy_ac_chan_setup_selftest(void)
+{
+	static const struct {
+		unsigned int count;
+		u16 groups;
+		u16 group;
+		u16 chip;
+		u8 rev;
+		bool on;
+	} gate[] = {
+		{ 0, 7, B43_CHSET_AFE, 0xaa52, 18, false },
+		{ 1, 7, B43_CHSET_AFE, 0xaa52, 18, false },
+		{ 8, 7, B43_CHSET_FARROW, 0xaa52, 18, false },
+		{ 9, 0, B43_CHSET_AFE, 0xaa52, 18, false },
+		{ 9, 1, B43_CHSET_AFE, 0xaa52, 18, true },
+		{ 9, 1, B43_CHSET_TABLE, 0xaa52, 18, false },
+		{ 9, 1, B43_CHSET_FARROW, 0xaa52, 18, false },
+		{ 9, 2, B43_CHSET_AFE, 0xaa52, 18, false },
+		{ 9, 2, B43_CHSET_TABLE, 0xaa52, 18, true },
+		{ 9, 2, B43_CHSET_FARROW, 0xaa52, 18, false },
+		{ 9, 4, B43_CHSET_AFE, 0xaa52, 18, false },
+		{ 9, 4, B43_CHSET_TABLE, 0xaa52, 18, false },
+		{ 9, 4, B43_CHSET_FARROW, 0xaa52, 18, true },
+		{ 9, 7, B43_CHSET_FARROW, 0xaa52, 17, false },
+		{ 9, 7, B43_CHSET_TABLE, 0xaa52, 1, false },
+		{ 9, 7, B43_CHSET_AFE, 0x4360, 18, false },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		if (b43_phy_ac_chan_setup_on(gate[i].count, gate[i].groups, gate[i].group,
+					     gate[i].chip, gate[i].rev) != gate[i].on) {
+			fprintf(stderr, "capdiff: chan_setup gate case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	if (ARRAY_SIZE(modparam_bcm43602_chan_setup_macos) != 9 ||
+	    b43_phy_ac_chan_setup_0d32(NL80211_CHAN_WIDTH_20) != B43_CHSET_W_0D32_20 ||
+	    b43_phy_ac_chan_setup_0d32(NL80211_CHAN_WIDTH_40) != B43_CHSET_W_0D32_40 ||
+	    b43_phy_ac_chan_setup_0d32(NL80211_CHAN_WIDTH_80) != B43_CHSET_W_0D32_80) {
+		fprintf(stderr, "capdiff: chan_setup words FAIL\n");
+		fails++;
+	}
+	if (!getenv("AC_CHAN_SETUP_MACOS") && modparam_bcm43602_chan_setup_macos_count != 0) {
+		fprintf(stderr, "capdiff: chan_setup default not off FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
  * Self-test of the #49 arms: the table 0x11 gate and the 0xaa52 RX gain
  * words for each bcm43602_rxgain arm. Returns the count of failures.
  */
@@ -660,6 +722,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_pwrdet_reset_selftest();
 	fails += b43_phy_ac_ana_reset_selftest();
 	fails += b43_phy_ac_reg_reset_selftest();
+	fails += b43_phy_ac_chan_setup_selftest();
 	return fails;
 }
 

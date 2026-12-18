@@ -32,6 +32,15 @@ def test_arm_environment_holds_the_words_only():
         'AC_REG_RESET_MACOS': 'regrst,BOARD', 'AC_R176_MACOS': 'r176,BOARD'}
 
 
+def test_chan_setup_groups_share_one_variable():
+    assert run_trace_match.chan_setup_makers(0) == []
+    assert run_trace_match.chan_setup_makers(5) == ['chset1', 'chset4']
+    makers = run_trace_match.chan_setup_makers(7)
+    assert makers == ['chset1', 'chset2', 'chset4']
+    env = run_trace_match.arm_environment(makers, board='BOARD', words=lambda m, board: ['p=7,1'] * len(m))
+    assert env == {'AC_CHAN_SETUP_MACOS': '7,1'}
+
+
 def test_arm_variables_are_the_ones_that_ac_trace_reads():
     text = (pathlib.Path(__file__).resolve().parents[1] / 'unit' / 'phy_ac_test.c').read_text()
     for name in run_trace_match.ARM_VARIABLES.values():
