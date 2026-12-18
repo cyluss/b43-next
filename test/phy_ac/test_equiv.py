@@ -50,6 +50,48 @@ class MaskedWrites(unittest.TestCase):
         self.assertNotIn(('PHY', 0x400), m.reg)
 
 
+class ReadsBackClear(unittest.TestCase):
+    """#146: bits that read back clear on the chip. The port trace has only the mask operation."""
+
+    SAMPLE, MODE = ('PHY', 0x0460), ('PHY', 0x0410)
+
+    def classify(self, reg, ours, macos):
+        ref = equiv.full(equiv.replay(vendor(macos)))[reg]
+        return equiv.classify(equiv.replay(port(ours)).reg.get(reg), ref)
+
+    def test_table_has_two_registers_only(self):
+        self.assertEqual(equiv.READS_BACK_CLEAR, {self.SAMPLE: 0x0003, self.MODE: 0x0077})
+
+    def test_start_and_stop_do_not_stay_set(self):
+        play = ['PHY.AND addr=0x0460 val=0xfffb', 'PHY.OR addr=0x0460 val=0x0001',
+                'PHY.OR addr=0x0460 val=0x0002', 'PHY.AND addr=0x0460 val=0xfffb']
+        self.assertEqual(self.classify(self.SAMPLE, play, ['PHY.WR addr=0x0460 val=0x0000']), 'equal-written-bits')
+        # the rule is for both sides: a macOS START write as the last write
+        self.assertEqual(self.classify(self.SAMPLE, play, ['PHY.WR addr=0x0460 val=0x0001']), 'equal-written-bits')
+
+    def test_sample_play_bit_2_on_one_side_is_different(self):
+        clear, bit2 = 'PHY.WR addr=0x0460 val=0x0000', 'PHY.WR addr=0x0460 val=0x0004'
+        self.assertEqual(self.classify(self.SAMPLE, ['PHY.OR addr=0x0460 val=0x0004'], [clear]), 'different')
+        self.assertEqual(self.classify(self.SAMPLE, ['PHY.AND addr=0x0460 val=0xfffb'], [bit2]), 'different')
+
+    def test_mode_word_then_two_clears_is_equal(self):
+        clears = ['PHY.MOD addr=0x0410 val=0x0000 mask=0x0008', 'PHY.MOD addr=0x0410 val=0x0000 mask=0x0380']
+        macos = ['PHY.WR addr=0x0410 val=0x0000']
+        self.assertEqual(self.classify(self.MODE, ['PHY.WR addr=0x0410 val=0x0077', *clears], macos), 'equal')
+        self.assertEqual(self.classify(self.MODE, ['PHY.WR addr=0x0410 val=0x1077', *clears], macos), 'different')
+        self.assertEqual(self.classify(self.MODE, clears, ['PHY.WR addr=0x0410 val=0x0008']), 'different')
+
+    def test_other_registers_and_the_radio_keep_the_bits(self):
+        m = equiv.replay(port(['PHY.WR addr=0x0461 val=0x0003', 'RAD.WR addr=0x0460 val=0x0003',
+                               'RAD.WR addr=0x0410 val=0x0077']))
+        self.assertEqual(m.reg, {('PHY', 0x461): (3, 0xffff), ('RAD', 0x460): (3, 0xffff),
+                                 ('RAD', 0x410): (0x77, 0xffff)})
+
+    def test_chip_reads_are_not_changed(self):
+        m = equiv.replay(port(['PHY.RD addr=0x0460 val=0x0001']))
+        self.assertEqual(m.epochs[-1].rd, {self.SAMPLE: 1})
+
+
 class TablePort(unittest.TestCase):
     def test_port_registers_not_state(self):
         for a in (0x0d, 0x0e, 0x0f, 0x10, 0x11):
