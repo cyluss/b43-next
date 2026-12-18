@@ -442,6 +442,78 @@ static int b43_phy_ac_pwrdet_reset_selftest(void)
 }
 
 /*
+ * AC_ANA_RESET_MACOS=W1,...,W18 sets the parameter of the #175 arm before
+ * main(), as the module load line does. run_trace_match.py --ana-reset gives
+ * it. Unset: the arm stays off.
+ */
+__attribute__((constructor)) static void b43_test_ana_reset_env(void)
+{
+	const char *p = getenv("AC_ANA_RESET_MACOS");
+	unsigned int n = 0;
+	char *end;
+
+	while (p && *p && n < ARRAY_SIZE(modparam_bcm43602_ana_reset_macos)) {
+		modparam_bcm43602_ana_reset_macos[n++] = (u16)strtoul(p, &end, 0);
+		p = *end == ',' ? end + 1 : NULL;
+	}
+	modparam_bcm43602_ana_reset_macos_count = n;
+}
+
+/*
+ * Self-test of the #175 arm (bcm43602_ana_reset_macos). The counts are
+ * made-up test patterns. Fewer than 18 words, or not chip 0xaa52 PHY rev 18,
+ * or not 5 GHz 80 MHz: no write. The table has 18 writes to 13 registers.
+ * Without AC_ANA_RESET_MACOS the parameter has no words (off). Returns the
+ * count of failures.
+ */
+static int b43_phy_ac_ana_reset_selftest(void)
+{
+	static const struct {
+		unsigned int count;
+		u16 chip;
+		u8 rev;
+		enum nl80211_band band;
+		enum nl80211_chan_width width;
+		bool on;
+	} gate[] = {
+		{ 0, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, false },
+		{ 1, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, false },
+		{ 17, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, false },
+		{ 18, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, true },
+		{ 18, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_40, false },
+		{ 18, 0xaa52, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_20, false },
+		{ 18, 0xaa52, 18, NL80211_BAND_2GHZ, NL80211_CHAN_WIDTH_80, false },
+		{ 18, 0xaa52, 17, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, false },
+		{ 18, 0x4360, 18, NL80211_BAND_5GHZ, NL80211_CHAN_WIDTH_80, false },
+	};
+	unsigned int i, j, regs = 0;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		if (b43_phy_ac_ana_reset_on(gate[i].count, gate[i].chip, gate[i].rev,
+					    gate[i].band, gate[i].width) != gate[i].on) {
+			fprintf(stderr, "capdiff: ana_reset gate case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_ana_reset_regs); i++) {
+		for (j = 0; j < i; j++)
+			if (b43_phy_ac_ana_reset_regs[j] == b43_phy_ac_ana_reset_regs[i])
+				break;
+		regs += j == i;
+	}
+	if (ARRAY_SIZE(b43_phy_ac_ana_reset_regs) != 18 || regs != 13) {
+		fprintf(stderr, "capdiff: ana_reset table FAIL\n");
+		fails++;
+	}
+	if (!getenv("AC_ANA_RESET_MACOS") && modparam_bcm43602_ana_reset_macos_count != 0) {
+		fprintf(stderr, "capdiff: ana_reset default not off FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
  * Self-test of the #49 arms: the table 0x11 gate and the 0xaa52 RX gain
  * words for each bcm43602_rxgain arm. Returns the count of failures.
  */
@@ -499,6 +571,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_lpf49_selftest();
 	fails += b43_phy_ac_afe728_selftest();
 	fails += b43_phy_ac_pwrdet_reset_selftest();
+	fails += b43_phy_ac_ana_reset_selftest();
 	return fails;
 }
 

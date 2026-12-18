@@ -349,6 +349,56 @@ static bool b43_phy_ac_pwrdet_reset_dev(struct b43_wldev *dev)
 					  dev->dev->chip_id, dev->phy.rev);
 }
 
+/*
+ * Test arm of #175 (chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz). Off by default.
+ *
+ * macOS writes 13 PHY registers with 18 full writes in each channel move:
+ * after the gain table step and before the TX power control programming. The
+ * driver writes none of them. Their function is not known. macOS never reads
+ * them, so the chip read-back decides if a word stays.
+ *
+ * bcm43602_ana_reset_macos = W1,...,W18 gives the words in the order of
+ * b43_phy_ac_ana_reset_regs[]. All 18 words turn the arm on; with fewer words
+ * it is off, so there is no partial block. The 5 GHz captures have another
+ * 0x17d4 word at 20 and at 40 MHz, and 2.4 GHz has another order, thus the
+ * arm runs at 80 MHz only. The run takes the words from the public capture
+ * (test/phy_ac/make_ana_arg.py), so no captured value is in this file.
+ */
+static const u16 b43_phy_ac_ana_reset_regs[] = {
+	0x17dc, 0x17d4, 0x0c10, 0x0141, 0x0c11, 0x17d3, 0x16d5, 0x1c11, 0x015e,
+	0x17dc, 0x17d0, 0x17d2, 0x17d1, 0x17d5, 0x17dc, 0x17d2, 0x17d4, 0x0c10,
+};
+static ushort modparam_bcm43602_ana_reset_macos[ARRAY_SIZE(b43_phy_ac_ana_reset_regs)];
+static unsigned int modparam_bcm43602_ana_reset_macos_count;
+module_param_array_named(bcm43602_ana_reset_macos, modparam_bcm43602_ana_reset_macos,
+			 ushort, &modparam_bcm43602_ana_reset_macos_count, 0444);
+MODULE_PARM_DESC(bcm43602_ana_reset_macos, "BCM43602 (#175) test arm: 18 words for the 13 PHY registers that macOS writes before the TX power control setup on 5 GHz 80 MHz, in write order; fewer than 18 = off (default)");
+
+/* True when the #175 arm applies: all words given, chip 0xaa52, PHY rev 18, 5 GHz 80 MHz. */
+static bool b43_phy_ac_ana_reset_on(unsigned int count, u16 chip_id, u8 phy_rev,
+				    enum nl80211_band band,
+				    enum nl80211_chan_width width)
+{
+	return count == ARRAY_SIZE(b43_phy_ac_ana_reset_regs) &&
+	       chip_id == 0xaa52 && phy_rev == 18 &&
+	       band == NL80211_BAND_5GHZ && width == NL80211_CHAN_WIDTH_80;
+}
+
+/* The 18 writes of the #175 arm. No access when the arm is off. */
+static void b43_phy_ac_ana_reset(struct b43_wldev *dev)
+{
+	unsigned int i;
+
+	if (!b43_phy_ac_ana_reset_on(modparam_bcm43602_ana_reset_macos_count,
+				     dev->dev->chip_id, dev->phy.rev,
+				     b43_current_band(dev->wl),
+				     dev->phy.ac->cal_width))
+		return;
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_ana_reset_regs); i++)
+		b43_phy_write(dev, b43_phy_ac_ana_reset_regs[i],
+			      modparam_bcm43602_ana_reset_macos[i]);
+}
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -12757,6 +12807,9 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 	b43_phy_ac_wd_stats_poll_opt(dev, true, 0);
 	b43_phy_ac_chainmask_block(dev, B43_PHY_AC_CHAIN_SETUP);
 	b43_phy_ac_prb_rsp_rate_po(dev, B43_PHY_AC_CHAIN_SETUP);
+
+	/* #175 arm: macOS does this right before the lock of txpwrctrl_setup() */
+	b43_phy_ac_ana_reset(dev);
 	gate = b43_phy_ac_tbl_write_lock(dev);
 
 	B43_AC_BLOCK(dev, "txpwrctrl_setup");

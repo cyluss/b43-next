@@ -10,13 +10,14 @@ line only. The caller must not log or store this line.
 --mode check runs the makers again, reads DIR/<name> for each argument and
 prints "arm_arg <name>: pass" or "arm_arg <name>: fail". It never prints a
 value. Exit 1 when one parameter fails or a maker fails.
---mode chip (#189) reads the registers of all six arms on the chip, through
+--mode chip (#189) reads the registers of all arms on the chip, through
 the debugfs files in DIR (/sys/kernel/debug/b43_next/phyN), and counts the
 fields that equal the capture. An arm in --makers needs all fields. Another
 arm must not have all fields. It prints counts and pass or fail, no value.
 Arm lpf49 (#143) is different when it is off: if the chip already has the
 capture value, its line is a note and the check of the other arms can pass.
 This is the expected case when arm afe728 is on and the radio follows it.
+Arm ana (#175) gets the same note: the chip can have the words at reset.
 --mode chip also prints "chip_clear <name>: pass" for PHY 0x0460 and 0x0410
 when no bit of the register is set, or "fail" when a bit is set (#146). These
 lines do not depend on the arms and do not change the exit code.
@@ -27,11 +28,13 @@ import pathlib
 import subprocess
 import sys
 
+import make_ana_arg
+
 HERE = pathlib.Path(__file__).resolve().parent
 BOARD_DEFAULT = '/home/kang/repos/b43-next-traces/bcm43602-rev1/macbook-pro-2015'
-MAKERS = ('tpc80', 'r08ec', 'r33', 'clip', 'lpf49', 'afe728')
-# Radio 0x?49 can have the capture value without its arm (#143), so that is no failure.
-OFF_MAY_EQUAL = ('lpf49',)
+MAKERS = ('tpc80', 'r08ec', 'r33', 'clip', 'lpf49', 'afe728', 'ana')
+# These can have the capture value without their arm (#143, #175), so that is no failure.
+OFF_MAY_EQUAL = ('lpf49', 'ana')
 # Registers of which no bit is expected to be set on the chip (#146, #147).
 CLEAR_REGISTERS = (('phy_0460', 'PHY', 0x0460), ('phy_0410', 'PHY', 0x0410))
 # MMIO (address, data) register pairs of b43.h.
@@ -66,9 +69,14 @@ def load_words(base, *, makers, board=BOARD_DEFAULT, run=subprocess.run):
     return list(base) + maker_words(makers, board=board, run=run)
 
 
+def numbers(text):
+    """The numbers of a scalar or comma-separated array argument."""
+    return [int(v, 0) for v in text.split(',')]
+
+
 def same_value(want, have):
     try:
-        return int(want, 0) == int(have, 0)
+        return numbers(want) == numbers(have)
     except ValueError:
         return want == have
 
@@ -89,7 +97,7 @@ def check_words(words, *, params_dir):
 
 
 def chip_fields(arm, word):
-    """[(kind, address, mask, wanted bits)] of one arm; word is its module argument."""
+    """[(kind, address, mask, wanted bits)] of one arm; word is its module argument (a list for ana)."""
     if arm == 'tpc80':
         return [('PHY', 0x0070, 0x0400, 0), ('PHY', 0x0071, 0x00ff, word & 0xff),
                 ('PHY', 0x1641, 0x00ff, word >> 8 & 0xff)]
@@ -103,6 +111,8 @@ def chip_fields(arm, word):
         return [('RAD', addr, 0xffff, word & 0xffff) for addr in (0x0049, 0x0249, 0x0449)]
     if arm == 'afe728':
         return [('PHY', addr, 0x3800, word & 0x3800) for addr in (0x0728, 0x0928, 0x0b28)]
+    if arm == 'ana':  # dict() keeps the last word of a register
+        return [('PHY', addr, 0xffff, want) for addr, want in dict(zip(make_ana_arg.WRITES, word)).items()]
     raise ValueError(f'unknown arm {arm!r}')
 
 
@@ -155,7 +165,8 @@ def chip_main(makers, *, board, dfs_dir, run):
     for name in makers:
         maker_path(name)
     got = maker_words(MAKERS, board=board, run=run)
-    words = {name: int(w.split('=', 1)[1], 0) for name, w in zip(MAKERS, got)}
+    args = {name: numbers(w.split('=', 1)[1]) for name, w in zip(MAKERS, got)}
+    words = {name: v if name == 'ana' else v[0] for name, v in args.items()}
     lines, ok = chip_lines(words, on=makers, read=read)
     print('\n'.join(lines))
     return 0 if ok else 1
