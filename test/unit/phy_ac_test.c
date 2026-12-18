@@ -457,10 +457,10 @@ static unsigned int b43_test_env_words(const char *name, ushort *words,
 }
 
 /*
- * These set the parameters of the #175, #176, #177 and #178 arms before
+ * These set the parameters of the #175 to #179 arms before
  * main(), as the module load line does. run_trace_match.py --ana-reset,
- * --reg-reset, --r176, --chan-setup and --radio-3c give them. Unset: the arm
- * stays off.
+ * --reg-reset, --r176, --chan-setup, --radio-3c and --radio-65d give them.
+ * Unset: the arm stays off.
  */
 __attribute__((constructor)) static void b43_test_array_params_env(void)
 {
@@ -468,6 +468,8 @@ __attribute__((constructor)) static void b43_test_array_params_env(void)
 
 	if (b43_test_env_words("AC_RADIO_INIT_3C", &word, 1))
 		modparam_bcm43602_radio_init_3c = word;
+	if (b43_test_env_words("AC_TXPWR_RADIO_65D", &word, 1))
+		modparam_bcm43602_txpwr_radio_65d = word;
 	modparam_bcm43602_ana_reset_macos_count =
 		b43_test_env_words("AC_ANA_RESET_MACOS",
 				   modparam_bcm43602_ana_reset_macos,
@@ -707,6 +709,44 @@ static int b43_phy_ac_radio_init_3c_selftest(void)
 }
 
 /*
+ * Self-test of the #179 arm (bcm43602_txpwr_radio_65d). Off (bit 0 clear), or
+ * not chip 0xaa52 PHY rev 18, or 5 GHz: no write. Without AC_TXPWR_RADIO_65D
+ * the parameter starts at 0 (off). Returns the count of failures.
+ */
+static int b43_phy_ac_txpwr_radio_65d_selftest(void)
+{
+	static const struct {
+		unsigned int param;
+		u16 chip;
+		u8 rev;
+		enum nl80211_band band;
+		bool on;
+	} gate[] = {
+		{ 0, 0xaa52, 18, NL80211_BAND_2GHZ, false },
+		{ 0xfffe, 0xaa52, 18, NL80211_BAND_2GHZ, false },
+		{ 1, 0xaa52, 18, NL80211_BAND_2GHZ, true },
+		{ 1, 0xaa52, 18, NL80211_BAND_5GHZ, false },
+		{ 1, 0xaa52, 1, NL80211_BAND_2GHZ, false },
+		{ 1, 0x4360, 18, NL80211_BAND_2GHZ, false },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		if (b43_phy_ac_txpwr_radio_65d_on(gate[i].param, gate[i].chip,
+						  gate[i].rev, gate[i].band) != gate[i].on) {
+			fprintf(stderr, "capdiff: txpwr_radio_65d gate case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	if (!getenv("AC_TXPWR_RADIO_65D") && modparam_bcm43602_txpwr_radio_65d != 0) {
+		fprintf(stderr, "capdiff: txpwr_radio_65d default not off FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
  * Self-test of the #49 arms: the table 0x11 gate and the 0xaa52 RX gain
  * words for each bcm43602_rxgain arm. Returns the count of failures.
  */
@@ -768,6 +808,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_reg_reset_selftest();
 	fails += b43_phy_ac_chan_setup_selftest();
 	fails += b43_phy_ac_radio_init_3c_selftest();
+	fails += b43_phy_ac_txpwr_radio_65d_selftest();
 	return fails;
 }
 

@@ -342,6 +342,28 @@ static bool b43_phy_ac_radio_init_3c_on(unsigned int param, u16 chip_id, u8 phy_
 }
 
 /*
+ * Test arm of #179 (chip 0xaa52, PHY rev 18, 2.4 GHz). Off by default.
+ *
+ * bcm43602_txpwr_radio_65d = 1 sets bits 13:12 of radio 0x065d in the TX power
+ * control enable step, between the CCA pulse and the RX gate write. macOS does
+ * this on each 2.4 GHz channel and never on 5 GHz, so the arm does nothing on
+ * 5 GHz.
+ */
+static unsigned int modparam_bcm43602_txpwr_radio_65d;
+module_param_named(bcm43602_txpwr_radio_65d, modparam_bcm43602_txpwr_radio_65d, uint, 0444);
+MODULE_PARM_DESC(bcm43602_txpwr_radio_65d, "BCM43602 (#179) test arm: set radio 0x065d bits 13:12 in the TX power control enable step on 2.4 GHz; N bit 0 = enable; 0 = off (default)");
+
+#define B43_TXPWR_RADIO_65D_ENABLE	0x0001
+
+/* True when the #179 arm applies: enable bit set, chip 0xaa52, PHY rev 18, 2.4 GHz. */
+static bool b43_phy_ac_txpwr_radio_65d_on(unsigned int param, u16 chip_id,
+					  u8 phy_rev, enum nl80211_band band)
+{
+	return (param & B43_TXPWR_RADIO_65D_ENABLE) && chip_id == 0xaa52 &&
+	       phy_rev == 18 && band == NL80211_BAND_2GHZ;
+}
+
+/*
  * Test arm of #163 (chip 0xaa52, PHY rev 18). Off by default.
  *
  * bcm43602_pwrdet_reset_macos = 1 runs the power detector on reset block of
@@ -6988,6 +7010,11 @@ static void b43_phy_ac_txpwrctrl_enable(struct b43_wldev *dev)
 	}
 
 	b43_phy_ac_cca_pulse(dev);
+
+	if (b43_phy_ac_txpwr_radio_65d_on(modparam_bcm43602_txpwr_radio_65d,
+					  dev->dev->chip_id, dev->phy.rev,
+					  b43_current_band(dev->wl)))
+		b43_radio_set(dev, 0x065d, 0x3000);
 
 	/*
 	 * Release the RX gate and hold the ADC bracket, with a full write of
