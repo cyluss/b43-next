@@ -366,8 +366,26 @@ if [ -n "${PROBE_EXTRA_ARGS:-}" ]; then
   read -r -a EXTRA <<< "$PROBE_EXTRA_ARGS"
   MODARGS+=("${EXTRA[@]}")
 fi
-echo "${MODARGS[*]}" > "$OUT/module_args.txt"
-insmod "$KO" "${MODARGS[@]}"
+# #157: PROBE_ARG_MAKERS="tpc80,clip" runs test/phy_ac/make_<name>_arg.py on
+# the public captures and adds their name=value words to the load line.
+# The words are never echoed or written to a file. Only the maker names go
+# to module_args.txt, and only pass/fail of the read back goes to speed.txt.
+ARGTOOL="$HERE/../../test/phy_ac/load_arm_args.py"
+ARM_WORDS=()
+if [ -n "${PROBE_ARG_MAKERS:-}" ]; then
+  arm_line="$(python3 "$ARGTOOL" --mode words --makers "$PROBE_ARG_MAKERS")"
+  read -r -a ARM_WORDS <<< "$arm_line"
+  unset arm_line
+fi
+echo "${MODARGS[*]} arg_makers=${PROBE_ARG_MAKERS:-none}" > "$OUT/module_args.txt"
+insmod "$KO" "${MODARGS[@]}" "${ARM_WORDS[@]}"
+ARM_WORDS=()
+if [ -n "${PROBE_ARG_MAKERS:-}" ]; then
+  if ! python3 "$ARGTOOL" --mode check --makers "$PROBE_ARG_MAKERS" \
+      --params-dir /sys/module/b43_next/parameters | tee -a "$SPEED_LINES"; then
+    echo "arm_valid: no (module argument read back)" | tee -a "$SPEED_LINES"
+  fi
+fi
 for p in bcm43602_legacy bcm43602_vht bcm43602_rx_trailer nohwcrypt; do
   if [ -r "/sys/module/b43_next/parameters/$p" ]; then
     echo "$p=$(cat "/sys/module/b43_next/parameters/$p")" >> "$OUT/module_args.txt"
