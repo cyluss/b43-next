@@ -24,7 +24,7 @@ ARM_VARIABLES = {'ana': 'AC_ANA_RESET_MACOS', 'regrst': 'AC_REG_RESET_MACOS', 'r
 
 # The #179 arm has no maker: its argument is 1, and the 5 GHz chip check does not apply to it.
 RADIO_65D = {'AC_TXPWR_RADIO_65D': '1'}
-# The #166 arm has no maker: its words are in phy_ac.c already (PHY rev 1).
+# The #166 arm has no maker: its word is in phy_ac.c already (PHY rev 1).
 RESET_INIT = {'AC_RESET_INIT_MACOS': '1'}
 
 

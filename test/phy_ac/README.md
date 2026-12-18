@@ -165,7 +165,7 @@ Example: `GRID='a=/b=make:tpc80'`.
 - `r3c` (#178) sets bit 1 of radio 0x003c, 0x023c and 0x043c. The argument is 1 and holds no captured word. `arm_chip r3c off ...: note` means that the chip already has the three bits without the arm.
 - `run_trace_match.py --radio-3c` runs the trace match with this arm on.
 - The #179 arm has no maker. Use `bcm43602_txpwr_radio_65d=1` in the grid and `run_trace_match.py --radio-65d`. It sets radio 0x065d bits 13:12 on 2.4 GHz only, as macOS does, so it has no effect at 80 MHz.
-- The #166 arm has no maker. Use `bcm43602_reset_init_macos=1` in the grid and `run_trace_match.py --reset-init`. It runs the PHY rev 1 writes of 0x0026 and 0x01ca.
+- The #166 arm has no maker. Use `bcm43602_reset_init_macos=1` in the grid and `run_trace_match.py --reset-init`. It runs the PHY rev 1 write of 0x0026.
 
 - `speed.txt` also gets `chip_clear phy_0460` and `chip_clear phy_0410` at the same two times (#146). `pass` means that no bit of the register is set. `fail` means that a bit is set.
 - The `chip_clear` lines do not depend on the arms. A `fail` is a finding about the register and does not make the run invalid. `note (no read)` means that the tool did not get a value.

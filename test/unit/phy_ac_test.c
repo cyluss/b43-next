@@ -751,7 +751,7 @@ static int b43_phy_ac_txpwr_radio_65d_selftest(void)
 
 /*
  * Self-test of the #166 arm (bcm43602_reset_init_macos). PHY rev 1 always runs
- * the two writes. Else only bit 0 on chip 0xaa52 PHY rev 18 does. Without
+ * the 0x0026 write. Else only bit 0 on chip 0xaa52 PHY rev 18 does. Without
  * AC_RESET_INIT_MACOS the parameter starts at 0 (off). Returns the count of
  * failures.
  */

@@ -366,18 +366,18 @@ static bool b43_phy_ac_txpwr_radio_65d_on(unsigned int param, u16 chip_id,
 /*
  * Test arm of #166 (chip 0xaa52, PHY rev 18). Off by default.
  *
- * bcm43602_reset_init_macos = 1 runs two reset init writes that the driver
- * does on PHY rev 1 only: the full write of 0x0026 and the clear of 0x01ca
- * bit 12. macOS does both on this chip, at the same place, with the same
- * 0x0026 word.
+ * bcm43602_reset_init_macos = 1 runs the reset init write of 0x0026, which the
+ * driver does on PHY rev 1 only. macOS does it on this chip, at the same place,
+ * with the same word. The clear of 0x01ca bit 12 stays on PHY rev 1: macOS
+ * keeps that bit set on this chip.
  */
 static unsigned int modparam_bcm43602_reset_init_macos;
 module_param_named(bcm43602_reset_init_macos, modparam_bcm43602_reset_init_macos, uint, 0444);
-MODULE_PARM_DESC(bcm43602_reset_init_macos, "BCM43602 (#166) test arm: run the PHY rev 1 reset init writes of 0x0026 and 0x01ca; N bit 0 = enable; 0 = off (default)");
+MODULE_PARM_DESC(bcm43602_reset_init_macos, "BCM43602 (#166) test arm: run the PHY rev 1 reset init write of 0x0026; N bit 0 = enable; 0 = off (default)");
 
 #define B43_RESET_INIT_ENABLE	0x0001
 
-/* True when the two writes run: always on PHY rev 1, else with the #166 arm on chip 0xaa52 PHY rev 18. */
+/* True when the 0x0026 write runs: always on PHY rev 1, else with the #166 arm on chip 0xaa52 PHY rev 18. */
 static bool b43_phy_ac_reset_init_on(unsigned int param, u16 chip_id, u8 phy_rev)
 {
 	return phy_rev == 1 ||
@@ -5495,7 +5495,7 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 	b43_phy_ac_reg_reset_run(dev);			/* #176 arm */
 
 	b43_phy_write(dev, B43_PHY_AC_RFCTL1, 0x0000);
-	if (reset_init)
+	if (dev->phy.rev == 1)
 		b43_phy_maskset(dev, 0x01ca, (u16)~0x1000, 0);
 
 	b43_phy_ac_reset_cca(dev);
