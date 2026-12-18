@@ -9,7 +9,9 @@ build_ac_trace.py. --fw is B43_FW_DIR, empty by default.
 
 The port runs once on channel 1 at 20 MHz for the init stage, and once for
 each cell for the move stage. Its reads come from the first macOS range of
-the same stage. It is cut at our first MAC enable. Only counts are printed.
+the same stage. It is cut at our first MAC enable. A register that the port
+writes only after the cut is missing, with a late class in late.tsv (#193).
+Only counts are printed.
 """
 import argparse
 import collections
@@ -76,7 +78,15 @@ def run_port(a, *, name, channel, width, oracle):
         rc = subprocess.run([a.bin, 'full', 'bcm43602'], env=env, stdout=out, stderr=err, check=False).returncode
     print(f'== {name}: ac_trace exit {rc}', flush=True)
     subprocess.run([sys.executable, str(HERE / 'cut_port.py'), str(raw), str(cut)], check=True)
-    return rc, str(cut)
+    return rc, str(cut), str(raw)
+
+
+def write_late(path, results):
+    """One row per missing register with its late class in each stage (- means not missing there)."""
+    rows = ['\t'.join(('kind', 'addr', *results))]
+    for k in sorted(set().union(*(r['late_by_reg'] for r in results.values()))):
+        rows.append('\t'.join((k[0], f'{k[1]:#06x}', *(r['late_by_reg'].get(k, '-') for r in results.values()))))
+    path.write_text('\n'.join(rows) + '\n')
 
 
 def write_scope(path, results):
@@ -120,21 +130,24 @@ def main(argv=None):
 
     oracle = a.out / 'init.ops'
     write_oracle(oracle, phase_file(a.board, CELLS[0][0], 'boot'))
-    rc, port = run_port(a, name='init', channel=1, width=20, oracle=oracle)
+    rc, port, full = run_port(a, name='init', channel=1, width=20, oracle=oracle)
     failed += rc != 0
     files = [phase_file(a.board, c[0], p) for c in CELLS for p in ('boot', 'sta')]
-    results = {'init': grid.score(port, files)}
+    results = {'init': grid.score(port, files, full_trace=full)}
     grid.report('init', results['init'])
+    grid.report_late(results['init'])
 
     for cell, channel, width, chanspec in CELLS:
         ops = phase_file(a.board, cell, 'sta')
         oracle = a.out / f'{cell}.ops'
         write_oracle(oracle, ops, chanspec)
-        rc, port = run_port(a, name=cell, channel=channel, width=width, oracle=oracle)
+        rc, port, full = run_port(a, name=cell, channel=channel, width=width, oracle=oracle)
         failed += rc != 0
-        results[cell] = grid.score(port, [ops], chanspec)
+        results[cell] = grid.score(port, [ops], chanspec, full_trace=full)
         grid.report('move', results[cell])
+        grid.report_late(results[cell])
     write_scope(a.out / 'scope.tsv', results)
+    write_late(a.out / 'late.tsv', results)
     return 1 if failed else 0
 
 

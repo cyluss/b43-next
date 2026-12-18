@@ -14,6 +14,9 @@ OPS are decoded phase files of the captures (.gz or text). Two stages:
 
 Only registers and table cells with the same last value in every phase (or
 move) count. The classes are those of equiv.py. stdout has counts only.
+
+With the full port trace, a missing register or cell also gets a late class
+(#193): its last value between our first MAC enable and the interface down.
 """
 import argparse
 import collections
@@ -23,6 +26,10 @@ import equiv
 
 CHANSPEC = re.compile(r'\bOBJ\.WR addr=0x00a0 val=0x([0-9a-f]+) sel=0x10000')
 NUMBER = re.compile(r'#(\d+)\s')
+# ac_trace begins its interface down with this clear (emit_core_stop in ../unit/main.c).
+DOWN = re.compile(r'\bMAC\.MCTRL val=0x00000000 mask=0x00100000\b')
+MAC_ENABLE = re.compile(r'\bMAC\.MCTRL\b.*\bval=0x([0-9a-f]+)')
+LATE_CLASSES = ('late-equal', 'late-equal-written-bits', 'late-different', 'never')
 
 
 def events(lines):
@@ -92,8 +99,36 @@ def invariant(maps):
     return {k: maps[0][k] for k in keys if len({m[k] for m in maps}) == 1}
 
 
-def compare(states, port):
-    """states and port are (registers, cells) pairs. Returns the counts."""
+def before_down(lines):
+    """The port trace lines before the interface down that ac_trace runs at its end.
+    The clear also occurs in the bring-up, so only one after the first MAC enable counts."""
+    enabled, down = False, None
+    for i, line in enumerate(lines):
+        m = MAC_ENABLE.search(line)
+        if m and int(m[1], 16) & 1:
+            enabled = True
+        elif enabled and DOWN.search(line):
+            down = i
+    if down is None:
+        raise ValueError('no interface down after the first MAC enable in the full port trace')
+    return lines[:down]
+
+
+def late_classes(inv, cinv, port, late):
+    """Late class of each register and cell that port misses. late is the state before the down."""
+    regs = {}
+    for k, v in inv.items():
+        if k not in port[0]:
+            cls = equiv.classify(late[0].get(k), v)
+            regs[k] = 'never' if cls == 'missing' else 'late-' + cls
+    cells = collections.Counter(
+        'never' if c not in late[1] else ('late-equal' if late[1][c] == v else 'late-different')
+        for c, v in cinv.items() if c not in port[1])
+    return regs, cells
+
+
+def compare(states, port, late=None):
+    """states, port and late are (registers, cells) pairs. Returns the counts."""
     full = [{k: v for k, (v, kn) in regs.items() if kn == equiv.FULL} for regs, _ in states]
     inv, cinv = invariant(full), invariant([c for _, c in states])
     by_reg = {k: equiv.classify(port[0].get(k), v) for k, v in inv.items()}
@@ -101,20 +136,26 @@ def compare(states, port):
     cells = collections.Counter(
         'missing' if c not in port[1] else ('equal' if port[1][c] == v else 'different')
         for c, v in cinv.items())
-    return {'samples': len(states), 'every': len(set(full[0]).intersection(*full[1:])),
+    late_by_reg, late_cells = late_classes(inv, cinv, port, late) if late else ({}, collections.Counter())
+    return {'late_by_reg': late_by_reg, 'late_regs': collections.Counter(late_by_reg.values()), 'late_cells': late_cells,
+            'samples': len(states), 'every': len(set(full[0]).intersection(*full[1:])),
             'invariant': len(inv), 'regs': regs, 'by_reg': by_reg, 'cells_invariant': len(cinv), 'cells': cells,
             'tables': collections.Counter(c[0] for c, v in cinv.items() if port[1].get(c, v) != v)}
 
 
-def score(port_trace, ops, chanspec=None):
-    """compare() of one port trace with the phases or moves of the ops files."""
+def score(port_trace, ops, chanspec=None, *, full_trace=None):
+    """compare() of one port trace with the phases or moves of the ops files.
+    full_trace is the same port trace without the cut at the first MAC enable."""
     states = []
     for path in ops:
         lines = list(equiv._lines(path))
         ranges = find_ranges(lines, chanspec)
         if ranges:
             states += with_tables([merged(m) for m in equiv.replay(lines, ranges)])
-    return compare(states, merged(equiv.replay(port_trace))) if states else None
+    if not states:
+        return None
+    late = merged(equiv.replay(before_down(list(equiv._lines(full_trace))))) if full_trace else None
+    return compare(states, merged(equiv.replay(port_trace)), late)
 
 
 def scope(stages, cls, groups):
@@ -129,6 +170,24 @@ def scope(stages, cls, groups):
         if len(bad) > 1 and bad == members & set(stages):
             return name
     return 'one stage' if len(bad) == 1 else 'other'
+
+
+def rate(hits, total):
+    return f'{hits}/{total} = {100 * hits / total:.1f}%' if total else '0/0'
+
+
+def report_late(result):
+    """The late classes and the two match rates (#193)."""
+    regs, late = result['regs'], result['late_regs']
+    cells, late_cells = result['cells'], result['late_cells']
+    print('  missing registers: ' + ', '.join(f'{n} {late[n]}' for n in LATE_CLASSES))
+    print('  missing table cells: ' + ', '.join(f'{n} {late_cells[n]}' for n in LATE_CLASSES if n != 'late-equal-written-bits'))
+    in_time = regs['equal'] + regs['equal-written-bits']
+    with_late = in_time + late['late-equal'] + late['late-equal-written-bits']
+    print(f"  register match rate: in time {rate(in_time, result['invariant'])}, "
+          f"with late {rate(with_late, result['invariant'])}")
+    print(f"  table match rate: in time {rate(cells['equal'], result['cells_invariant'])}, "
+          f"with late {rate(cells['equal'] + late_cells['late-equal'], result['cells_invariant'])}")
 
 
 def report(stage, result):
