@@ -284,6 +284,37 @@ static bool b43_phy_ac_pwrdet_reset_dev(struct b43_wldev *dev)
 					  dev->dev->chip_id, dev->phy.rev);
 }
 
+/*
+ * Test arm of #165 (chip 0xaa52, PHY rev 18). Off by default.
+ *
+ * bcm43602_tempsense_radio_macos = 1 makes each full calibration open with a
+ * temperature reading, also when the SROM's phycal_tempdelta is 0. The
+ * reading runs the temperature sense radio setup, as the macOS capture does.
+ * 0 = driver as now. B43_TEMPSENSE_RADIO_MACOS_DEFAULT sets the start value,
+ * so a trace harness build can run with the arm on
+ * (-DB43_TEMPSENSE_RADIO_MACOS_DEFAULT=1).
+ */
+#ifndef B43_TEMPSENSE_RADIO_MACOS_DEFAULT
+#define B43_TEMPSENSE_RADIO_MACOS_DEFAULT 0
+#endif
+static unsigned int modparam_bcm43602_tempsense_radio_macos = B43_TEMPSENSE_RADIO_MACOS_DEFAULT;
+module_param_named(bcm43602_tempsense_radio_macos, modparam_bcm43602_tempsense_radio_macos, uint, 0444);
+MODULE_PARM_DESC(bcm43602_tempsense_radio_macos, "BCM43602 (#165) test arm: read the temperature before each full calibration, also with phycal_tempdelta 0 in the SROM; N bit 0 = enable; 0 = off (default)");
+
+#define B43_TEMPSENSE_RADIO_ENABLE	0x0001
+
+/*
+ * Whether a full calibration opens with a temperature reading: the SROM's
+ * phycal_tempdelta (@tempdelta) is set, or the #165 arm applies (enable bit
+ * set, chip 0xaa52, PHY rev 18).
+ */
+static bool b43_phy_ac_cal_reads_temp_on(unsigned int param, u16 chip_id,
+					 u8 phy_rev, u8 tempdelta)
+{
+	return tempdelta != 0 || ((param & B43_TEMPSENSE_RADIO_ENABLE) &&
+				  chip_id == 0xaa52 && phy_rev == 18);
+}
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -7759,11 +7790,13 @@ static bool b43_phy_ac_temp_recal_due(struct b43_wldev *dev)
  * 255 is the unprogrammed value, and the DSL-3580L reports 40 through
  * `wl phycal_tempdelta` with 255 in NVRAM; whether 40 is the driver's
  * default or set by its userspace is unverified. Only zero against non-zero
- * matters here.
+ * matters here. The #165 arm reads it also at zero.
  */
 static bool b43_phy_ac_cal_reads_temp(struct b43_wldev *dev)
 {
-	return dev->dev->bus_sprom->phycal_tempdelta != 0;
+	return b43_phy_ac_cal_reads_temp_on(modparam_bcm43602_tempsense_radio_macos,
+					    dev->dev->chip_id, dev->phy.rev,
+					    dev->dev->bus_sprom->phycal_tempdelta);
 }
 
 /*
