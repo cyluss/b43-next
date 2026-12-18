@@ -24,6 +24,9 @@ make_chset_arg.py gives the argument for all of them that are named.
 --mode chip also prints "chip_clear <name>: pass" for PHY 0x0460 and 0x0410
 when no bit of the register is set, or "fail" when a bit is set (#146). These
 lines do not depend on the arms and do not change the exit code.
+It also prints "chip_word <name>: equal" or "different" for PHY 0x0026 (#207)
+and 0x0020 (#209), against the word that the driver writes when their module
+argument is on. These lines do not change the exit code.
 The access is indirect as in the driver, so read when the link is idle.
 """
 import argparse
@@ -48,6 +51,8 @@ OFF_MAY_EQUAL = ('lpf49', 'ana', 'regrst', *CHSET, 'r3c')
 ARRAYS = ('ana', 'regrst', 'r176', *CHSET)
 # Registers of which no bit is expected to be set on the chip (#146, #147).
 CLEAR_REGISTERS = (('phy_0460', 'PHY', 0x0460), ('phy_0410', 'PHY', 0x0410))
+# (name, kind, address, word that phy_ac.c writes with the #166 and #167 arms).
+WORD_REGISTERS = (('phy_0026', 'PHY', 0x0026, 0x0092), ('phy_0020', 'PHY', 0x0020, 0x0012))
 # MMIO (address, data) register pairs of b43.h.
 ACCESS = {'PHY': (0x3fc, 0x3fe), 'RAD': (0x3d8, 0x3da)}
 
@@ -174,6 +179,18 @@ def clear_lines(*, read):
     return lines
 
 
+def word_lines(*, read):
+    """One line per WORD_REGISTERS entry: does the chip have the word of the arm, on or off."""
+    lines = []
+    for name, kind, addr, word in WORD_REGISTERS:
+        try:
+            result = 'equal' if read(kind, addr) & 0xffff == word else 'different'
+        except (OSError, ValueError):
+            result = 'note (no read)'
+        lines.append(f'chip_word {name}: {result}')
+    return lines
+
+
 def chip_reader(dfs_dir):
     """read(kind, address) through the mmio16write and mmio16read files of the driver."""
     dfs = pathlib.Path(dfs_dir)
@@ -193,7 +210,7 @@ def chip_main(makers, *, board, dfs_dir, run):
         print('no debugfs files (build with B43_NEXT_DEBUG=y)', file=sys.stderr)
         return 1
     read = chip_reader(dfs_dir)
-    print('\n'.join(clear_lines(read=read)))
+    print('\n'.join(clear_lines(read=read) + word_lines(read=read)))
     for name in makers:
         maker_path(name)
     got = maker_words(MAKERS, board=board, run=run)

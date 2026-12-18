@@ -233,7 +233,9 @@ def test_chip_mode_takes_the_array_argument(tmp_path, capsys):
     assert 'arm_chip ana on equal=0 of 13: fail' in capsys.readouterr().out
 
 
-CLEAR_STATE = {('PHY', 0x0460): 0, ('PHY', 0x0410): 0}
+WORD_STATE = {('PHY', 0x0026): 0x0092, ('PHY', 0x0020): 0}
+WORD_LINES = ['chip_word phy_0026: equal', 'chip_word phy_0020: different']
+CLEAR_STATE = {('PHY', 0x0460): 0, ('PHY', 0x0410): 0, **WORD_STATE}
 
 
 def clear_lines(state):
@@ -270,12 +272,13 @@ def chip_main(tmp_path, monkeypatch, *, state, makers=tuple(CHIP_WORDS), failed=
 
 def test_chip_clear_fail_keeps_the_arm_check_valid(tmp_path, monkeypatch, capsys):
     # probe-step3.sh makes a run invalid on a nonzero exit code only.
-    state = CHIP_ON | {('PHY', 0x0460): 1, ('PHY', 0x0410): 1 << 4}
+    state = CHIP_ON | WORD_STATE | {('PHY', 0x0460): 1, ('PHY', 0x0410): 1 << 4}
     assert chip_main(tmp_path, monkeypatch, state=state) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[:2] == ['chip_clear phy_0460: fail', 'chip_clear phy_0410: fail']
-    assert len(out) == 2 + len(CHIP_WORDS)
-    assert all(line.startswith('arm_chip ') and line.endswith(': pass') for line in out[2:])
+    assert out[2:4] == WORD_LINES
+    assert len(out) == 4 + len(CHIP_WORDS)
+    assert all(line.startswith('arm_chip ') and line.endswith(': pass') for line in out[4:])
 
 
 def test_chip_clear_pass_does_not_hide_an_arm_fail(tmp_path, monkeypatch, capsys):
@@ -286,7 +289,30 @@ def test_chip_clear_pass_does_not_hide_an_arm_fail(tmp_path, monkeypatch, capsys
 
 def test_chip_clear_is_printed_when_a_maker_fails(tmp_path, monkeypatch, capsys):
     assert chip_main(tmp_path, monkeypatch, state=CHIP_ON | CLEAR_STATE, failed=('r33',)) == 1
-    assert capsys.readouterr().out == 'chip_clear phy_0460: pass\nchip_clear phy_0410: pass\n'
+    assert capsys.readouterr().out.splitlines() == [
+        'chip_clear phy_0460: pass', 'chip_clear phy_0410: pass', *WORD_LINES]
+
+
+def test_chip_word_compares_all_16_bits():
+    words = {(kind, addr): word for _, kind, addr, word in load_arm_args.WORD_REGISTERS}
+    assert load_arm_args.word_lines(read=lambda *key: words[key]) == [
+        'chip_word phy_0026: equal', 'chip_word phy_0020: equal']
+    for bit in range(16):
+        assert load_arm_args.word_lines(read=lambda *key, flip=1 << bit: words[key] ^ flip) == [
+            'chip_word phy_0026: different', 'chip_word phy_0020: different']
+
+
+def test_chip_word_without_a_read_says_so():
+    def read(kind, addr):
+        raise OSError
+    assert load_arm_args.word_lines(read=read) == [
+        'chip_word phy_0026: note (no read)', 'chip_word phy_0020: note (no read)']
+
+
+def test_chip_words_are_the_words_of_the_driver():
+    source = (load_arm_args.HERE / '../../b43-next/phy_ac.c').read_text()
+    for _, _, addr, word in load_arm_args.WORD_REGISTERS:
+        assert source.count(f'b43_phy_write(dev, {addr:#06x}, {word:#06x});') == 1
 
 
 def test_chip_reader_uses_debugfs_files(tmp_path):
