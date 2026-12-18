@@ -155,6 +155,24 @@ Example: `GRID='a=/b=make:tpc80'`.
 - After association and after the speed test, the tool reads the registers of all six arms on the chip. `speed.txt` gets one `arm_chip <name> on|off` line for each arm.
 - `arm_chip lpf49 off ...: note` means that radio 0x0049, 0x0249 and 0x0449 already have the capture value without the arm. It does not make the run of another arm invalid. Such a run is not an arm A of #143. With `afe728` on, the note means that the radio registers follow PHY 0x0728, 0x0928 and 0x0b28 bits 13:11.
 
+- `speed.txt` also gets `chip_clear phy_0460` and `chip_clear phy_0410` at the same two times (#146). `pass` means that no bit of the register is set. `fail` means that a bit is set.
+- The `chip_clear` lines do not depend on the arms. A `fail` is a finding about the register and does not make the run invalid. `note (no read)` means that the tool did not get a value.
+
+## Bits that read back clear (`READS_BACK_CLEAR` in `equiv.py`, #146)
+
+The port trace has the mask operation of a masked write, not the word that the chip gets.
+So the model kept bits that the chip reads back clear, and two registers were "different" only in the model.
+The model now clears these bits after each write, in every source:
+
+| Register | Mask | Evidence |
+|---|---|---|
+| PHY 0x0460 | 0x0003 | clear in 1139 of 1139 macOS reads, and after each start and stop in 187 captures of the fork |
+| PHY 0x0410 | 0x0077 | clear at the first read after the write in 193 of 193 inits of the fork. macOS does not read it |
+
+- All other bits of the two registers still count. A difference in them is "different".
+- Limit: the chip reads of the fork are from channel 1 at 20 MHz. For the fork at 80 MHz the table is an inference until a run has `chip_clear` lines from an 80 MHz channel.
+- The result tables in this file are from before this table.
+
 ## Why the order score is low
 
 - The macOS driver is not wl. Our code follows wl's order (it is scored against the D6220 wl captures in `../unit`).

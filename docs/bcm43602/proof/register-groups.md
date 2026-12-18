@@ -25,6 +25,13 @@ For per-core registers, the core stride is 0x200.
 |---|---|---|---|---|
 | 0x0460 | PHY | yes | `b43_phy_ac_idle_tssi_meas`, `b43_phy_ac_run_samples`, `b43_phy_ac_loopback_gain_measure` | phy_ac.c:2835, 3575, 9780 |
 
+The difference was in the model of the trace match only, not on the chip (#146).
+The chip reads bits 1:0 (start and stop) back clear. The model kept them set.
+The order of the writes is the same in both drivers.
+`equiv.py` now clears these bits after each write.
+Limit: the chip reads of the fork are from channel 1 at 20 MHz. The macOS reads include 80 MHz.
+For the fork at 80 MHz this is an inference until the `chip_clear phy_0460` check runs there.
+
 ## AFE and radio LPF (filter and bandwidth)
 
 | Register | Kind | 80 MHz | Writing function | File:line |
@@ -70,6 +77,13 @@ On chip 0xaa52, `b43_phy_ac_pre_init_frontend` (phy_ac.c:7892) is the only write
 |---|---|---|---|---|
 | 0x0410 | PHY | yes | `b43_phy_ac_mode_init`, `b43_phy_ac_channel_setup` | phy_ac.c:521, 5400 |
 
+The difference in the last state was in the model of the trace match only, not on the chip (#146).
+The chip reads bits 6:4 and 2:0 back clear after the init write. The model kept them set.
+`equiv.py` now clears these bits after each write.
+Limit: the chip reads of the fork are from channel 1 at 20 MHz. macOS does not read this register.
+At 80 MHz this is an inference until the `chip_clear phy_0410` check runs there.
+One difference stays: the init word of the fork sets these bits, and no macOS write sets them (#147).
+
 ## Radio channel setup
 
 | Register | Kind | 80 MHz | Writing function | File:line |
@@ -88,8 +102,8 @@ Groups with a register that differs at 80 MHz come first.
 2. AFE and radio LPF (6 registers, 3 differ at 80 MHz).
 3. RX gain (3 registers, all differ at 80 MHz).
 4. RX clip and CRS detection (10 registers, 2 differ at 80 MHz).
-5. Sample play (1 register, differs at 80 MHz).
-6. PHY mode (1 register, differs at 80 MHz).
+5. Sample play (1 register, differed at 80 MHz in the model only, #146).
+6. PHY mode (1 register, differed at 80 MHz in the model only, #146. The init word is #147).
 7. Radio channel setup (1 register, differs at 80 MHz).
 
 No group has only registers that do not differ at 80 MHz.
