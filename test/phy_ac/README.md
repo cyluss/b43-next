@@ -144,7 +144,7 @@ Limits:
 ## Arm module arguments on the device (`load_arm_args.py`, #157)
 
 In `scripts/bcm43602/run-grid.sh`, an arm item `make:NAME` names a maker.
-NAME is one of `tpc80`, `r08ec`, `r33`, `clip`, `lpf49`, `afe728`, `ana`, `regrst`, `r176`, `chset1`, `chset2`, `chset4`.
+NAME is one of `tpc80`, `r08ec`, `r33`, `clip`, `lpf49`, `afe728`, `ana`, `regrst`, `r176`, `chset1`, `chset2`, `chset4`, `r3c`.
 Example: `GRID='a=/b=make:tpc80'`.
 
 - At load time on mbp, `probe-step3.sh` runs `make_NAME_arg.py` on the public captures.
@@ -162,6 +162,8 @@ Example: `GRID='a=/b=make:tpc80'`.
 - `chset1` (PHY 0x1749), `chset2` (0x0363 and 0x16db) and `chset4` (0x0d32) are the groups of one array argument (#177). An arm can have more than one, for example `GRID='a=/b=make:chset1,make:chset2,make:chset4'`. `make_chset_arg.py` runs once for them, and the argument has the group bits 1, 2 and 4 first.
 - The chip check of `chset2` and `chset4` compares with the words of 5 GHz and 80 MHz, so it needs a 5 GHz 80 MHz link. `arm_chip chset... off ...: note` means that the chip already has the words without the arm.
 - `run_trace_match.py --chan-setup` runs the trace match with the three groups on, `--chan-setup 4` with one group.
+- `r3c` (#178) sets bit 1 of radio 0x003c, 0x023c and 0x043c. The argument is 1 and holds no captured word. `arm_chip r3c off ...: note` means that the chip already has the three bits without the arm.
+- `run_trace_match.py --radio-3c` runs the trace match with this arm on.
 
 - `speed.txt` also gets `chip_clear phy_0460` and `chip_clear phy_0410` at the same two times (#146). `pass` means that no bit of the register is set. `fail` means that a bit is set.
 - The `chip_clear` lines do not depend on the arms. A `fail` is a finding about the register and does not make the run invalid. `note (no read)` means that the tool did not get a value.

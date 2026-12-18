@@ -457,12 +457,17 @@ static unsigned int b43_test_env_words(const char *name, ushort *words,
 }
 
 /*
- * These set the array parameters of the #175, #176 and #177 arms before
+ * These set the parameters of the #175, #176, #177 and #178 arms before
  * main(), as the module load line does. run_trace_match.py --ana-reset,
- * --reg-reset, --r176 and --chan-setup give them. Unset: the arm stays off.
+ * --reg-reset, --r176, --chan-setup and --radio-3c give them. Unset: the arm
+ * stays off.
  */
 __attribute__((constructor)) static void b43_test_array_params_env(void)
 {
+	ushort word;
+
+	if (b43_test_env_words("AC_RADIO_INIT_3C", &word, 1))
+		modparam_bcm43602_radio_init_3c = word;
 	modparam_bcm43602_ana_reset_macos_count =
 		b43_test_env_words("AC_ANA_RESET_MACOS",
 				   modparam_bcm43602_ana_reset_macos,
@@ -663,6 +668,45 @@ static int b43_phy_ac_chan_setup_selftest(void)
 }
 
 /*
+ * Self-test of the #178 arm (bcm43602_radio_init_3c). Off (bit 0 clear), or
+ * not chip 0xaa52 PHY rev 18: no write. In a build without B43_ARM_96E and
+ * without AC_RADIO_INIT_3C the parameter starts at 0 (off). Returns the count
+ * of failures.
+ */
+static int b43_phy_ac_radio_init_3c_selftest(void)
+{
+	static const struct {
+		unsigned int param;
+		u16 chip;
+		u8 rev;
+		bool on;
+	} gate[] = {
+		{ 0, 0xaa52, 18, false },
+		{ 0xfffe, 0xaa52, 18, false },
+		{ 1, 0xaa52, 18, true },
+		{ 1, 0xaa52, 17, false },
+		{ 1, 0xaa52, 1, false },
+		{ 1, 0x4360, 18, false },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		if (b43_phy_ac_radio_init_3c_on(gate[i].param, gate[i].chip,
+						gate[i].rev) != gate[i].on) {
+			fprintf(stderr, "capdiff: radio_init_3c gate case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	if (!getenv("AC_RADIO_INIT_3C") &&
+	    modparam_bcm43602_radio_init_3c != B43_RADIO_INIT_3C_DEFAULT) {
+		fprintf(stderr, "capdiff: radio_init_3c default FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
  * Self-test of the #49 arms: the table 0x11 gate and the 0xaa52 RX gain
  * words for each bcm43602_rxgain arm. Returns the count of failures.
  */
@@ -723,6 +767,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_ana_reset_selftest();
 	fails += b43_phy_ac_reg_reset_selftest();
 	fails += b43_phy_ac_chan_setup_selftest();
+	fails += b43_phy_ac_radio_init_3c_selftest();
 	return fails;
 }
 

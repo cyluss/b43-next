@@ -17,8 +17,8 @@ arm must not have all fields. It prints counts and pass or fail, no value.
 Arm lpf49 (#143) is different when it is off: if the chip already has the
 capture value, its line is a note and the check of the other arms can pass.
 This is the expected case when arm afe728 is on and the radio follows it.
-Arms ana (#175), regrst (#176) and chset1, chset2, chset4 (#177) get the same
-note: the chip can have the words at reset.
+Arms ana (#175), regrst (#176), chset1, chset2, chset4 (#177) and r3c (#178)
+get the same note: the chip can have the words at reset.
 The three #177 arms are the groups of one module argument. One run of
 make_chset_arg.py gives the argument for all of them that are named.
 --mode chip also prints "chip_clear <name>: pass" for PHY 0x0460 and 0x0410
@@ -34,15 +34,16 @@ import sys
 import make_ana_arg
 import make_chset_arg
 import make_r176_arg
+import make_r3c_arg
 import make_regrst_arg
 
 HERE = pathlib.Path(__file__).resolve().parent
 BOARD_DEFAULT = '/home/kang/repos/b43-next-traces/bcm43602-rev1/macbook-pro-2015'
 # The group bits of the #177 arm.
 CHSET = {'chset1': 1, 'chset2': 2, 'chset4': 4}
-MAKERS = ('tpc80', 'r08ec', 'r33', 'clip', 'lpf49', 'afe728', 'ana', 'regrst', 'r176', *CHSET)
-# These can have the capture value without their arm (#143, #175-#177), so that is no failure.
-OFF_MAY_EQUAL = ('lpf49', 'ana', 'regrst', *CHSET)
+MAKERS = ('tpc80', 'r08ec', 'r33', 'clip', 'lpf49', 'afe728', 'ana', 'regrst', 'r176', *CHSET, 'r3c')
+# These can have the capture value without their arm (#143, #175-#178), so that is no failure.
+OFF_MAY_EQUAL = ('lpf49', 'ana', 'regrst', *CHSET, 'r3c')
 # These have an array argument.
 ARRAYS = ('ana', 'regrst', 'r176', *CHSET)
 # Registers of which no bit is expected to be set on the chip (#146, #147).
@@ -136,6 +137,8 @@ def chip_fields(arm, word):
                 for addr, want in zip(make_regrst_arg.REGS, word)]
     if arm == 'r176':  # the state on 5 GHz at 80 MHz
         return [('PHY', 0x0176, bit, word[1] & bit) for bit in r176_bits]
+    if arm == 'r3c':  # the argument only enables the arm
+        return [('RAD', addr, make_r3c_arg.BIT, make_r3c_arg.BIT) for addr in make_r3c_arg.RADIO_ADDRS]
     if arm in CHSET:  # the state on 5 GHz at 80 MHz
         want = dict(zip(make_chset_arg.WORDS, word[1:]))
         band = make_chset_arg.BAND_MASK
