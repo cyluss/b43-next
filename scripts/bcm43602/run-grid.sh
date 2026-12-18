@@ -18,7 +18,9 @@
 #   "arm_arg <param>: pass|fail"; a fail adds "arm_valid: no".
 #   Example: GRID='a=/b=make:tpc80'.
 # Each arm writes into $AJOB_OUT/arm-<name>/. grid.txt lists every arm's
-# speed lines. The exit code is 1 when a probe run fails its cleanup.
+# speed lines. The exit code is 1 when a probe run fails its cleanup, when an
+# arm has no fork speed value, or when the test AP gives no station file (#184;
+# the grid then stops at that arm).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${AJOB_OUT:-$PWD/build-out}"
@@ -60,6 +62,16 @@ for arm in "${ARMS[@]}"; do
   echo "probe exit $r" | tee -a "$OUT/grid.txt"
   [ "$r" = 0 ] || RC=1
   cat "$dir/speed.txt" >> "$OUT/grid.txt" 2>/dev/null || true
+  # #184: without a station file no later arm can join either, so stop here.
+  if grep -q -e '^profile  *none$' "$dir/summary.txt" 2>/dev/null; then
+    echo "arm $name: no station file from the test AP (is it up?); grid stopped" | tee -a "$OUT/grid.txt"
+    RC=1
+    break
+  fi
+  if ! grep -q -E -e '^fork (down|up) [0-9]+ rc=0 [0-9.]+ MBytes/sec' "$dir/speed.txt" 2>/dev/null; then
+    echo "arm $name: no fork speed value" | tee -a "$OUT/grid.txt"
+    RC=1
+  fi
 done
 cat "$OUT/grid.txt"
 exit "$RC"
