@@ -10,10 +10,12 @@ line only. The caller must not log or store this line.
 --mode check runs the makers again, reads DIR/<name> for each argument and
 prints "arm_arg <name>: pass" or "arm_arg <name>: fail". It never prints a
 value. Exit 1 when one parameter fails or a maker fails.
---mode chip (#189) reads the registers of all four arms on the chip, through
+--mode chip (#189) reads the registers of all five arms on the chip, through
 the debugfs files in DIR (/sys/kernel/debug/b43_next/phyN), and counts the
 fields that equal the capture. An arm in --makers needs all fields. Another
 arm must not have all fields. It prints counts and pass or fail, no value.
+Arm lpf49 (#143) is different when it is off: if the chip already has the
+capture value, its line is a note and the check of the other arms can pass.
 The access is indirect as in the driver, so read when the link is idle.
 """
 import argparse
@@ -23,7 +25,9 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 BOARD_DEFAULT = '/home/kang/repos/b43-next-traces/bcm43602-rev1/macbook-pro-2015'
-MAKERS = ('tpc80', 'r08ec', 'r33', 'clip')
+MAKERS = ('tpc80', 'r08ec', 'r33', 'clip', 'lpf49')
+# Radio 0x?49 can have the capture value without its arm (#143), so that is no failure.
+OFF_MAY_EQUAL = ('lpf49',)
 # MMIO (address, data) register pairs of b43.h.
 ACCESS = {'PHY': (0x3fc, 0x3fe), 'RAD': (0x3d8, 0x3da)}
 
@@ -89,6 +93,8 @@ def chip_fields(arm, word):
         return [('RAD', addr, 0xf1f1, word & 0xf1f1) for addr in (0x0033, 0x0233, 0x0433)]
     if arm == 'clip':
         return [('PHY', addr, 0x0018, word & 0x0018) for addr in (0x02f3, 0x02f7)]
+    if arm == 'lpf49':
+        return [('RAD', addr, 0xffff, word & 0xffff) for addr in (0x0049, 0x0249, 0x0449)]
     raise ValueError(f'unknown arm {arm!r}')
 
 
@@ -98,10 +104,11 @@ def chip_lines(words, *, on, read):
     for arm, word in words.items():
         fields = chip_fields(arm, word)
         equal = sum(read(kind, addr) & mask == want for kind, addr, mask, want in fields)
-        good = (equal == len(fields)) == (arm in on)
-        ok = ok and good
-        lines.append(f'arm_chip {arm} {"on" if arm in on else "off"} equal={equal} of {len(fields)}: '
-                     f'{"pass" if good else "fail"}')
+        result = 'pass' if (equal == len(fields)) == (arm in on) else 'fail'
+        if result == 'fail' and arm not in on and arm in OFF_MAY_EQUAL:
+            result = 'note (arm off has the capture value)'
+        ok = ok and result != 'fail'
+        lines.append(f'arm_chip {arm} {"on" if arm in on else "off"} equal={equal} of {len(fields)}: {result}')
     return lines, ok
 
 

@@ -253,6 +253,39 @@ static u16 b43_phy_ac_clip_lo(unsigned int param, bool on, u16 dflt)
 }
 
 /*
+ * Test arm of #143 (chip 0xaa52, PHY rev 18). Off by default.
+ *
+ * bcm43602_lpf49_macos = N with bit 16 set writes N bits 15:0 to radio
+ * 0x0049, 0x0249 and 0x0449 on 5 GHz at 80 MHz, right after the six steps of
+ * b43_radio_2069_afe_lpf_stage() on the same core. This is where the macOS
+ * capture writes the register last in a channel move. The steps keep bits
+ * 5:0 as read. In the capture these bits always equal PHY 0x?728 bits 13:11,
+ * so the chip may not keep the written bits: the chip read-back decides. The
+ * run takes N from the public capture (test/phy_ac/make_lpf49_arg.py), so no
+ * captured value is in this file. 0 = driver as now (default).
+ */
+static unsigned int modparam_bcm43602_lpf49_macos;
+module_param_named(bcm43602_lpf49_macos, modparam_bcm43602_lpf49_macos, uint, 0444);
+MODULE_PARM_DESC(bcm43602_lpf49_macos, "BCM43602 (#143) test arm: radio 0x?49 = N bits 15:0 at the end of the AFE/LPF stage on 5 GHz 80 MHz; N bit 16 = enable; 0 = off (default)");
+
+#define B43_LPF49_ENABLE	0x10000
+
+/* True when the #143 arm applies: enable bit, chip 0xaa52, PHY rev 18, 5 GHz 80 MHz. */
+static bool b43_phy_ac_lpf49_on(unsigned int param, u16 chip_id, u8 phy_rev,
+				enum nl80211_band band,
+				enum nl80211_chan_width width)
+{
+	return (param & B43_LPF49_ENABLE) && chip_id == 0xaa52 && phy_rev == 18 &&
+	       band == NL80211_BAND_5GHZ && width == NL80211_CHAN_WIDTH_80;
+}
+
+/* The whole radio 0x?49 word of the arm. */
+static u16 b43_phy_ac_lpf49_word(unsigned int param)
+{
+	return (u16)(param & 0xffff);
+}
+
+/*
  * Test arm of #163 (chip 0xaa52, PHY rev 18). Off by default.
  *
  * bcm43602_pwrdet_reset_macos = 1 runs the power detector on reset block of
@@ -929,6 +962,13 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 			else
 				b43_radio_mask(dev, 0x0049 + co, (u16)~clr49[k]);
 		}
+		/* #143 arm: the word of the macOS capture */
+		if (b43_phy_ac_lpf49_on(modparam_bcm43602_lpf49_macos,
+					dev->dev->chip_id, dev->phy.rev,
+					b43_current_band(dev->wl),
+					dev->phy.ac->cal_width))
+			b43_radio_write(dev, 0x0049 + co,
+					b43_phy_ac_lpf49_word(modparam_bcm43602_lpf49_macos));
 #ifdef B43_ARM_96K
 		/* issue 96: macOS writes RAD 0x?2c after each core's 0x?49 */
 		b43_radio_maskset(dev, 0x002c + co, (u16)~0xc000, 0x8000);

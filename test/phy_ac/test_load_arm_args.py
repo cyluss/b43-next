@@ -65,11 +65,12 @@ def test_read_back_fail_and_missing(tmp_path):
 
 
 # Made-up argument words and a made-up chip state that has all of their fields.
-CHIP_WORDS = {'tpc80': 0x2b1c, 'r08ec': 0x000d, 'r33': 0x15071, 'clip': 0x0110}
+CHIP_WORDS = {'tpc80': 0x2b1c, 'r08ec': 0x000d, 'r33': 0x15071, 'clip': 0x0110, 'lpf49': 0x15a5a}
 CHIP_ON = {('PHY', 0x0070): 0xe100, ('PHY', 0x0071): 0x031c, ('PHY', 0x1641): 0x7f2b,
            ('RAD', 0x08ec): 0x0f5e,
            ('RAD', 0x0033): 0x5e7f, ('RAD', 0x0233): 0x5071, ('RAD', 0x0433): 0x5071,
-           ('PHY', 0x02f3): 0x00f7, ('PHY', 0x02f7): 0x0010}
+           ('PHY', 0x02f3): 0x00f7, ('PHY', 0x02f7): 0x0010,
+           ('RAD', 0x0049): 0x5a5a, ('RAD', 0x0249): 0x5a5a, ('RAD', 0x0449): 0x5a5a}
 
 
 def chip_lines(on, state):
@@ -77,10 +78,11 @@ def chip_lines(on, state):
 
 
 def test_chip_arm_on_needs_all_fields():
-    lines, ok = chip_lines(['tpc80', 'r08ec', 'r33', 'clip'], CHIP_ON)
+    lines, ok = chip_lines(['tpc80', 'r08ec', 'r33', 'clip', 'lpf49'], CHIP_ON)
     assert ok
     assert lines == ['arm_chip tpc80 on equal=3 of 3: pass', 'arm_chip r08ec on equal=2 of 2: pass',
-                     'arm_chip r33 on equal=3 of 3: pass', 'arm_chip clip on equal=2 of 2: pass']
+                     'arm_chip r33 on equal=3 of 3: pass', 'arm_chip clip on equal=2 of 2: pass',
+                     'arm_chip lpf49 on equal=3 of 3: pass']
 
 
 def test_chip_arm_on_with_one_wrong_field_fails():
@@ -97,6 +99,22 @@ def test_chip_arm_off_must_differ():
     lines, ok = chip_lines([], state | {('PHY', 0x02f3): 0x0010})
     assert not ok
     assert lines[3] == 'arm_chip clip off equal=2 of 2: fail'
+
+
+def test_chip_lpf49_on_compares_the_whole_register_of_each_core():
+    lines, ok = chip_lines(['tpc80', 'r08ec', 'r33', 'clip', 'lpf49'], CHIP_ON | {('RAD', 0x0449): 0x5a5b})
+    assert not ok
+    assert lines[4] == 'arm_chip lpf49 on equal=2 of 3: fail'
+
+
+def test_chip_lpf49_off_and_equal_is_a_note_for_the_other_arms():
+    others = ['tpc80', 'r08ec', 'r33', 'clip']
+    lines, ok = chip_lines(others, CHIP_ON)
+    assert ok
+    assert lines[4] == 'arm_chip lpf49 off equal=3 of 3: note (arm off has the capture value)'
+    lines, ok = chip_lines(others, CHIP_ON | {('RAD', 0x0049): 0})
+    assert ok
+    assert lines[4] == 'arm_chip lpf49 off equal=2 of 3: pass'
 
 
 def test_chip_reader_uses_debugfs_files(tmp_path):
