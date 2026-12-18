@@ -252,6 +252,38 @@ static u16 b43_phy_ac_clip_lo(unsigned int param, bool on, u16 dflt)
 	return (u16)((dflt & ~B43_CLIP_BITS_MASK) | (param & B43_CLIP_BITS_MASK));
 }
 
+/*
+ * Test arm of #163 (chip 0xaa52, PHY rev 18). Off by default.
+ *
+ * bcm43602_pwrdet_reset_macos = 1 runs the power detector on reset block of
+ * PHY rev >= 2 (0x05a1-0x05ae, 0x05c1-0x05ca), the 0x05a0 bracket of the
+ * AFE step and the 0x0419 write-back, as the issue 96 arms 96L, 96K and 96N
+ * do. The default build skips them on PHY rev >= 2. 0 = driver as now.
+ * B43_PWRDET_RESET_MACOS_DEFAULT sets the start value, so a trace harness
+ * build can run with the arm on (-DB43_PWRDET_RESET_MACOS_DEFAULT=1).
+ */
+#ifndef B43_PWRDET_RESET_MACOS_DEFAULT
+#define B43_PWRDET_RESET_MACOS_DEFAULT 0
+#endif
+static unsigned int modparam_bcm43602_pwrdet_reset_macos = B43_PWRDET_RESET_MACOS_DEFAULT;
+module_param_named(bcm43602_pwrdet_reset_macos, modparam_bcm43602_pwrdet_reset_macos, uint, 0444);
+MODULE_PARM_DESC(bcm43602_pwrdet_reset_macos, "BCM43602 (#163) test arm: run the PHY rev >= 2 power detector on reset block (0x05a0-0x05ca, 0x0419); N bit 0 = enable; 0 = off (default)");
+
+#define B43_PWRDET_RESET_ENABLE	0x0001
+
+/* True when the #163 arm applies: enable bit set, chip 0xaa52, PHY rev 18. */
+static bool b43_phy_ac_pwrdet_reset_on(unsigned int param, u16 chip_id, u8 phy_rev)
+{
+	return (param & B43_PWRDET_RESET_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
+}
+
+/* b43_phy_ac_pwrdet_reset_on() for @dev and the module parameter. */
+static bool b43_phy_ac_pwrdet_reset_dev(struct b43_wldev *dev)
+{
+	return b43_phy_ac_pwrdet_reset_on(modparam_bcm43602_pwrdet_reset_macos,
+					  dev->dev->chip_id, dev->phy.rev);
+}
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -877,6 +909,10 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 #ifdef B43_ARM_96K
 	/* issue 96: macOS brackets this step with a PHY 0x05a0 RMW (H9) */
 	b43_phy_maskset(dev, 0x05a0, 0xffff, 0x0000);
+#else
+	/* #163 arm: the same bracket */
+	if (b43_phy_ac_pwrdet_reset_dev(dev))
+		b43_phy_maskset(dev, 0x05a0, 0xffff, 0x0000);
 #endif
 	for (core = 0; core < num_cores; core++) {
 		u16 co = core * 0x200;
@@ -901,6 +937,10 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 #ifdef B43_ARM_96K
 	/* issue 96: closing PHY 0x05a0 write of the macOS bracket */
 	b43_phy_maskset(dev, 0x05a0, 0x0000, 0xfffd);
+#else
+	/* #163 arm: the same closing write */
+	if (b43_phy_ac_pwrdet_reset_dev(dev))
+		b43_phy_maskset(dev, 0x05a0, 0x0000, 0xfffd);
 #endif
 }
 
@@ -4780,13 +4820,18 @@ static void b43_phy_ac_set_pdet_on_reset(struct b43_wldev *dev, bool full)
 	} else {
 		b43dbg(dev->wl, "AC-PHY rev %u: 0x0550 ACI-detector block skipped\n",
 		       dev->phy.rev);
-#ifdef B43_ARM_96L
 		/*
 		 * issue 96: the rev >= 2 block at 0x05a1-0x05ae and 0x05c1-0x05ca,
 		 * in the order and with the writes of the macOS capture (28
 		 * writes). Where macOS reads and writes back the same value, the
 		 * mask is not visible, so the read value is written back as is.
+		 * Arm 96L runs it on every rev >= 2. The #163 arm runs it on chip
+		 * 0xaa52 PHY rev 18 when bcm43602_pwrdet_reset_macos is on.
 		 */
+#ifndef B43_ARM_96L
+		if (!b43_phy_ac_pwrdet_reset_dev(dev))
+			goto pdet_full;
+#endif
 		b43_phy_set(dev, 0x05a1, 0x0004);
 		b43_phy_set(dev, 0x05a1, 0x0040);
 		b43_phy_write(dev, 0x05a2, 0x0000);
@@ -4815,8 +4860,10 @@ static void b43_phy_ac_set_pdet_on_reset(struct b43_wldev *dev, bool full)
 		b43_phy_maskset(dev, 0x05ad, 0xffff, 0);
 		b43_phy_maskset(dev, 0x05ab, 0xffff, 0);
 		b43_phy_set(dev, 0x05ae, 0x001e);
-#endif
 	}
+#ifndef B43_ARM_96L
+pdet_full:
+#endif
 	if (!full)
 		return;
 	b43_phy_write(dev, 0x0358, 0xc07f);
@@ -7822,6 +7869,10 @@ static void b43_phy_ac_pre_init_frontend(struct b43_wldev *dev)
 	 * back the value it reads, so the mask is not visible.
 	 */
 	b43_phy_maskset(dev, 0x0419, 0xffff, 0);
+#else
+	/* #163 arm: the same write-back */
+	if (b43_phy_ac_pwrdet_reset_dev(dev))
+		b43_phy_maskset(dev, 0x0419, 0xffff, 0);
 #endif
 
 #ifdef B43_ARM_96F
