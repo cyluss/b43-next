@@ -32,13 +32,12 @@ Each row adds up to 227.
 
 ## How to repeat
 
-- Run `acoord job run trace-match`. The recipe runs on mbp.
-- The recipe runs two commands.
-- The first command writes `scope.tsv`:
-  `uv run test/phy_ac/run_grid.py /home/kang/repos/b43-next-traces/bcm43602-rev1/macbook-pro-2015 --fw /lib/firmware`
-- The second command prints the count table from `scope.tsv`:
-  `uv run test/phy_ac/count_scope.py $AJOB_OUT_DIR/scope.tsv`
+- Run `acoord job run trace-match`. The recipe makes two jobs.
+- The build job runs on kang-pc-arch: `uv run test/phy_ac/build_ac_trace.py`. It writes `ac_trace`.
+- The match job runs on mbp with the build job as its input: `uv run test/phy_ac/run_trace_match.py`.
+- `run_trace_match.py` runs `run_grid.py` on `/home/kang/repos/b43-next-traces/bcm43602-rev1/macbook-pro-2015`. Then it runs `count_scope.py` on the `scope.tsv` that `run_grid.py` writes.
 - The count table has no register addresses and no values.
+- Jobs 16212 and 16213 (2026-12-18, main 66b402ff) gave the counts above.
 
 ## Source
 
