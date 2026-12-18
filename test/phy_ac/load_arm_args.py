@@ -2,6 +2,7 @@
 
   python3 load_arm_args.py --mode words --makers tpc80,clip [--board DIR]
   python3 load_arm_args.py --mode check --makers tpc80,clip --params-dir DIR
+  python3 load_arm_args.py --mode chip --makers tpc80,clip --dfs-dir DIR
 
 A maker name NAME runs test/phy_ac/make_NAME_arg.py on the public captures.
 --mode words prints the name=value words on one line, for the module load
@@ -9,6 +10,11 @@ line only. The caller must not log or store this line.
 --mode check runs the makers again, reads DIR/<name> for each argument and
 prints "arm_arg <name>: pass" or "arm_arg <name>: fail". It never prints a
 value. Exit 1 when one parameter fails or a maker fails.
+--mode chip (#189) reads the registers of all four arms on the chip, through
+the debugfs files in DIR (/sys/kernel/debug/b43_next/phyN), and counts the
+fields that equal the capture. An arm in --makers needs all fields. Another
+arm must not have all fields. It prints counts and pass or fail, no value.
+The access is indirect as in the driver, so read when the link is idle.
 """
 import argparse
 import pathlib
@@ -18,6 +24,8 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 BOARD_DEFAULT = '/home/kang/repos/b43-next-traces/bcm43602-rev1/macbook-pro-2015'
 MAKERS = ('tpc80', 'r08ec', 'r33', 'clip')
+# MMIO (address, data) register pairs of b43.h.
+ACCESS = {'PHY': (0x3fc, 0x3fe), 'RAD': (0x3d8, 0x3da)}
 
 
 def maker_path(name):
@@ -70,14 +78,70 @@ def check_words(words, *, params_dir):
     return out
 
 
+def chip_fields(arm, word):
+    """[(kind, address, mask, wanted bits)] of one arm; word is its module argument."""
+    if arm == 'tpc80':
+        return [('PHY', 0x0070, 0x0400, 0), ('PHY', 0x0071, 0x00ff, word & 0xff),
+                ('PHY', 0x1641, 0x00ff, word >> 8 & 0xff)]
+    if arm == 'r08ec':
+        return [('RAD', 0x08ec, 0x0070, (word & 7) << 4), ('RAD', 0x08ec, 0x0001, 0)]
+    if arm == 'r33':
+        return [('RAD', addr, 0xf1f1, word & 0xf1f1) for addr in (0x0033, 0x0233, 0x0433)]
+    if arm == 'clip':
+        return [('PHY', addr, 0x0018, word & 0x0018) for addr in (0x02f3, 0x02f7)]
+    raise ValueError(f'unknown arm {arm!r}')
+
+
+def chip_lines(words, *, on, read):
+    """(lines, ok) for {arm: word}; read(kind, address) gives a register of the chip."""
+    lines, ok = [], True
+    for arm, word in words.items():
+        fields = chip_fields(arm, word)
+        equal = sum(read(kind, addr) & mask == want for kind, addr, mask, want in fields)
+        good = (equal == len(fields)) == (arm in on)
+        ok = ok and good
+        lines.append(f'arm_chip {arm} {"on" if arm in on else "off"} equal={equal} of {len(fields)}: '
+                     f'{"pass" if good else "fail"}')
+    return lines, ok
+
+
+def chip_reader(dfs_dir):
+    """read(kind, address) through the mmio16write and mmio16read files of the driver."""
+    dfs = pathlib.Path(dfs_dir)
+
+    def read(kind, addr):
+        control, data = ACCESS[kind]
+        (dfs / 'mmio16write').write_text(f'{control:#x} 0x0 {addr:#06x}\n')
+        (dfs / 'mmio16read').write_text(f'{data:#x}\n')
+        return int((dfs / 'mmio16read').read_text(), 0)
+    return read
+
+
+def chip_main(makers, *, board, dfs_dir, run):
+    """Prints the chip check of all arms. Returns the exit code."""
+    if not (pathlib.Path(dfs_dir) / 'mmio16write').exists():
+        print('no debugfs files (build with B43_NEXT_DEBUG=y)', file=sys.stderr)
+        return 1
+    for name in makers:
+        maker_path(name)
+    got = maker_words(MAKERS, board=board, run=run)
+    words = {name: int(w.split('=', 1)[1], 0) for name, w in zip(MAKERS, got)}
+    lines, ok = chip_lines(words, on=makers, read=chip_reader(dfs_dir))
+    print('\n'.join(lines))
+    return 0 if ok else 1
+
+
 def main(argv=None, *, run=subprocess.run):
     ap = argparse.ArgumentParser(description=__doc__.split('\n', maxsplit=1)[0])
-    ap.add_argument('--mode', choices=('words', 'check'), required=True)
+    ap.add_argument('--mode', choices=('words', 'check', 'chip'), required=True)
     ap.add_argument('--makers', required=True)
     ap.add_argument('--board', default=BOARD_DEFAULT)
     ap.add_argument('--params-dir', default='/sys/module/b43_next/parameters')
+    ap.add_argument('--dfs-dir', default='')
     a = ap.parse_args(argv)
     try:
+        if a.mode == 'chip':
+            return chip_main(maker_names(a.makers), board=a.board, dfs_dir=a.dfs_dir, run=run)
         words = load_words([], makers=maker_names(a.makers), board=a.board, run=run)
     except (RuntimeError, ValueError) as e:
         print(e, file=sys.stderr)
