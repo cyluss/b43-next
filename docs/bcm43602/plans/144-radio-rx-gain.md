@@ -69,12 +69,19 @@ Arm A is the driver as now. Arm B is a build flag. It changes these writes on BC
 1. phy_ac.c:7657 (`b43_phy_ac_pre_init_frontend`): field [15:12] gets bit 15 and bit 13 set and bit 14 clear. The existing flag `B43_ARM_96O` already selects this field state. Arm B can reuse it.
 2. phy_ac.c:6051 (`b43_phy_ac_post_noise_shaping_core_transition`): on a 5 GHz bonded channel, do not return early. Write field [7:4] with bit 7, bit 5 and bit 4 set and bit 6 clear. Also set bits [8] and [0] in the same write. The current non-0xaa52 code sets a different [7:4] state (bits 7 and 6). Arm B must not use that state.
 
-The change of item 2 waits for issue 142, which edits `phy_ac.c` now.
+Implementation: module parameter `bcm43602_r33_macos` (uint, default 0 = arm A, no change), the pattern of `bcm43602_tpc80_macos` (#142) and `bcm43602_r08ec_macos` (#148).
+
+- Bit 16 is the enable. Bits 15:0 hold the fields in register position: [15:12], [8], [7:4] and [0]. The arm applies on chip 0xaa52 with PHY rev 18 only.
+- Item 1: with the arm on, the pre-init front-end write takes field [15:12] from the parameter in place of `B43_ARM_R33_HI`. No build flag is needed.
+- Item 2: with the arm on and on 5 GHz, the core transition after noise shaping does one read-modify-write per core of bits 8, 7:4 and 0 from the parameter, before its early return on this chip. It does not use the other-chip [7:4] state. A build with `B43_ARM_96G16B` skips this block.
+- `test/phy_ac/make_r33_arg.py BOARD_DIR` prints the argument from the public captures to stdout. It takes the last read or write of the three registers in the `sta` stage of each 5 GHz capture. It exits 1 if the fields are not the same on all three cores in every 5 GHz capture. No file stores the value.
+- The pure helpers have a self-test in the capdiff flow of `make -C test/unit check`.
 
 ## 6. Proof that the change arrived on the chip
 
 Before the hardware grid:
 
+- Load the module with the line from `make_r33_arg.py`. Read `/sys/module/b43/parameters/bcm43602_r33_macos` and check that it equals the printed argument (compare in the job, do not write the value).
 - Run `acoord job run trace-match` on the arm B build. The 80 MHz rows of RAD 0x0033, 0x0233 and 0x0433 must be "equal". If one is not equal, compare its fields [15:12], [8], [7:4] and [0] one at a time.
 
 In each hardware run:
@@ -95,4 +102,8 @@ In each hardware run:
 
 1. The writer of bits [8] and [0] in macOS is not known. No RAD 0x?33 write is in the capture before step B. A different access path (for example a broadcast core address) is possible. This is not verified.
 2. The end state of our port comes from reading the code. The job 16213 log has no per-field output. A trace-match run of arm A with per-field output confirms it.
-3. Issues 86 and 96 tried the field [15:12] state of arm B before (`B43_ARM_86D`, `B43_ARM_96O`). This plan does not include their results. Read them before the grid.
+3. Earlier results on field [15:12] (issues 86 and 96):
+   - #86 (`docs/bcm43602/plans/2026-12-13-86-radio-grid.md`): the first read of 0x?33 already differs from macOS in bit 8 on all cores (job 14071). H3 (the [15:12] state is wrong) was moved to #96.
+   - #96 grid 4 (`B43_ARM_96O`, builds 14201-14204, runs 14208-14211): the field arrived in 9 of 9 writes, and the pre-init write became equal to macOS. The first difference moved to a later read inside the macOS re-init, in field [15:14]. Equal chip reads stayed at 225 of 280. No throughput was measured. #96 grid 16 found no RAD 0x?33 access in the macOS core transition (jobs 14563, 14566).
+   - So the arm B [15:12] write is known to arrive. Whether a later step overwrites it is not known. The read-back check in section 6 answers this.
+4. The grid-16 result says macOS has no 0x?33 access in the core transition. Section 3 step C puts the [7:4] write at the same step. The arm writes there anyway. If the trace-match order differs, move the write.

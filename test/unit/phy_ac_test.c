@@ -215,6 +215,53 @@ static int b43_phy_ac_r08ec_selftest(void)
 }
 
 /*
+ * Self-test of the #144 arm (bcm43602_r33_macos). The parameters are
+ * made-up test patterns, not captured values. Off (bit 16 clear), or not
+ * chip 0xaa52 PHY rev 18: the driver's field [15:12] and no other write.
+ * On: field [15:12] and bits 8, 7:4, 0 come from the parameter, nothing
+ * else. Returns the count of failures.
+ */
+static int b43_phy_ac_r33_selftest(void)
+{
+	static const struct {
+		unsigned int param;
+		u16 chip;
+		u8 rev;
+		bool on;
+	} gate[] = {
+		{ 0, 0xaa52, 18, false },
+		{ 0xffff, 0xaa52, 18, false },
+		{ 0x10000, 0xaa52, 18, true },
+		{ 0x15a5a, 0xaa52, 18, true },
+		{ 0x15a5a, 0xaa52, 17, false },
+		{ 0x15a5a, 0x4360, 18, false },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		if (b43_phy_ac_r33_on(gate[i].param, gate[i].chip,
+				      gate[i].rev) != gate[i].on) {
+			fprintf(stderr, "capdiff: r33 gate case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	if (b43_phy_ac_r33_hi(0x15a5a, false, 0x4000) != 0x4000 ||
+	    b43_phy_ac_r33_hi(0x15a5a, true, 0x4000) != 0x5000 ||
+	    b43_phy_ac_r33_hi(0x10000, true, 0x4000) != 0x0000) {
+		fprintf(stderr, "capdiff: r33 hi FAIL\n");
+		fails++;
+	}
+	if (b43_phy_ac_r33_lo(0x15a5a) != 0x0050 ||
+	    b43_phy_ac_r33_lo(0x1ffff) != 0x01f1 ||
+	    b43_phy_ac_r33_lo(0x1fe0e) != 0x0000) {
+		fprintf(stderr, "capdiff: r33 lo FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
  * Self-test of the #49 arms: the table 0x11 gate and the 0xaa52 RX gain
  * words for each bcm43602_rxgain arm. Returns the count of failures.
  */
@@ -267,6 +314,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	}
 	fails += b43_phy_ac_tpc80_selftest();
 	fails += b43_phy_ac_r08ec_selftest();
+	fails += b43_phy_ac_r33_selftest();
 	return fails;
 }
 

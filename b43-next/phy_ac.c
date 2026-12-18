@@ -182,6 +182,46 @@ static u16 b43_phy_ac_r08ec_field(unsigned int param)
 	return (u16)((param & 0x7) << 4);
 }
 
+/*
+ * Test arm of #144 (chip 0xaa52, PHY rev 18). Off by default.
+ *
+ * bcm43602_r33_macos = N with bit 16 set gives radio 0x0033, 0x0233 and
+ * 0x0433 the four fields that differ from the macOS capture. N bits 15:0
+ * are in register position:
+ *   - bits 15:12 go to the pre-init front-end write, in place of the
+ *     driver's field;
+ *   - bits 8, 7:4 and 0 go to one read-modify-write per core in the 5 GHz
+ *     core transition after noise shaping. The driver writes none of them
+ *     on this chip now.
+ * The run takes N from the public capture (test/phy_ac/make_r33_arg.py), so
+ * no captured value is in this file. 0 = driver as now (default).
+ */
+static unsigned int modparam_bcm43602_r33_macos;
+module_param_named(bcm43602_r33_macos, modparam_bcm43602_r33_macos, uint, 0444);
+MODULE_PARM_DESC(bcm43602_r33_macos, "BCM43602 (#144) test arm: radio 0x?33 bits 15:12 at pre-init = N bits 15:12, bits 8, 7:4, 0 at the 5 GHz core transition = N bits 8, 7:4, 0; N bit 16 = enable; 0 = off (default)");
+
+#define B43_R33_ENABLE		0x10000
+#define B43_R33_HI_MASK		0xf000
+#define B43_R33_LO_MASK		0x01f1
+
+/* True when the #144 arm applies: enable bit set, chip 0xaa52, PHY rev 18. */
+static bool b43_phy_ac_r33_on(unsigned int param, u16 chip_id, u8 phy_rev)
+{
+	return (param & B43_R33_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
+}
+
+/* Field [15:12] of the pre-init write: the parameter's when on, else @dflt. */
+static u16 b43_phy_ac_r33_hi(unsigned int param, bool on, u16 dflt)
+{
+	return on ? (u16)(param & B43_R33_HI_MASK) : dflt;
+}
+
+/* Bits 8, 7:4 and 0 of the core transition write (mask B43_R33_LO_MASK). */
+static u16 b43_phy_ac_r33_lo(unsigned int param)
+{
+	return (u16)(param & B43_R33_LO_MASK);
+}
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -6127,9 +6167,18 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 	/*
 	 * #96 grid 16: macOS has no RAD 0x?33 access in this transition
 	 * (jobs 14563, 14566). The d6220 capture has it.
+	 * #144 arm: on 5 GHz, bits 8, 7:4 and 0 from bcm43602_r33_macos.
+	 * The [7:4] state below is the other chips'; the arm does not use it.
 	 */
-	if (dev->dev->chip_id == 0xaa52)
+	if (dev->dev->chip_id == 0xaa52) {
+		if (b43_current_band(dev->wl) == NL80211_BAND_5GHZ &&
+		    b43_phy_ac_r33_on(modparam_bcm43602_r33_macos,
+				      dev->dev->chip_id, dev->phy.rev))
+			b43_radio_maskset(dev, 0x0033 + stride,
+					  (u16)~B43_R33_LO_MASK,
+					  b43_phy_ac_r33_lo(modparam_bcm43602_r33_macos));
 		return;
+	}
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
 	    dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20)
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0x00f0, 0x0060);
@@ -7747,10 +7796,17 @@ static void b43_phy_ac_pre_init_frontend(struct b43_wldev *dev)
 
 		b43_phy_maskset(dev, 0x0729 + stride, (u16)~0x1000, 0x1000);
 		b43_phy_maskset(dev, 0x0721 + stride, (u16)~0x1000, 0x1000);
-		/* #86 H3: the 0xf000 field the macOS capture reads back */
+		/*
+		 * #86 H3: the 0xf000 field the macOS capture reads back.
+		 * #144 arm: the field from bcm43602_r33_macos when it is on.
+		 */
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0xf000,
 				  dev->dev->chip_id == 0xaa52 ?
-				  B43_ARM_R33_HI : 0x4000);
+				  b43_phy_ac_r33_hi(modparam_bcm43602_r33_macos,
+						    b43_phy_ac_r33_on(modparam_bcm43602_r33_macos,
+								      dev->dev->chip_id,
+								      dev->phy.rev),
+						    B43_ARM_R33_HI) : 0x4000);
 	}
 
 	b43_phy_maskset(dev, 0x01b0, (u16)~0x8000, 0x8000);
