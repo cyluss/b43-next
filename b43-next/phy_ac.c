@@ -222,6 +222,36 @@ static u16 b43_phy_ac_r33_lo(unsigned int param)
 	return (u16)(param & B43_R33_LO_MASK);
 }
 
+/*
+ * Test arm of #145 (chip 0xaa52, PHY rev 18). Off by default.
+ *
+ * bcm43602_clip_macos = N with bit 8 set gives PHY 0x02f7 and 0x02f3 bits 4
+ * and 3 of the clip mask from N bits 4 and 3, on 5 GHz at 80 MHz. The other
+ * clip mask bits and 0x02eb, 0x02ef do not change. The run takes N from the
+ * public capture (test/phy_ac/make_clip_arg.py), so no captured value is in
+ * this file. 0 = driver as now (default).
+ */
+static unsigned int modparam_bcm43602_clip_macos;
+module_param_named(bcm43602_clip_macos, modparam_bcm43602_clip_macos, uint, 0444);
+MODULE_PARM_DESC(bcm43602_clip_macos, "BCM43602 (#145) test arm: PHY 0x02f7 and 0x02f3 bits 4:3 on 5 GHz 80 MHz = N bits 4:3; N bit 8 = enable; 0 = off (default)");
+
+#define B43_CLIP_ENABLE		0x0100
+#define B43_CLIP_BITS_MASK	0x0018
+
+/* True when the #145 arm applies: enable bit set, chip 0xaa52, PHY rev 18. */
+static bool b43_phy_ac_clip_on(unsigned int param, u16 chip_id, u8 phy_rev)
+{
+	return (param & B43_CLIP_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
+}
+
+/* Low-byte clip mask of 0x02f7 and 0x02f3: bits 4:3 from @param when on. */
+static u16 b43_phy_ac_clip_lo(unsigned int param, bool on, u16 dflt)
+{
+	if (!on)
+		return dflt;
+	return (u16)((dflt & ~B43_CLIP_BITS_MASK) | (param & B43_CLIP_BITS_MASK));
+}
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -4975,6 +5005,13 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	u8 c, num_cores = dev->phy.ac->num_cores;
+	/* #145 arm: 0x02f7 and 0x02f3 clip bits 4:3 on 5 GHz at 80 MHz. */
+	bool clip_on = b43_current_band(dev->wl) == NL80211_BAND_5GHZ &&
+		       dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80 &&
+		       b43_phy_ac_clip_on(modparam_bcm43602_clip_macos,
+					  dev->dev->chip_id, dev->phy.rev);
+	u16 clip_lo = b43_phy_ac_clip_lo(modparam_bcm43602_clip_macos,
+					 clip_on, 0x0055);
 
 	/*
 	 * The RF-seq override gate back to what channel_switch_prep() found
@@ -5006,8 +5043,8 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 	b43_phy_maskset(dev, 0x02f5, (u16)~0x0020, 0);
 	b43_phy_maskset(dev, 0x02ef, (u16)~0x00ff, 0x0055);
 	b43_phy_maskset(dev, 0x02eb, (u16)~0x00ff, 0x0055);
-	b43_phy_maskset(dev, 0x02f7, (u16)~0x00ff, 0x0055);
-	b43_phy_maskset(dev, 0x02f3, (u16)~0x00ff, 0x0055);
+	b43_phy_maskset(dev, 0x02f7, (u16)~0x00ff, clip_lo);
+	b43_phy_maskset(dev, 0x02f3, (u16)~0x00ff, clip_lo);
 
 	b43_phy_write(dev, B43_PHY_AC_RFCTL1, 0x0000);
 	if (dev->phy.rev == 1)

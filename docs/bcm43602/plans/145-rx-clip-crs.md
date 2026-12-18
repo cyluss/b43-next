@@ -32,7 +32,9 @@ They show "-" at 80 MHz because their macOS value is not invariant there: bits 1
 - Do not change the other bits, 0x02eb or 0x02ef.
 - Do not add the second macOS write. Its value is the same as the first one, so one write gives the same end state.
 - Arm A is the driver as now.
-- The change touches phy_ac.c. Issue #142 edits phy_ac.c now. Make the arm B branch from main after #142 is merged.
+- Module parameter `bcm43602_clip_macos` (default 0, off). N bit 8 is the enable bit. N bits 4 and 3 go to bits 4 and 3 of 0x02f7 and 0x02f3. It applies only on chip 0xaa52 PHY rev 18, on 5 GHz at 80 MHz.
+- `test/phy_ac/make_clip_arg.py BOARD_DIR` prints the argument from the public 80 MHz captures, to stdout only. It exits 1 when bits 4 and 3 are not the same for both registers in every 80 MHz capture. No value is in a repository file.
+- The unit self-test of the gate and the bit merge is in the capdiff flow of `make -C test/unit check`.
 
 ## Hypotheses
 
@@ -50,6 +52,8 @@ They show "-" at 80 MHz because their macOS value is not invariant there: bits 1
    Pass: 0x02f3 and 0x02f7 are "equal" in both 80 MHz stages. The other registers keep their class.
 2. In each arm B run, after association and before the download: read PHY 0x02f3 and 0x02f7 on the chip with `scripts/bcm43602/phy-readback.sh`.
    Pass: bits 3 and 4 have the arm B setting on the chip. In arm A runs they have the arm A setting.
+   Compare the read-back bits with the `make_clip_arg.py` output in the run script only. Record pass or fail, not the value.
+   Also check `/sys/module/b43/parameters/bcm43602_clip_macos`: 0 in arm A, the argument in arm B.
 3. Read the same two registers again after the download. Pass: bits 3 and 4 did not change.
    A run without these readbacks, or with a readback that does not match its arm, is not valid and is not counted.
 
