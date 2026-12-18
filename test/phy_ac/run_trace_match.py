@@ -2,8 +2,8 @@
 
 The job runs after a build job of build_ac_trace.py; ac_trace comes from $AJOB_IN_DIR.
 --ana-reset turns the #175 arm on, --reg-reset and --r176 the two arms of #176, and
---chan-setup [GROUPS] the #177 arm (group bits 1, 2 and 4, default all). The words go
-to ac_trace in the environment, not in a command line or a log.
+--chan-setup [GROUPS] the #177 arm (group bits 1, 2 and 4, default all), and --radio-3c
+the #178 arm. The words go to ac_trace in the environment, not in a command line or a log.
 """
 import argparse
 import os
@@ -18,6 +18,7 @@ BOARD_DEFAULT = '/home/kang/repos/b43-next-traces/bcm43602-rev1/macbook-pro-2015
 
 # Maker of load_arm_args.py: the variable that ac_trace reads (test/unit/phy_ac_test.c).
 ARM_VARIABLES = {'ana': 'AC_ANA_RESET_MACOS', 'regrst': 'AC_REG_RESET_MACOS', 'r176': 'AC_R176_MACOS',
+                 'r3c': 'AC_RADIO_INIT_3C',
                  **dict.fromkeys(load_arm_args.CHSET, 'AC_CHAN_SETUP_MACOS')}
 
 
@@ -45,7 +46,8 @@ def main() -> int:
     ap.add_argument('--out', default=os.environ.get('AJOB_OUT_DIR', ''))
     ap.add_argument('--fw', default='/lib/firmware')
     for option, maker, text in (('--ana-reset', 'ana', '#175 arm'), ('--reg-reset', 'regrst', 'first #176 arm'),
-                                ('--r176', 'r176', 'second #176 arm (0x0176 by band and width)')):
+                                ('--r176', 'r176', 'second #176 arm (0x0176 by band and width)'),
+                                ('--radio-3c', 'r3c', '#178 arm')):
         ap.add_argument(option, dest='makers', action='append_const', const=maker, help=f'run with the {text} on')
     ap.add_argument('--chan-setup', metavar='GROUPS', type=int, nargs='?', choices=range(8), const=7, default=0,
                     help='run with these groups of the #177 arm on (bits 1, 2 and 4, default 7)')

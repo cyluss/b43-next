@@ -80,12 +80,13 @@ CHSET_WORD = [7] + [0x0680 + n for n in range(len(make_chset_arg.WORDS))]
 CHIP_WORDS = {'tpc80': 0x2b1c, 'r08ec': 0x000d, 'r33': 0x15071, 'clip': 0x0110, 'lpf49': 0x15a5a,
               'afe728': 0x11000, 'ana': [0x0100 + n for n in range(len(make_ana_arg.WRITES))],
               'regrst': [0x0540 + n for n in range(len(make_regrst_arg.REGS))], 'r176': [0x0541, 0x0563],
-              **dict.fromkeys(load_arm_args.CHSET, CHSET_WORD)}
+              **dict.fromkeys(load_arm_args.CHSET, CHSET_WORD), 'r3c': 1}
 CHIP_ON = {('PHY', 0x0070): 0xe100, ('PHY', 0x0071): 0x031c, ('PHY', 0x1641): 0x7f2b,
            ('RAD', 0x08ec): 0x0f5e,
            ('RAD', 0x0033): 0x5e7f, ('RAD', 0x0233): 0x5071, ('RAD', 0x0433): 0x5071,
            ('PHY', 0x02f3): 0x00f7, ('PHY', 0x02f7): 0x0010,
            ('RAD', 0x0049): 0x5a5a, ('RAD', 0x0249): 0x5a5a, ('RAD', 0x0449): 0x5a5a,
+           ('RAD', 0x003c): 0x0502, ('RAD', 0x023c): 0x0003, ('RAD', 0x043c): 0xfffe,
            ('PHY', 0x0728): 0x1001, ('PHY', 0x0928): 0x9002, ('PHY', 0x0b28): 0xd7ff}
 # The chip keeps the last word of a register that the block writes more than once.
 CHIP_ON |= {('PHY', addr): word for addr, word in zip(make_ana_arg.WRITES, CHIP_WORDS['ana'])}
@@ -109,7 +110,8 @@ def test_chip_arm_on_needs_all_fields():
                      'arm_chip lpf49 on equal=3 of 3: pass', 'arm_chip afe728 on equal=3 of 3: pass',
                      'arm_chip ana on equal=13 of 13: pass', 'arm_chip regrst on equal=10 of 10: pass',
                      'arm_chip r176 on equal=2 of 2: pass', 'arm_chip chset1 on equal=1 of 1: pass',
-                     'arm_chip chset2 on equal=2 of 2: pass', 'arm_chip chset4 on equal=1 of 1: pass']
+                     'arm_chip chset2 on equal=2 of 2: pass', 'arm_chip chset4 on equal=1 of 1: pass',
+                     'arm_chip r3c on equal=3 of 3: pass']
 
 
 def test_chip_arm_on_with_one_wrong_field_fails():
@@ -197,12 +199,21 @@ def test_chip_chset_groups_are_separate():
     on = [n for n in CHIP_WORDS if n not in ('chset1', 'chset4')]
     lines, ok = chip_lines(on, CHIP_ON | {('PHY', 0x1749): CHSET_WORD[2]})
     assert ok
-    assert lines[9:] == ['arm_chip chset1 off equal=0 of 1: pass', 'arm_chip chset2 on equal=2 of 2: pass',
+    assert lines[9:12] == ['arm_chip chset1 off equal=0 of 1: pass', 'arm_chip chset2 on equal=2 of 2: pass',
                          'arm_chip chset4 off equal=1 of 1: note (arm off has the capture value)']
     # The 2.4 GHz word of 0x0363 and the 40 MHz word of 0x0d32 are not the state at 80 MHz.
     lines, ok = chip_lines(list(CHIP_WORDS), CHIP_ON | {('PHY', 0x0363): CHSET_WORD[3], ('PHY', 0x0d32): CHSET_WORD[7]})
     assert not ok
-    assert lines[10:] == ['arm_chip chset2 on equal=1 of 2: fail', 'arm_chip chset4 on equal=0 of 1: fail']
+    assert lines[10:12] == ['arm_chip chset2 on equal=1 of 2: fail', 'arm_chip chset4 on equal=0 of 1: fail']
+
+
+def test_chip_r3c_compares_bit_1_of_each_core():
+    lines, ok = chip_lines(list(CHIP_WORDS), CHIP_ON | {('RAD', 0x023c): 0xfffd})
+    assert not ok
+    assert lines[-1] == 'arm_chip r3c on equal=2 of 3: fail'
+    lines, ok = chip_lines([n for n in CHIP_WORDS if n != 'r3c'], CHIP_ON)
+    assert ok
+    assert lines[-1] == 'arm_chip r3c off equal=3 of 3: note (arm off has the capture value)'
 
 
 def test_array_argument_compares_each_element(tmp_path):

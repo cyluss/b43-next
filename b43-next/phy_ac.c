@@ -318,6 +318,30 @@ static bool b43_phy_ac_afe_arm_dev(struct b43_wldev *dev, unsigned int param)
 }
 
 /*
+ * Test arm of #178 (chip 0xaa52, PHY rev 18). Off by default.
+ *
+ * bcm43602_radio_init_3c = 1 sets bit 1 of radio 0x003c, 0x023c and 0x043c in
+ * the radio init, once for each core, where macOS does it. The build arm 96E
+ * starts with it on, and also writes radio 0x?16e, which this arm does not.
+ */
+#ifdef B43_ARM_96E
+#define B43_RADIO_INIT_3C_DEFAULT 1
+#else
+#define B43_RADIO_INIT_3C_DEFAULT 0
+#endif
+static unsigned int modparam_bcm43602_radio_init_3c = B43_RADIO_INIT_3C_DEFAULT;
+module_param_named(bcm43602_radio_init_3c, modparam_bcm43602_radio_init_3c, uint, 0444);
+MODULE_PARM_DESC(bcm43602_radio_init_3c, "BCM43602 (#178) test arm: set bit 1 of radio 0x?3c on each core in the radio init; N bit 0 = enable; 0 = off (default)");
+
+#define B43_RADIO_INIT_3C_ENABLE	0x0001
+
+/* True when the #178 arm applies: enable bit set, chip 0xaa52, PHY rev 18. */
+static bool b43_phy_ac_radio_init_3c_on(unsigned int param, u16 chip_id, u8 phy_rev)
+{
+	return (param & B43_RADIO_INIT_3C_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
+}
+
+/*
  * Test arm of #163 (chip 0xaa52, PHY rev 18). Off by default.
  *
  * bcm43602_pwrdet_reset_macos = 1 runs the power detector on reset block of
@@ -1713,15 +1737,17 @@ void b43_radio_2069_init(struct b43_wldev *dev)
 			b43_radio_maskset(dev, 0x006f + stride, (u16)~0x0002, 0x0000);
 			b43_radio_maskset(dev, 0x0065 + stride, (u16)~0x0001, 0x0000);
 		}
-#ifdef B43_ARM_96E
-		/* macOS capture, issue 96: per core 0x?3c bit 1, 0x?16e bit 3. */
+		/* macOS capture, issue 96: per core 0x?3c bit 1 (#178), 0x?16e bit 3. */
 		for (core = 0; core < dev->phy.ac->num_cores; core++) {
 			u16 stride = (u16)(core * 0x200);
 
-			b43_radio_set(dev, 0x003c + stride, 0x0002);
+			if (b43_phy_ac_radio_init_3c_on(modparam_bcm43602_radio_init_3c,
+							dev->dev->chip_id, dev->phy.rev))
+				b43_radio_set(dev, 0x003c + stride, 0x0002);
+#ifdef B43_ARM_96E
 			b43_radio_set(dev, 0x016e + stride, 0x0008);
-		}
 #endif
+		}
 	}
 
 	/* --- Epilogue, the same on every chip --- */
