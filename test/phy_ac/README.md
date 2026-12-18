@@ -144,7 +144,7 @@ Limits:
 ## Arm module arguments on the device (`load_arm_args.py`, #157)
 
 In `scripts/bcm43602/run-grid.sh`, an arm item `make:NAME` names a maker.
-NAME is one of `tpc80`, `r08ec`, `r33`, `clip`, `lpf49`, `afe728`.
+NAME is one of `tpc80`, `r08ec`, `r33`, `clip`, `lpf49`, `afe728`, `ana`.
 Example: `GRID='a=/b=make:tpc80'`.
 
 - At load time on mbp, `probe-step3.sh` runs `make_NAME_arg.py` on the public captures.
@@ -152,8 +152,10 @@ Example: `GRID='a=/b=make:tpc80'`.
 - `module_args.txt` and `grid.txt` show only the maker names.
 - After the load, the tool reads `/sys/module/b43_next/parameters/<name>`.
 - `speed.txt` gets `arm_arg <name>: pass` or `fail`. A fail adds `arm_valid: no`, and the run is invalid.
-- After association and after the speed test, the tool reads the registers of all six arms on the chip. `speed.txt` gets one `arm_chip <name> on|off` line for each arm.
+- After association and after the speed test, the tool reads the registers of all arms on the chip. `speed.txt` gets one `arm_chip <name> on|off` line for each arm.
 - `arm_chip lpf49 off ...: note` means that radio 0x0049, 0x0249 and 0x0449 already have the capture value without the arm. It does not make the run of another arm invalid. Such a run is not an arm A of #143. With `afe728` on, the note means that the radio registers follow PHY 0x0728, 0x0928 and 0x0b28 bits 13:11.
+- `ana` (#175) is an array argument of 18 words. The check compares each element, because sysfs shows them in decimal. `arm_chip ana off ...: note` means that the chip already has the 13 words without the arm.
+- `run_trace_match.py --ana-reset` runs the trace match with this arm on.
 
 ## Why the order score is low
 

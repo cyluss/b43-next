@@ -23,6 +23,11 @@ def test_present_binary_passes_check(tmp_path):
     assert run_grid.missing_binary_message(str(binary)) is None
 
 
+def test_ana_reset_environment_holds_the_words_only():
+    env = run_trace_match.ana_environment('BOARD', words=lambda makers, board: [f'p={makers[0]},{board}'])
+    assert env == {'AC_ANA_RESET_MACOS': 'ana,BOARD'}
+
+
 def test_steps_run_grid_then_count_scope_on_its_output():
     steps = run_trace_match.build_steps('BOARD', out_dir='/o', fw='/fw')
     assert len(steps) == 2
