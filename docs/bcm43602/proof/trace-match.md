@@ -30,6 +30,16 @@
 
 Each row adds up to 227.
 
+## How to repeat
+
+- Run `acoord job run trace-match`. The recipe runs on mbp.
+- The recipe runs two commands.
+- The first command writes `scope.tsv`:
+  `uv run test/phy_ac/run_grid.py /home/kang/repos/b43-next-traces/bcm43602-rev1/macbook-pro-2015 --fw /lib/firmware`
+- The second command prints the count table from `scope.tsv`:
+  `uv run test/phy_ac/count_scope.py $AJOB_OUT_DIR/scope.tsv`
+- The count table has no register addresses and no values.
+
 ## Source
 
 Reference only: job 15722, output file `scope.tsv`.
