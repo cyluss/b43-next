@@ -3,6 +3,12 @@
 This plan is for the temperature sense radio setup group of `docs/bcm43602/proof/register-groups.md` (#161).
 It gives register addresses and function names only. It gives no captured register values.
 
+## Result: plan stopped
+
+The assumption of this plan is wrong. The fork already reads the temperature, after its first MAC enable.
+The parameter of arm B changes nothing (jobs 16433 and 16320). It is not merged, and there is no device grid.
+See `docs/bcm43602/proof/late-writes.md`. The text below is the plan as it was before the test.
+
 ## Finding
 
 - #161 lists 18 RAD registers of this group as missing in every trace stage: per core 0x?0e, 0x?24, 0x?25, 0x?5f, 0x?61, 0x?6e (core offset 0x200).

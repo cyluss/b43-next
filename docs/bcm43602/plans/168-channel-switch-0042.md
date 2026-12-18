@@ -85,7 +85,7 @@ The driver write and its debug log are not proof of arrival.
 
 ## Open points
 
-- Step 0 is not done. The arm B position is not known yet.
+- Step 0 is done in part (#165, `docs/bcm43602/proof/late-writes.md`). The full fork trace has the write after the cut at the first MAC enable. Thus cause 2 (early exit) is not the cause. The macOS position is not read yet.
 - If step 0 shows cause 2 (early exit), the arm is not the right change. Then a new issue for the early exit replaces this grid.
 - Both arms set bit 15, so a throughput effect needs a time window in which the bit matters (H1). If the post-switch calibrations do not read it, H2 is the expected result.
 - 5 % is a planning threshold, not a measured value.
