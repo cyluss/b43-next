@@ -64,9 +64,10 @@ STA_DEV=""
 # lines. The arm values come from the module arguments (defaults 1 and 0).
 phy_readback() {
   [ "${PROBE_READBACK:-0}" = 1 ] || return 0
-  local ifc="$1" label="$2" tbl11=1 rxgain=0 a phy dfs rc=0
+  local ifc="$1" label="$2" tbl11=1 rxgain=0 pwrdet=0 a phy dfs rc=0
   for a in "${MODARGS[@]}"; do
     case "$a" in
+      bcm43602_pwrdet_reset_macos=*) pwrdet="${a#*=}" ;;
       bcm43602_tbl11=*) tbl11="${a#*=}" ;;
       bcm43602_rxgain=*) rxgain="${a#*=}" ;;
     esac
@@ -75,12 +76,16 @@ phy_readback() {
     mount -t debugfs none /sys/kernel/debug 2>&1 || true
   fi
   phy="$(cat "/sys/class/net/$ifc/phy80211/name" 2>&1 || echo none)"
-  dfs="${READBACK_DFS_ROOT:-/sys/kernel/debug/b43-next}/$phy"
-  bash "$HERE/phy-readback.sh" "$dfs" "$tbl11" "$rxgain" "$label" \
+  # #185: debugfs uses KBUILD_MODNAME, so the folder has an underscore.
+  dfs="${READBACK_DFS_ROOT:-/sys/kernel/debug/b43_next}/$phy"
+  bash "$HERE/phy-readback.sh" "$dfs" "$tbl11" "$rxgain" "$label" "$pwrdet" \
     > "$OUT/readback-$label.txt" 2>&1 || rc=$?
   cat "$OUT/readback-$label.txt" >> "$OUT/readback.txt"
-  grep -E 'MISMATCH|summary|no debugfs' "$OUT/readback-$label.txt" | tee -a "$SPEED_LINES" || true
+  grep -E 'MISMATCH|pwrdet|summary|no debugfs' "$OUT/readback-$label.txt" | tee -a "$SPEED_LINES" || true
   echo "readback $label exit $rc" | tee -a "$SPEED_LINES"
+  if [ "$rc" != 0 ]; then
+    echo "arm_valid: no (chip read-back $label failed)" | tee -a "$SPEED_LINES"
+  fi
 }
 
 # Run nmcli, drop its output, return its exit code.
