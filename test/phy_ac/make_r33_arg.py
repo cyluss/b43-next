@@ -3,7 +3,7 @@
   python3 make_r33_arg.py BOARD_DIR
 
 BOARD_DIR is bcm43602-rev1/macbook-pro-2015 of a b43-next-traces checkout.
-In the sta stage of every 5 GHz capture, the tool takes the last value read
+In the sta stage of every 5 GHz 80 MHz capture, the tool takes the last value read
 or written of radio 0x0033, 0x0233 and 0x0433 (core 0, 1 and 2). The argument
 is bit 16 (enable) and the fields [15:12], [8], [7:4] and [0] of that value,
 in register position. The fields must be the same on all three cores in
@@ -43,8 +43,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     fields = set()
     cells = 0
-    for cell, channel, _width, _chanspec in run_grid.CELLS:
-        if channel <= 14:
+    for cell, channel, width, _chanspec in run_grid.CELLS:
+        # 80 MHz only: the 40 MHz capture ends with another [7:4] state.
+        if channel <= 14 or width != 80:
             continue
         last = last_values(equiv._lines(run_grid.phase_file(a.board, cell, 'sta')))
         if set(last) != set(RADIO_ADDRS):

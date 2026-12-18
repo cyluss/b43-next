@@ -191,14 +191,14 @@ static u16 b43_phy_ac_r08ec_field(unsigned int param)
  *   - bits 15:12 go to the pre-init front-end write, in place of the
  *     driver's field;
  *   - bits 8, 7:4 and 0 go to one read-modify-write per core in the 5 GHz
- *     core transition after noise shaping. The driver writes none of them
+ *     80 MHz core transition (the 40 MHz capture ends with another [7:4]) after noise shaping. The driver writes none of them
  *     on this chip now.
  * The run takes N from the public capture (test/phy_ac/make_r33_arg.py), so
  * no captured value is in this file. 0 = driver as now (default).
  */
 static unsigned int modparam_bcm43602_r33_macos;
 module_param_named(bcm43602_r33_macos, modparam_bcm43602_r33_macos, uint, 0444);
-MODULE_PARM_DESC(bcm43602_r33_macos, "BCM43602 (#144) test arm: radio 0x?33 bits 15:12 at pre-init = N bits 15:12, bits 8, 7:4, 0 at the 5 GHz core transition = N bits 8, 7:4, 0; N bit 16 = enable; 0 = off (default)");
+MODULE_PARM_DESC(bcm43602_r33_macos, "BCM43602 (#144) test arm: radio 0x?33 bits 15:12 at pre-init = N bits 15:12, bits 8, 7:4, 0 at the 5 GHz 80 MHz core transition = N bits 8, 7:4, 0; N bit 16 = enable; 0 = off (default)");
 
 #define B43_R33_ENABLE		0x10000
 #define B43_R33_HI_MASK		0xf000
@@ -6167,11 +6167,12 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 	/*
 	 * #96 grid 16: macOS has no RAD 0x?33 access in this transition
 	 * (jobs 14563, 14566). The d6220 capture has it.
-	 * #144 arm: on 5 GHz, bits 8, 7:4 and 0 from bcm43602_r33_macos.
+	 * #144 arm: on 5 GHz at 80 MHz, bits 8, 7:4 and 0 from bcm43602_r33_macos.
 	 * The [7:4] state below is the other chips'; the arm does not use it.
 	 */
 	if (dev->dev->chip_id == 0xaa52) {
 		if (b43_current_band(dev->wl) == NL80211_BAND_5GHZ &&
+		    dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80 &&
 		    b43_phy_ac_r33_on(modparam_bcm43602_r33_macos,
 				      dev->dev->chip_id, dev->phy.rev))
 			b43_radio_maskset(dev, 0x0033 + stride,

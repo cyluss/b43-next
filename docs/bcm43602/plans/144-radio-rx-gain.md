@@ -24,7 +24,7 @@ Our port on BCM43602 (chip id 0xaa52) ends with these differences (inference fro
 - Field [7:4]: our port does not write it. It keeps the value it read before the move. macOS writes it in every move.
 - Bits [8] and [0]: our port does not write them. macOS has them set at the second read of each move (see section 3).
 
-The same macOS pattern is in the 40 MHz capture. The difference is therefore not specific to 80 MHz. Job 16213 lists these registers as different in every stage.
+The 40 MHz capture has the same fields except bit 4: its last `sta` access has a different bit 4 from both 80 MHz captures (36 and 149 agree). This was found by `make_r33_arg.py`. The earlier text here said the pattern was the same. Job 16213 lists these registers as different in every stage.
 The 80 MHz stages are the scope of this issue only.
 
 ## 2. Writing functions in `b43-next/phy_ac.c`
@@ -73,8 +73,8 @@ Implementation: module parameter `bcm43602_r33_macos` (uint, default 0 = arm A, 
 
 - Bit 16 is the enable. Bits 15:0 hold the fields in register position: [15:12], [8], [7:4] and [0]. The arm applies on chip 0xaa52 with PHY rev 18 only.
 - Item 1: with the arm on, the pre-init front-end write takes field [15:12] from the parameter in place of `B43_ARM_R33_HI`. No build flag is needed.
-- Item 2: with the arm on and on 5 GHz, the core transition after noise shaping does one read-modify-write per core of bits 8, 7:4 and 0 from the parameter, before its early return on this chip. It does not use the other-chip [7:4] state. A build with `B43_ARM_96G16B` skips this block.
-- `test/phy_ac/make_r33_arg.py BOARD_DIR` prints the argument from the public captures to stdout. It takes the last read or write of the three registers in the `sta` stage of each 5 GHz capture. It exits 1 if the fields are not the same on all three cores in every 5 GHz capture. No file stores the value.
+- Item 2: with the arm on and on 5 GHz at 80 MHz only (bit 4 differs at 40 MHz), the core transition after noise shaping does one read-modify-write per core of bits 8, 7:4 and 0 from the parameter, before its early return on this chip. It does not use the other-chip [7:4] state. A build with `B43_ARM_96G16B` skips this block.
+- `test/phy_ac/make_r33_arg.py BOARD_DIR` prints the argument from the public captures to stdout. It takes the last read or write of the three registers in the `sta` stage of each 5 GHz 80 MHz capture. It exits 1 if the fields are not the same on all three cores in every such capture. No file stores the value.
 - The pure helpers have a self-test in the capdiff flow of `make -C test/unit check`.
 
 ## 6. Proof that the change arrived on the chip
