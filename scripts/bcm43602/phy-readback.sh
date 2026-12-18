@@ -3,8 +3,11 @@
 # and bcm43602_rxgain arms change, and compare them with the arm's values.
 # Needs the debugfs build (B43_NEXT_DEBUG=y) and root.
 #
-#   bash phy-readback.sh DFS_DIR TBL11 RXGAIN LABEL
-#   DFS_DIR  the device's debugfs directory (/sys/kernel/debug/b43-next/phyN)
+#   bash phy-readback.sh DFS_DIR TBL11 RXGAIN LABEL [PWRDET]
+#   PWRDET   the arm's bcm43602_pwrdet_reset_macos (#163). It checks the 12
+#            registers of the block that get a fixed value. Arm 1 needs all 12,
+#            arm 0 must not have all 12. The line gives the count, not values.
+#   DFS_DIR  the device's debugfs directory (/sys/kernel/debug/b43_next/phyN)
 #   TBL11    the arm's bcm43602_tbl11 (0 or 1)
 #   RXGAIN   the arm's bcm43602_rxgain (0, 1 or 2)
 #   LABEL    where in the run the read happens (for example "assoc")
@@ -25,6 +28,7 @@ DFS="${1:?debugfs directory}"
 TBL11="${2:?tbl11 arm value}"
 RXGAIN="${3:?rxgain arm value}"
 LABEL="${4:?label}"
+PWRDET="${5:-}"
 
 rb_mmio_write() { echo "$1 0x0 $2" > "$DFS/mmio16write"; }
 rb_mmio_read() { echo "$1" > "$DFS/mmio16read"; cat "$DFS/mmio16read"; }
@@ -87,5 +91,22 @@ for pair in "1:0x000000008250" "9:0x00000004101b"; do
 done
 # The tail cell, logged for the reset content (no expected value).
 echo "readback $LABEL tbl11[463] got=$(tbl_read48 0x0011 463)"
+# #163: b43_phy_ac_set_pdet_on_reset(), the plain writes of the rev >= 2 block.
+if [ -n "$PWRDET" ]; then
+  equal=0
+  for pair in 05a2:0x0000 05a3:0x0000 05a4:0x0bb8 05a5:0x0bb8 05a6:0x03e8 05a7:0x03e8 \
+              05c6:0x0bb8 05c7:0x0bb8 05c8:0x03e8 05c9:0x03e8 05a8:0xe848 05a9:0x0001; do
+    got="$(phy_read "0x${pair%%:*}")"
+    if [ "$((got))" = "$((${pair#*:}))" ]; then equal=$((equal + 1)); fi
+  done
+  res=ok
+  if [ "$((PWRDET & 1))" = 1 ]; then
+    [ "$equal" = 12 ] || res=MISMATCH
+  else
+    [ "$equal" != 12 ] || res=MISMATCH
+  fi
+  [ "$res" = ok ] || MISMATCH=$((MISMATCH + 1))
+  echo "readback $LABEL pwrdet arm=$PWRDET equal=$equal of 12 $res"
+fi
 echo "readback $LABEL summary mismatch=$MISMATCH"
 exit 0
