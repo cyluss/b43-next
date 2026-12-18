@@ -33,6 +33,9 @@ CFLAGS  := -O0 -g -Wall -Werror -Wno-unused-parameter \
            -include stubs/linux/types.h \
            -include stubs/linux/errno.h \
            -include stubs/linux/delay.h
+# #163: extra flags for an arm build of the harness, for example
+# AC_EXTRA_CFLAGS=-DB43_PWRDET_RESET_MACOS_DEFAULT=1. Empty by default.
+CFLAGS  += $(AC_EXTRA_CFLAGS)
 
 # Every symbol below is replaced at link time: callers see __wrap_<sym>,
 # and __real_<sym> resolves to the original implementation (only useful

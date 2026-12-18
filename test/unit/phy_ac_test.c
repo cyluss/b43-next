@@ -304,6 +304,47 @@ static int b43_phy_ac_clip_selftest(void)
 }
 
 /*
+ * Self-test of the #163 arm (bcm43602_pwrdet_reset_macos). Off (bit 0
+ * clear), or not chip 0xaa52 PHY rev 18: the block does not run. On: it
+ * runs. In a build without B43_PWRDET_RESET_MACOS_DEFAULT the parameter
+ * starts at 0 (off). Returns the count of failures.
+ */
+static int b43_phy_ac_pwrdet_reset_selftest(void)
+{
+	static const struct {
+		unsigned int param;
+		u16 chip;
+		u8 rev;
+		bool on;
+	} gate[] = {
+		{ 0, 0xaa52, 18, false },
+		{ 0xfffe, 0xaa52, 18, false },
+		{ 1, 0xaa52, 18, true },
+		{ 0xffff, 0xaa52, 18, true },
+		{ 1, 0xaa52, 17, false },
+		{ 1, 0xaa52, 1, false },
+		{ 1, 0x4360, 18, false },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		if (b43_phy_ac_pwrdet_reset_on(gate[i].param, gate[i].chip,
+					       gate[i].rev) != gate[i].on) {
+			fprintf(stderr, "capdiff: pwrdet_reset gate case %u FAIL\n", i);
+			fails++;
+		}
+	}
+#if B43_PWRDET_RESET_MACOS_DEFAULT == 0
+	if (modparam_bcm43602_pwrdet_reset_macos != 0) {
+		fprintf(stderr, "capdiff: pwrdet_reset default not off FAIL\n");
+		fails++;
+	}
+#endif
+	return fails;
+}
+
+/*
  * Self-test of the #49 arms: the table 0x11 gate and the 0xaa52 RX gain
  * words for each bcm43602_rxgain arm. Returns the count of failures.
  */
@@ -358,6 +399,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_r08ec_selftest();
 	fails += b43_phy_ac_r33_selftest();
 	fails += b43_phy_ac_clip_selftest();
+	fails += b43_phy_ac_pwrdet_reset_selftest();
 	return fails;
 }
 
