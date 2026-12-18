@@ -43,7 +43,7 @@ def test_chan_setup_groups_share_one_variable():
 
 def test_arm_variables_are_the_ones_that_ac_trace_reads():
     text = (pathlib.Path(__file__).resolve().parents[1] / 'unit' / 'phy_ac_test.c').read_text()
-    for name in run_trace_match.ARM_VARIABLES.values():
+    for name in [*run_trace_match.ARM_VARIABLES.values(), *run_trace_match.RADIO_65D]:
         assert f'b43_test_env_words("{name}"' in text
 
 
