@@ -3,7 +3,24 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import run_grid  # noqa: E402
 import run_trace_match  # noqa: E402
+
+
+def test_missing_binary_exits_2_and_names_build_input(tmp_path, capsys):
+    missing = tmp_path / 'in' / 'ac_trace'
+    rc = run_grid.main([str(tmp_path), '--bin', str(missing), '--out', str(tmp_path / 'out')])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert str(missing) in err
+    assert 'build_ac_trace.py' in err
+    assert 'input' in err
+
+
+def test_present_binary_passes_check(tmp_path):
+    binary = tmp_path / 'ac_trace'
+    binary.write_text('')
+    assert run_grid.missing_binary_message(str(binary)) is None
 
 
 def test_steps_run_grid_then_count_scope_on_its_output():
