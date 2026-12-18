@@ -86,7 +86,7 @@ phy_readback() {
   if [ "$rc" != 0 ]; then
     echo "arm_valid: no (chip read-back $label failed)" | tee -a "$SPEED_LINES"
   fi
-  # #189: the registers of the four make: arms. Counts and pass or fail only.
+  # #189: the registers of the six make: arms. Counts and pass or fail only.
   echo "arm chip check $label" | tee -a "$SPEED_LINES"
   if ! python3 "$ARGTOOL" --mode chip --makers "${PROBE_ARG_MAKERS:-}" --dfs-dir "$dfs" 2>&1 \
       | tee -a "$SPEED_LINES"; then
