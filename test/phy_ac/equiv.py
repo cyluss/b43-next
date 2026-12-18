@@ -8,6 +8,8 @@ Each source is replayed into a register model:
 
 - PHY.WR and RAD.WR set all 16 bits. PHY.MOD, PHY.OR, PHY.AND and RAD.MOD
   set only the bits they write. The model keeps a mask of the written bits.
+- READS_BACK_CLEAR has the bits that the chip reads back clear. The model
+  clears them after each write, in every source. They count as written.
 - PHY 0x000d-0x0011 are the PHY table access port (table id, offset, data
   words). They are not state. Table writes are kept per cell (table id,
   offset), with the cell rule of test/unit/wrap.c.
@@ -44,6 +46,16 @@ TBL_ID, TBL_OFF, TBL_LO, TBL_HI, TBL_2 = 0x0d, 0x0e, 0x0f, 0x10, 0x11
 TABLE_PORT = {('PHY', a) for a in (TBL_ID, TBL_OFF, TBL_LO, TBL_HI, TBL_2)}
 RESETCTRL = 0x0800
 FULL = 0xffff
+# Bits that read back clear on the BCM43602 (#146). A trace has only the mask
+# operation of a masked write, so without this table the bits stay set.
+# Add a register only with chip reads as evidence. Our chip reads are from
+# channel 1 at 20 MHz. For our driver at 80 MHz the table is an inference.
+READS_BACK_CLEAR = {
+    # macOS: clear in 1139 of 1139 reads. Ours: clear after each START and STOP, 187 captures.
+    ('PHY', 0x0460): 0x0003,
+    # Ours: clear at the first read after the write in 193 of 193 inits. macOS never reads it.
+    ('PHY', 0x0410): 0x0077,
+}
 
 
 class State:
@@ -70,6 +82,7 @@ class Model(State):
         self.tid = self.next = self.hi = self.cell = None
 
     def _set_reg(self, k, v):
+        v = (v[0] & ~READS_BACK_CLEAR.get(k, 0), v[1])
         self.reg[k] = v
         self.epochs[-1].reg[k] = v
         self.wep[k] = self.epoch
