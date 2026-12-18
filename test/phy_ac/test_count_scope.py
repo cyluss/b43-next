@@ -40,3 +40,12 @@ def test_main_exit_zero(tmp_path, capsys):
     p.write_text(SCOPE)
     assert count_scope.main([str(p)]) == 0
     assert '0x0001' not in capsys.readouterr().out
+
+
+def test_list_missing_every(tmp_path, capsys):
+    text = SCOPE + 'RAD\t0x0004\t-\tevery stage\t-\tmissing\n'
+    assert count_scope.missing_every(text) == [('RAD', '0x0004')]
+    p = tmp_path / 'scope.tsv'
+    p.write_text(text)
+    assert count_scope.main([str(p), '--list-missing-every']) == 0
+    assert capsys.readouterr().out == 'RAD\t0x0004\n'

@@ -88,3 +88,133 @@ Groups with a register that differs at 80 MHz come first.
 7. Radio channel setup (1 register, differs at 80 MHz).
 
 No group has only registers that do not differ at 80 MHz.
+
+# Registers missing in every trace stage (#161)
+
+In job 16213, macOS writes 92 registers that the fork never writes in any trace stage.
+The list comes from `test/phy_ac/count_scope.py SCOPE --list-missing-every` on the scope.tsv of job 16213.
+The name comes from `b43-next/phy_ac.h`. Only 0x0020 has a name there. `radio_2069.h` has no register names.
+The group comes from the code in `b43-next/phy_ac.c` that refers to the address, or from a plan in `docs/bcm43602/plans/`.
+Code under an issue-96 arm (`B43_ARM_96*`) is not in the default build.
+For per-core registers, the core stride is 0x200.
+
+## Counts
+
+| Group | PHY | RAD | Total |
+|---|---|---|---|
+| Power detector on reset block (0x05a0-0x05ca, 0x0419) | 21 | 0 | 21 |
+| Temperature sense radio setup | 0 | 18 | 18 |
+| RX gain save and restore | 8 | 0 | 8 |
+| RX clip and CRS, second macOS write block | 4 | 0 | 4 |
+| TX power index | 3 | 0 | 3 |
+| AFE and radio LPF | 0 | 3 | 3 |
+| PHY reset init, rev 1 only | 2 | 0 | 2 |
+| RF sequencer | 1 | 0 | 1 |
+| Channel switch | 1 | 0 | 1 |
+| Unknown | 27 | 4 | 31 |
+| **Total** | **67** | **25** | **92** |
+
+## Table
+
+| Space | Address | Name | Group | Source |
+|---|---|---|---|---|
+| PHY | 0x0020 | `B43_PHY_AC_RF_SEQ_RST2RX` | RF sequencer | phy_ac.h |
+| PHY | 0x0026 | - | PHY reset init, rev 1 only | phy_ac.c:5031 |
+| PHY | 0x0027 | - | unknown | - |
+| PHY | 0x0042 | - | Channel switch | phy_ac.c:12734 (`b43_phy_ac_op_switch_channel` end) |
+| PHY | 0x0141 | - | unknown | - |
+| PHY | 0x015e | - | unknown | - |
+| PHY | 0x0176 | - | unknown | - |
+| PHY | 0x019f | - | RX clip and CRS, second macOS write block | plans/145-rx-clip-crs.md |
+| PHY | 0x01ca | - | PHY reset init, rev 1 only | phy_ac.c:5051 |
+| PHY | 0x01ce | - | RX clip and CRS, second macOS write block | plans/145-rx-clip-crs.md |
+| PHY | 0x01f7 | - | RX clip and CRS, second macOS write block | plans/145-rx-clip-crs.md |
+| PHY | 0x02d6 | - | unknown | - |
+| PHY | 0x02d7 | - | unknown | - |
+| PHY | 0x02e0 | - | RX clip and CRS, second macOS write block | plans/145-rx-clip-crs.md |
+| PHY | 0x0363 | - | unknown | - |
+| PHY | 0x03c4 | - | unknown | - |
+| PHY | 0x0419 | - | Power detector on reset block | phy_ac.c:7824 (arm 96), plans/2026-12-13-96-readback-grid.md |
+| PHY | 0x05a0 | - | Power detector on reset block | phy_ac.c:879 (arm 96) |
+| PHY | 0x05a1 | - | Power detector on reset block | phy_ac.c:4790 (arm 96L) |
+| PHY | 0x05a2 | - | Power detector on reset block | phy_ac.c:4792 (arm 96L) |
+| PHY | 0x05a3 | - | Power detector on reset block | phy_ac.c:4793 (arm 96L) |
+| PHY | 0x05a4 | - | Power detector on reset block | phy_ac.c:4794 (arm 96L) |
+| PHY | 0x05a5 | - | Power detector on reset block | phy_ac.c:4795 (arm 96L) |
+| PHY | 0x05a6 | - | Power detector on reset block | phy_ac.c:4796 (arm 96L) |
+| PHY | 0x05a7 | - | Power detector on reset block | phy_ac.c:4797 (arm 96L) |
+| PHY | 0x05a8 | - | Power detector on reset block | phy_ac.c:4802 (arm 96L) |
+| PHY | 0x05a9 | - | Power detector on reset block | phy_ac.c:4803 (arm 96L) |
+| PHY | 0x05ab | - | Power detector on reset block | phy_ac.c:4806 (arm 96L) |
+| PHY | 0x05ac | - | Power detector on reset block | phy_ac.c:4814 (arm 96L) |
+| PHY | 0x05ad | - | Power detector on reset block | phy_ac.c:4815 (arm 96L) |
+| PHY | 0x05ae | - | Power detector on reset block | phy_ac.c:4817 (arm 96L) |
+| PHY | 0x05c1 | - | Power detector on reset block | phy_ac.c:4808 (arm 96L) |
+| PHY | 0x05c6 | - | Power detector on reset block | phy_ac.c:4798 (arm 96L) |
+| PHY | 0x05c7 | - | Power detector on reset block | phy_ac.c:4799 (arm 96L) |
+| PHY | 0x05c8 | - | Power detector on reset block | phy_ac.c:4800 (arm 96L) |
+| PHY | 0x05c9 | - | Power detector on reset block | phy_ac.c:4801 (arm 96L) |
+| PHY | 0x05ca | - | Power detector on reset block | phy_ac.c:4804 (arm 96L) |
+| PHY | 0x0643 | - | TX power index (core 0) | phy_ac.c:2116 (module parameter only) |
+| PHY | 0x0724 | - | RX gain save and restore (core 0) | phy_ac.c:6260 |
+| PHY | 0x0736 | - | RX gain save and restore (core 0) | phy_ac.c:6260 |
+| PHY | 0x0836 | - | unknown | - |
+| PHY | 0x0837 | - | unknown | - |
+| PHY | 0x0838 | - | unknown | - |
+| PHY | 0x0839 | - | unknown | - |
+| PHY | 0x0843 | - | TX power index (core 1) | phy_ac.c:2116 |
+| PHY | 0x0852 | - | unknown | - |
+| PHY | 0x0920 | - | RX gain save and restore (core 1) | phy_ac.c:6259 |
+| PHY | 0x0924 | - | RX gain save and restore (core 1) | phy_ac.c:6260 |
+| PHY | 0x0936 | - | RX gain save and restore (core 1) | phy_ac.c:6260 |
+| PHY | 0x0a43 | - | TX power index (core 2) | phy_ac.c:2116 |
+| PHY | 0x0b20 | - | RX gain save and restore (core 2) | phy_ac.c:6259 |
+| PHY | 0x0b24 | - | RX gain save and restore (core 2) | phy_ac.c:6260 |
+| PHY | 0x0b36 | - | RX gain save and restore (core 2) | phy_ac.c:6260 |
+| PHY | 0x0c10 | - | unknown | - |
+| PHY | 0x0c11 | - | unknown | - |
+| PHY | 0x0d32 | - | unknown | - |
+| PHY | 0x16d5 | - | unknown | - |
+| PHY | 0x16db | - | unknown | - |
+| PHY | 0x1749 | - | unknown | - |
+| PHY | 0x17d0 | - | unknown | - |
+| PHY | 0x17d1 | - | unknown | - |
+| PHY | 0x17d2 | - | unknown | - |
+| PHY | 0x17d3 | - | unknown | - |
+| PHY | 0x17d4 | - | unknown | - |
+| PHY | 0x17d5 | - | unknown | - |
+| PHY | 0x17dc | - | unknown | - |
+| PHY | 0x1c11 | - | unknown | - |
+| RAD | 0x000e | - | Temperature sense radio setup (core 0) | phy_ac.c:7480 |
+| RAD | 0x0024 | - | Temperature sense radio setup (core 0) | phy_ac.c:7480 |
+| RAD | 0x0025 | - | Temperature sense radio setup (core 0) | phy_ac.c:7480 |
+| RAD | 0x002c | - | AFE and radio LPF (core 0) | phy_ac.c:898 (arm 96K) |
+| RAD | 0x003c | - | unknown | phy_ac.c:1369 (arm 96E, function not known) |
+| RAD | 0x015f | - | Temperature sense radio setup (core 0) | phy_ac.c:7480 |
+| RAD | 0x0161 | - | Temperature sense radio setup (core 0) | phy_ac.c:7480 |
+| RAD | 0x016e | - | Temperature sense radio setup (core 0) | phy_ac.c:7480 |
+| RAD | 0x020e | - | Temperature sense radio setup (core 1) | phy_ac.c:7480 |
+| RAD | 0x0224 | - | Temperature sense radio setup (core 1) | phy_ac.c:7480 |
+| RAD | 0x0225 | - | Temperature sense radio setup (core 1) | phy_ac.c:7480 |
+| RAD | 0x022c | - | AFE and radio LPF (core 1) | phy_ac.c:898 (arm 96K) |
+| RAD | 0x023c | - | unknown | phy_ac.c:1369 (arm 96E, function not known) |
+| RAD | 0x035f | - | Temperature sense radio setup (core 1) | phy_ac.c:7480 |
+| RAD | 0x0361 | - | Temperature sense radio setup (core 1) | phy_ac.c:7480 |
+| RAD | 0x036e | - | Temperature sense radio setup (core 1) | phy_ac.c:7480 |
+| RAD | 0x040e | - | Temperature sense radio setup (core 2) | phy_ac.c:7480 |
+| RAD | 0x0424 | - | Temperature sense radio setup (core 2) | phy_ac.c:7480 |
+| RAD | 0x0425 | - | Temperature sense radio setup (core 2) | phy_ac.c:7480 |
+| RAD | 0x042c | - | AFE and radio LPF (core 2) | phy_ac.c:898 (arm 96K) |
+| RAD | 0x043c | - | unknown | phy_ac.c:1369 (arm 96E, function not known) |
+| RAD | 0x055f | - | Temperature sense radio setup (core 2) | phy_ac.c:7480 |
+| RAD | 0x0561 | - | Temperature sense radio setup (core 2) | phy_ac.c:7480 |
+| RAD | 0x056e | - | Temperature sense radio setup (core 2) | phy_ac.c:7480 |
+| RAD | 0x065d | - | unknown | - |
+
+## Notes
+
+- The temperature sense group is in the default build, but the fork does not write these registers in any trace stage. Thus the fork does not run that step in the traced paths. This is an assumption from the trace, not a readback.
+- The power detector on reset block is the largest group with a known function. The default build skips it at PHY rev >= 2 (phy_ac.c:4781).
+- The PHY reset init writes of 0x0026 and 0x01ca run only at PHY rev 1.
+- 0x0643, 0x0843 and 0x0a43 are written only when the `bcm43602_txpwr_idx` module parameter is set.
+- The 0x0836-0x0839 and 0x0852 addresses are core 1 of 0x0636-0x0639 and 0x0652 if the 0x200 stride applies. The code has no use of them. Their group is unknown.

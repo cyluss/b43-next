@@ -34,11 +34,29 @@ def render(text):
     return '\n'.join(out)
 
 
+def missing_every(text):
+    """Returns (kind, addr) of the registers whose missing column is 'every stage' (#161)."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    out = []
+    for ln in lines[1:]:
+        cells = ln.split('\t')
+        if cells[3] == 'every stage':
+            out.append((cells[0], cells[1]))
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n', maxsplit=1)[0])
     ap.add_argument('scope', type=pathlib.Path)
+    ap.add_argument('--list-missing-every', action='store_true',
+                    help='print kind and address of registers missing in every stage (no values)')
     a = ap.parse_args(argv)
-    print(render(a.scope.read_text()))
+    text = a.scope.read_text()
+    if a.list_missing_every:
+        for kind, addr in missing_every(text):
+            print(f'{kind}\t{addr}')
+        return 0
+    print(render(text))
     return 0
 
 
