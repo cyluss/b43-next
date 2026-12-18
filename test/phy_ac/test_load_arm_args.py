@@ -64,6 +64,59 @@ def test_read_back_fail_and_missing(tmp_path):
     assert got == [('bcm43602_tpc80_macos', False), ('bcm43602_clip_macos', False)]
 
 
+# Made-up argument words and a made-up chip state that has all of their fields.
+CHIP_WORDS = {'tpc80': 0x2b1c, 'r08ec': 0x000d, 'r33': 0x15071, 'clip': 0x0110}
+CHIP_ON = {('PHY', 0x0070): 0xe100, ('PHY', 0x0071): 0x031c, ('PHY', 0x1641): 0x7f2b,
+           ('RAD', 0x08ec): 0x0f5e,
+           ('RAD', 0x0033): 0x5e7f, ('RAD', 0x0233): 0x5071, ('RAD', 0x0433): 0x5071,
+           ('PHY', 0x02f3): 0x00f7, ('PHY', 0x02f7): 0x0010}
+
+
+def chip_lines(on, state):
+    return load_arm_args.chip_lines(CHIP_WORDS, on=on, read=lambda kind, addr: state[kind, addr])
+
+
+def test_chip_arm_on_needs_all_fields():
+    lines, ok = chip_lines(['tpc80', 'r08ec', 'r33', 'clip'], CHIP_ON)
+    assert ok
+    assert lines == ['arm_chip tpc80 on equal=3 of 3: pass', 'arm_chip r08ec on equal=2 of 2: pass',
+                     'arm_chip r33 on equal=3 of 3: pass', 'arm_chip clip on equal=2 of 2: pass']
+
+
+def test_chip_arm_on_with_one_wrong_field_fails():
+    lines, ok = chip_lines(['tpc80', 'r08ec', 'r33', 'clip'], CHIP_ON | {('RAD', 0x0233): 0x4071})
+    assert not ok
+    assert lines[2] == 'arm_chip r33 on equal=2 of 3: fail'
+
+
+def test_chip_arm_off_must_differ():
+    state = CHIP_ON | {('PHY', 0x0070): 0xe500, ('RAD', 0x08ec): 0x0f5f, ('RAD', 0x0033): 0, ('PHY', 0x02f3): 0}
+    lines, ok = chip_lines([], state)
+    assert ok
+    assert lines[0] == 'arm_chip tpc80 off equal=2 of 3: pass'
+    lines, ok = chip_lines([], state | {('PHY', 0x02f3): 0x0010})
+    assert not ok
+    assert lines[3] == 'arm_chip clip off equal=2 of 2: fail'
+
+
+def test_chip_reader_uses_debugfs_files(tmp_path):
+    # A plain file gives back what was written last: here the data register address.
+    (tmp_path / 'mmio16write').write_text('')
+    (tmp_path / 'mmio16read').write_text('')
+    read = load_arm_args.chip_reader(tmp_path)
+    assert read('PHY', 0x1641) == 0x3fe
+    assert (tmp_path / 'mmio16write').read_text() == '0x3fc 0x0 0x1641\n'
+    assert read('RAD', 0x08ec) == 0x3da
+    assert (tmp_path / 'mmio16write').read_text() == '0x3d8 0x0 0x08ec\n'
+
+
+def test_chip_mode_without_debugfs_fails(tmp_path, capsys):
+    run = fake_run({f'make_{n}_arg.py': (0, f'bcm43602_{n}_macos={v:#x}\n') for n, v in CHIP_WORDS.items()})
+    rc = load_arm_args.main(['--mode', 'chip', '--makers', '', '--dfs-dir', str(tmp_path / 'none')], run=run)
+    assert rc == 1
+    assert 'arm_chip' not in capsys.readouterr().out
+
+
 def test_check_mode_prints_no_value(tmp_path, capsys):
     (tmp_path / 'bcm43602_tpc80_macos').write_text('1\n')
     run = fake_run({'make_tpc80_arg.py': (0, 'bcm43602_tpc80_macos=0x1234\n')})
