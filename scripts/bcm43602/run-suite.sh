@@ -80,8 +80,18 @@ phy_lcn() {
     test/phy_lcn/gates.sh --min-block 8 --gap-tol 2
 }
 
+# #191: the Python tests of the BCM43602 tools. Not a step of tests.yml.
+py_phy_ac() {
+  local bt rc=0
+  bt="$(mktemp -d)" || return 1
+  uv run --no-project --with pytest pytest -q -p no:cacheprovider --basetemp "$bt/pytest" test/phy_ac || rc=$?
+  rm -rf "$bt"
+  return "$rc"
+}
+
 step module module_all
 step unit make $J -C test/unit trace check
+step py_phy_ac py_phy_ac
 step sprom sprom
 step radar make -C test/radar check-synth
 # tests.yml step "Linux 6.18", when K is not given.
