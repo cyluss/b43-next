@@ -119,6 +119,22 @@ Without board files the register counts of every stage are the same. In the init
 | ch6, 20 MHz only | 0 | 4 |
 | other | 14 | 0 |
 
+### Late registers (#193)
+
+A missing register or cell gets a late class from the full port trace.
+The late part starts at our first MAC enable. It stops where `ac_trace` takes the interface down.
+
+| Class | Meaning |
+|---|---|
+| late-equal | The port writes the macOS value after the cut. |
+| late-equal-written-bits | The port writes some bits after the cut, and those are equal. |
+| late-different | The last value that the port writes after the cut is different. |
+| never | The port does not write it before the interface down. |
+
+- The run prints two match rates for each stage: in time, and with late.
+- The rate with late adds only late-equal and late-equal-written-bits.
+- `late.tsv` has one row for each missing register. `scope.tsv` and the classes in time do not change.
+
 Limits:
 
 - The 40 MHz stage has one sample. Every register counts as invariant there, also one that changes from run to run. So its 100 different registers are an upper bound, and the 28 registers of "ch40 only" are not proven differences.

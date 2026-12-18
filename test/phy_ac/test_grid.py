@@ -3,6 +3,8 @@ import pathlib
 import subprocess
 import sys
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import grid  # noqa: E402
 import run_grid  # noqa: E402
@@ -103,3 +105,55 @@ def test_binary_without_execute_bit_is_copied_with_it(tmp_path):
 def test_srom_words_uses_byte_offsets():
     text = "0x000: 0001 0002 0003 0004 0005 0006 0007 0008\n0x010: 0009 000a 000b 000c 000d 000e 000f 0010\n"
     assert run_grid.srom_words(text) == {i: i + 1 for i in range(16)}
+
+
+DOWN = 'MAC.MCTRL val=0x00000000 mask=0x00100000'
+FF = 0xffff
+
+
+def late_result():
+    """PHY 1 in time, 2 late and equal, 3 late and different, 4 never, 5 late in bit 0 only."""
+    macos = ({('PHY', i): (i, FF) for i in range(1, 6)}, {(7, 0): (1,), (7, 1): (2,), (7, 2): (3,)})
+    port = ({('PHY', 1): (1, FF)}, {(7, 0): (1,)})
+    late = ({('PHY', 1): (9, FF), ('PHY', 2): (2, FF), ('PHY', 3): (8, FF), ('PHY', 5): (1, 1)},
+            {(7, 0): (9,), (7, 1): (2,)})
+    return grid.compare([macos], port, late)
+
+
+def test_missing_registers_get_a_late_class():
+    r = late_result()
+    assert r['late_by_reg'] == {('PHY', 2): 'late-equal', ('PHY', 3): 'late-different', ('PHY', 4): 'never',
+                                ('PHY', 5): 'late-equal-written-bits'}
+    assert dict(r['late_cells']) == {'late-equal': 1, 'never': 1}
+
+
+def test_late_state_does_not_change_the_classes_in_time():
+    r = late_result()
+    assert dict(r['regs']) == {'equal': 1, 'missing': 4}
+    assert dict(r['cells']) == {'equal': 1, 'missing': 2}
+    assert sum(r['late_regs'].values()) == r['regs']['missing']
+
+
+def test_report_late_prints_both_rates(capsys):
+    grid.report_late(late_result())
+    out = capsys.readouterr().out
+    assert 'register match rate: in time 1/5 = 20.0%, with late 3/5 = 60.0%' in out
+    assert 'table match rate: in time 1/3 = 33.3%, with late 2/3 = 66.7%' in out
+
+
+def test_writes_of_the_interface_down_do_not_count():
+    lines = ops(RESET_OFF, DOWN, MAC_ON, phy(5), DOWN, MAC_OFF, phy(6))
+    assert grid.before_down(lines) == lines[:4]
+
+
+def test_full_trace_without_interface_down_is_refused():
+    with pytest.raises(ValueError, match='no interface down'):
+        grid.before_down(ops(DOWN, MAC_ON, phy(5)))
+
+
+def test_late_file_has_one_row_for_each_missing_register(tmp_path):
+    results = {'init': {'late_by_reg': {('PHY', 1): 'never'}},
+               'x': {'late_by_reg': {('PHY', 1): 'late-equal', ('RAD', 2): 'never'}}}
+    run_grid.write_late(tmp_path / 'l.tsv', results)
+    assert (tmp_path / 'l.tsv').read_text().splitlines() == [
+        'kind\taddr\tinit\tx', 'PHY\t0x0001\tnever\tlate-equal', 'RAD\t0x0002\t-\tnever']
