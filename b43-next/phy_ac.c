@@ -103,6 +103,53 @@ static ushort modparam_bcm43602_afe728 = B43_ARM_AFE728;
 module_param_named(bcm43602_afe728, modparam_bcm43602_afe728, ushort, 0444);
 MODULE_PARM_DESC(bcm43602_afe728, "AC-PHY BCM43602: 0x3800 field of PHY 0x0728 after RC-cal (default 0x0800)");
 
+/*
+ * Test arm of #142 (BCM43602, core rev 49, 80 MHz only). Off by default.
+ *
+ * bcm43602_tpc80_macos = N > 0 sets the three TX power control fields that
+ * differ from the macOS capture at 80 MHz:
+ *   - PHY 0x0071 bits 7:0 (target power) take bits 7:0 of N;
+ *   - PHY 0x1641 bits 7:0 take bits 15:8 of N, bits 15:8 keep our value;
+ *   - PHY 0x0070 bit 10 stays clear (macOS never sets it).
+ * The write order is unchanged: it is already the capture's order. The run
+ * takes N from the public capture, so no captured value is in this file.
+ * 0 = driver as now (default).
+ */
+static unsigned int modparam_bcm43602_tpc80_macos;
+module_param_named(bcm43602_tpc80_macos, modparam_bcm43602_tpc80_macos, uint, 0444);
+MODULE_PARM_DESC(bcm43602_tpc80_macos, "BCM43602 (#142) test arm: at 80 MHz, 0x0071 bits 7:0 = N bits 7:0, 0x1641 bits 7:0 = N bits 15:8, 0x0070 bit 10 clear; 0 = off (default)");
+
+/* True when the #142 arm applies: parameter set, core rev 49, 80 MHz. */
+static bool b43_phy_ac_tpc80_on(unsigned int param, u16 core_rev,
+				enum nl80211_chan_width width)
+{
+	return param && core_rev == 49 && width == NL80211_CHAN_WIDTH_80;
+}
+
+/* PHY 0x0071 bits 7:0. */
+static u16 b43_phy_ac_tpc80_target(unsigned int param, bool on)
+{
+	return on ? (u16)(param & 0x00ff) : 0x00c8;
+}
+
+/* PHY 0x1641, the whole word. */
+static u16 b43_phy_ac_tpc80_gain(unsigned int param, bool on)
+{
+	return on ? (u16)(0x7f00 | ((param >> 8) & 0x00ff)) : 0x7f18;
+}
+
+/* PHY 0x0070 bit 10, as the program step sets it. */
+static u16 b43_phy_ac_tpc80_ctl_bit10(bool on)
+{
+	return on ? 0 : 0x0400;
+}
+
+static bool b43_phy_ac_tpc80_dev_on(struct b43_wldev *dev)
+{
+	return b43_phy_ac_tpc80_on(modparam_bcm43602_tpc80_macos,
+				   dev->dev->core_rev, dev->phy.ac->cal_width);
+}
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -1989,7 +2036,7 @@ void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev)
  * 0x?643, 0x?644, 0x?645 bits 9:0 (idle TSSI), 0x?646 bits 7:0 (target),
  * 0x?649 and 0x?64a bits 6:0 (index), from the periodic work, which holds
  * wl->mutex and may sleep. Before the core lines, one line with the common
- * registers 0x0070, 0x0071, 0x0072. Even ticks read the cores in order
+ * registers 0x0070, 0x0071, 0x0072, 0x1641. Even ticks read the cores in order
  * 0, 1, 2 and odd ticks 2, 1, 0; every line names the order. 0 = off
  * (default).
  */
@@ -2095,7 +2142,7 @@ void b43_phy_ac_bcm43602_loopmon(struct b43_wldev *dev)
 	int s = b43_modparam_bcm43602_loopmon_s;
 	char order[B43_PHY_AC_MAX_CORES + 1];
 	unsigned int i, cores, n = 0;
-	u16 r070, r071, r072;
+	u16 r070, r071, r072, r1641;
 	bool odd;
 
 	if (dev->dev->core_rev != 49 || s <= 0 ||
@@ -2119,9 +2166,10 @@ void b43_phy_ac_bcm43602_loopmon(struct b43_wldev *dev)
 	r070 = b43_phy_read(dev, 0x0070);
 	r071 = b43_phy_read(dev, 0x0071);
 	r072 = b43_phy_read(dev, 0x0072);
+	r1641 = b43_phy_read(dev, 0x1641);
 	wiphy_info(dev->wl->hw->wiphy,
-		   "b43-phy-ac: loopmon ch %u common: 070 0x%04x 071 0x%04x 072 0x%04x order %s\n",
-		   ac->cal_channel, r070, r071, r072, order);
+		   "b43-phy-ac: loopmon ch %u common: 070 0x%04x 071 0x%04x 072 0x%04x 1641 0x%04x order %s\n",
+		   ac->cal_channel, r070, r071, r072, r1641, order);
 	for (i = 0; i < n; i++) {
 		unsigned int core = order[i] - '0';
 		u16 base = core * 0x0200;
@@ -3307,6 +3355,7 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 	B43_AC_FN();
 	u8 num_cores = dev->phy.ac->num_cores;
 	u32 ppr[24] = { 0 };
+	bool tpc80;
 	u8 core;
 
 	/*
@@ -3359,11 +3408,14 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 		b43_phy_maskset(dev, 0x0644 + core * 0x0200, (u16)~0x007f, 0x0014);
 	}
 
-	/* Target power and control bits: 0xc8. */
-	b43_phy_maskset(dev, 0x0071, (u16)~0x00ff, 0x00c8);
+	/* Target power and control bits: 0xc8 (#142 arm: see the parameter). */
+	tpc80 = b43_phy_ac_tpc80_dev_on(dev);
+	b43_phy_maskset(dev, 0x0071, (u16)~0x00ff,
+			b43_phy_ac_tpc80_target(modparam_bcm43602_tpc80_macos, tpc80));
 	b43_phy_maskset(dev, 0x0071, (u16)~0x0700, 0x0400);
 	b43_phy_maskset(dev, 0x0070, (u16)~0x0800, 0);
-	b43_phy_maskset(dev, 0x0070, (u16)~(0x0400), (0x0400));
+	b43_phy_maskset(dev, 0x0070, (u16)~(0x0400),
+			b43_phy_ac_tpc80_ctl_bit10(tpc80));
 
 	/*
 	 * Per-core target power, high core to low as the stock driver does. The
@@ -6368,7 +6420,9 @@ static void b43_phy_ac_txpwrctrl_enable(struct b43_wldev *dev)
 	 */
 	b43_phy_read_log(dev, 0x0070);
 	b43_phy_maskset(dev, 0x0070, (u16)~0xe000, 0x0000);
-	b43_phy_write(dev, 0x1641, 0x7f18);
+	b43_phy_write(dev, 0x1641,
+		      b43_phy_ac_tpc80_gain(modparam_bcm43602_tpc80_macos,
+					    b43_phy_ac_tpc80_dev_on(dev)));
 	b43_phy_maskset(dev, 0x0070, (u16)~0xe000, 0xe000);
 
 	/*

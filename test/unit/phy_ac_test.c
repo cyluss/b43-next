@@ -126,6 +126,54 @@ static void b43_phy_ac_prb_rsp_plcp(struct b43_wldev *dev, u16 len)
 }
 
 /*
+ * Self-test of the #142 arm (bcm43602_tpc80_macos). The parameter here is a
+ * made-up test pattern, not a captured value. Off, or not core rev 49, or
+ * not 80 MHz: the fields keep the driver's values. On: 0x0071 bits 7:0 and
+ * 0x1641 bits 7:0 come from the parameter, 0x1641 bits 15:8 stay, and
+ * 0x0070 bit 10 is clear. Returns the count of failures.
+ */
+static int b43_phy_ac_tpc80_selftest(void)
+{
+	static const struct {
+		unsigned int param;
+		u16 core_rev;
+		enum nl80211_chan_width width;
+		bool on;
+	} gate[] = {
+		{ 0, 49, NL80211_CHAN_WIDTH_80, false },
+		{ 0xa55a, 49, NL80211_CHAN_WIDTH_80, true },
+		{ 0xa55a, 49, NL80211_CHAN_WIDTH_40, false },
+		{ 0xa55a, 49, NL80211_CHAN_WIDTH_20, false },
+		{ 0xa55a, 42, NL80211_CHAN_WIDTH_80, false },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		if (b43_phy_ac_tpc80_on(gate[i].param, gate[i].core_rev,
+					gate[i].width) != gate[i].on) {
+			fprintf(stderr, "capdiff: tpc80 gate case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	/* Off: the driver's fields, whatever the parameter. */
+	if (b43_phy_ac_tpc80_target(0xa55a, false) != 0x00c8 ||
+	    b43_phy_ac_tpc80_gain(0xa55a, false) != 0x7f18 ||
+	    b43_phy_ac_tpc80_ctl_bit10(false) != 0x0400) {
+		fprintf(stderr, "capdiff: tpc80 off FAIL\n");
+		fails++;
+	}
+	/* On: the parameter's bytes, bits 15:8 of 0x1641 kept, bit 10 clear. */
+	if (b43_phy_ac_tpc80_target(0xa55a, true) != 0x005a ||
+	    b43_phy_ac_tpc80_gain(0xa55a, true) != 0x7fa5 ||
+	    b43_phy_ac_tpc80_ctl_bit10(true) != 0) {
+		fprintf(stderr, "capdiff: tpc80 on FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
  * Self-test of the #49 arms: the table 0x11 gate and the 0xaa52 RX gain
  * words for each bcm43602_rxgain arm. Returns the count of failures.
  */
@@ -176,6 +224,7 @@ int b43_phy_ac_capdiff_selftest(void)
 			fails++;
 		}
 	}
+	fails += b43_phy_ac_tpc80_selftest();
 	return fails;
 }
 
