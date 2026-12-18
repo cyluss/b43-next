@@ -23,9 +23,19 @@ def test_present_binary_passes_check(tmp_path):
     assert run_grid.missing_binary_message(str(binary)) is None
 
 
-def test_ana_reset_environment_holds_the_words_only():
-    env = run_trace_match.ana_environment('BOARD', words=lambda makers, board: [f'p={makers[0]},{board}'])
-    assert env == {'AC_ANA_RESET_MACOS': 'ana,BOARD'}
+def test_arm_environment_holds_the_words_only():
+    def words(makers, *, board):
+        return [f'p={name},{board}' for name in makers]
+    assert run_trace_match.arm_environment([], board='BOARD', words=words) == {}
+    assert run_trace_match.arm_environment(['ana'], board='BOARD', words=words) == {'AC_ANA_RESET_MACOS': 'ana,BOARD'}
+    assert run_trace_match.arm_environment(['regrst', 'r176'], board='BOARD', words=words) == {
+        'AC_REG_RESET_MACOS': 'regrst,BOARD', 'AC_R176_MACOS': 'r176,BOARD'}
+
+
+def test_arm_variables_are_the_ones_that_ac_trace_reads():
+    text = (pathlib.Path(__file__).resolve().parents[1] / 'unit' / 'phy_ac_test.c').read_text()
+    for name in run_trace_match.ARM_VARIABLES.values():
+        assert f'b43_test_env_words("{name}"' in text
 
 
 def test_steps_run_grid_then_count_scope_on_its_output():

@@ -17,7 +17,8 @@ arm must not have all fields. It prints counts and pass or fail, no value.
 Arm lpf49 (#143) is different when it is off: if the chip already has the
 capture value, its line is a note and the check of the other arms can pass.
 This is the expected case when arm afe728 is on and the radio follows it.
-Arm ana (#175) gets the same note: the chip can have the words at reset.
+Arms ana (#175) and regrst (#176) get the same note: the chip can have the
+words at reset.
 --mode chip also prints "chip_clear <name>: pass" for PHY 0x0460 and 0x0410
 when no bit of the register is set, or "fail" when a bit is set (#146). These
 lines do not depend on the arms and do not change the exit code.
@@ -29,12 +30,16 @@ import subprocess
 import sys
 
 import make_ana_arg
+import make_r176_arg
+import make_regrst_arg
 
 HERE = pathlib.Path(__file__).resolve().parent
 BOARD_DEFAULT = '/home/kang/repos/b43-next-traces/bcm43602-rev1/macbook-pro-2015'
-MAKERS = ('tpc80', 'r08ec', 'r33', 'clip', 'lpf49', 'afe728', 'ana')
-# These can have the capture value without their arm (#143, #175), so that is no failure.
-OFF_MAY_EQUAL = ('lpf49', 'ana')
+MAKERS = ('tpc80', 'r08ec', 'r33', 'clip', 'lpf49', 'afe728', 'ana', 'regrst', 'r176')
+# These can have the capture value without their arm (#143, #175, #176), so that is no failure.
+OFF_MAY_EQUAL = ('lpf49', 'ana', 'regrst')
+# These have an array argument.
+ARRAYS = ('ana', 'regrst', 'r176')
 # Registers of which no bit is expected to be set on the chip (#146, #147).
 CLEAR_REGISTERS = (('phy_0460', 'PHY', 0x0460), ('phy_0410', 'PHY', 0x0410))
 # MMIO (address, data) register pairs of b43.h.
@@ -97,7 +102,7 @@ def check_words(words, *, params_dir):
 
 
 def chip_fields(arm, word):
-    """[(kind, address, mask, wanted bits)] of one arm; word is its module argument (a list for ana)."""
+    """[(kind, address, mask, wanted bits)] of one arm; word is its module argument (a list for ARRAYS)."""
     if arm == 'tpc80':
         return [('PHY', 0x0070, 0x0400, 0), ('PHY', 0x0071, 0x00ff, word & 0xff),
                 ('PHY', 0x1641, 0x00ff, word >> 8 & 0xff)]
@@ -113,6 +118,13 @@ def chip_fields(arm, word):
         return [('PHY', addr, 0x3800, word & 0x3800) for addr in (0x0728, 0x0928, 0x0b28)]
     if arm == 'ana':  # dict() keeps the last word of a register
         return [('PHY', addr, 0xffff, want) for addr, want in dict(zip(make_ana_arg.WRITES, word)).items()]
+    r176_bits = (make_r176_arg.BAND_BIT, make_r176_arg.WIDTH_BIT)
+    if arm == 'regrst':  # the two bits of 0x0176 belong to r176
+        masks = {0x0176: 0xffff & ~sum(r176_bits)}
+        return [('PHY', addr, masks.get(addr, 0xffff), want & masks.get(addr, 0xffff))
+                for addr, want in zip(make_regrst_arg.REGS, word)]
+    if arm == 'r176':  # the state on 5 GHz at 80 MHz
+        return [('PHY', 0x0176, bit, word[1] & bit) for bit in r176_bits]
     raise ValueError(f'unknown arm {arm!r}')
 
 
@@ -166,7 +178,7 @@ def chip_main(makers, *, board, dfs_dir, run):
         maker_path(name)
     got = maker_words(MAKERS, board=board, run=run)
     args = {name: numbers(w.split('=', 1)[1]) for name, w in zip(MAKERS, got)}
-    words = {name: v if name == 'ana' else v[0] for name, v in args.items()}
+    words = {name: v if name in ARRAYS else v[0] for name, v in args.items()}
     lines, ok = chip_lines(words, on=makers, read=read)
     print('\n'.join(lines))
     return 0 if ok else 1

@@ -6,6 +6,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import load_arm_args  # noqa: E402
 import make_ana_arg  # noqa: E402
+import make_regrst_arg  # noqa: E402
 
 BASE = ['fwpostfix=-1539', 'verbose=3', 'bcm43602_tx=1']
 
@@ -67,7 +68,8 @@ def test_read_back_fail_and_missing(tmp_path):
 
 # Made-up argument words and a made-up chip state that has all of their fields.
 CHIP_WORDS = {'tpc80': 0x2b1c, 'r08ec': 0x000d, 'r33': 0x15071, 'clip': 0x0110, 'lpf49': 0x15a5a,
-              'afe728': 0x11000, 'ana': [0x0100 + n for n in range(len(make_ana_arg.WRITES))]}
+              'afe728': 0x11000, 'ana': [0x0100 + n for n in range(len(make_ana_arg.WRITES))],
+              'regrst': [0x0540 + n for n in range(len(make_regrst_arg.REGS))], 'r176': [0x0541, 0x0563]}
 CHIP_ON = {('PHY', 0x0070): 0xe100, ('PHY', 0x0071): 0x031c, ('PHY', 0x1641): 0x7f2b,
            ('RAD', 0x08ec): 0x0f5e,
            ('RAD', 0x0033): 0x5e7f, ('RAD', 0x0233): 0x5071, ('RAD', 0x0433): 0x5071,
@@ -76,6 +78,9 @@ CHIP_ON = {('PHY', 0x0070): 0xe100, ('PHY', 0x0071): 0x031c, ('PHY', 0x1641): 0x
            ('PHY', 0x0728): 0x1001, ('PHY', 0x0928): 0x9002, ('PHY', 0x0b28): 0xd7ff}
 # The chip keeps the last word of a register that the block writes more than once.
 CHIP_ON |= {('PHY', addr): word for addr, word in zip(make_ana_arg.WRITES, CHIP_WORDS['ana'])}
+CHIP_ON |= {('PHY', addr): word for addr, word in zip(make_regrst_arg.REGS, CHIP_WORDS['regrst'])}
+CHIP_ON['PHY', 0x0176] = CHIP_WORDS['r176'][1]
+R176_OFF = {('PHY', 0x0176): CHIP_WORDS['r176'][0]}
 
 
 def chip_lines(on, state):
@@ -88,7 +93,8 @@ def test_chip_arm_on_needs_all_fields():
     assert lines == ['arm_chip tpc80 on equal=3 of 3: pass', 'arm_chip r08ec on equal=2 of 2: pass',
                      'arm_chip r33 on equal=3 of 3: pass', 'arm_chip clip on equal=2 of 2: pass',
                      'arm_chip lpf49 on equal=3 of 3: pass', 'arm_chip afe728 on equal=3 of 3: pass',
-                     'arm_chip ana on equal=13 of 13: pass']
+                     'arm_chip ana on equal=13 of 13: pass', 'arm_chip regrst on equal=10 of 10: pass',
+                     'arm_chip r176 on equal=2 of 2: pass']
 
 
 def test_chip_arm_on_with_one_wrong_field_fails():
@@ -99,7 +105,7 @@ def test_chip_arm_on_with_one_wrong_field_fails():
 
 def test_chip_arm_off_must_differ():
     state = CHIP_ON | {('PHY', 0x0070): 0xe500, ('RAD', 0x08ec): 0x0f5f, ('RAD', 0x0033): 0, ('PHY', 0x02f3): 0,
-                       ('PHY', 0x0728): 0}
+                       ('PHY', 0x0728): 0} | R176_OFF
     lines, ok = chip_lines([], state)
     assert ok
     assert lines[0] == 'arm_chip tpc80 off equal=2 of 3: pass'
@@ -115,7 +121,7 @@ def test_chip_lpf49_on_compares_the_whole_register_of_each_core():
 
 
 def test_chip_lpf49_off_and_equal_is_a_note_for_the_other_arms():
-    others = ['tpc80', 'r08ec', 'r33', 'clip', 'afe728']
+    others = ['tpc80', 'r08ec', 'r33', 'clip', 'afe728', 'r176']
     lines, ok = chip_lines(others, CHIP_ON)
     assert ok
     assert lines[4] == 'arm_chip lpf49 off equal=3 of 3: note (arm off has the capture value)'
@@ -126,7 +132,7 @@ def test_chip_lpf49_off_and_equal_is_a_note_for_the_other_arms():
 
 def test_chip_afe728_on_lets_lpf49_follow_or_not():
     # The four other arms are off and differ. Only afe728 is on.
-    state = CHIP_ON | {('PHY', 0x0070): 0xe500, ('RAD', 0x08ec): 0x0f5f, ('RAD', 0x0033): 0, ('PHY', 0x02f3): 0}
+    state = CHIP_ON | {('PHY', 0x0070): 0xe500, ('RAD', 0x08ec): 0x0f5f, ('RAD', 0x0033): 0, ('PHY', 0x02f3): 0} | R176_OFF
     lines, ok = chip_lines(['afe728'], state)
     assert ok
     assert lines[4:6] == ['arm_chip lpf49 off equal=3 of 3: note (arm off has the capture value)',
@@ -149,9 +155,26 @@ def test_chip_ana_compares_the_last_word_of_each_register():
     lines, ok = chip_lines(list(CHIP_WORDS), CHIP_ON | {('PHY', 0x17d4): CHIP_WORDS['ana'][1]})
     assert not ok
     assert lines[6] == 'arm_chip ana on equal=12 of 13: fail'
-    lines, ok = chip_lines(['tpc80', 'r08ec', 'r33', 'clip', 'lpf49', 'afe728'], CHIP_ON)
+    lines, ok = chip_lines(['tpc80', 'r08ec', 'r33', 'clip', 'lpf49', 'afe728', 'r176'], CHIP_ON)
     assert ok
     assert lines[6] == 'arm_chip ana off equal=13 of 13: note (arm off has the capture value)'
+
+
+def test_chip_regrst_and_r176_compare_their_own_bits_of_0176():
+    # Only regrst is off: a note. Only r176 is off: its two bits must differ.
+    lines, ok = chip_lines([n for n in CHIP_WORDS if n != 'regrst'], CHIP_ON)
+    assert ok
+    assert lines[7] == 'arm_chip regrst off equal=10 of 10: note (arm off has the capture value)'
+    without = [n for n in CHIP_WORDS if n != 'r176']
+    lines, ok = chip_lines(without, CHIP_ON)
+    assert not ok
+    assert lines[8] == 'arm_chip r176 off equal=2 of 2: fail'
+    lines, ok = chip_lines(without, CHIP_ON | R176_OFF)
+    assert ok
+    assert lines[7:] == ['arm_chip regrst on equal=10 of 10: pass', 'arm_chip r176 off equal=0 of 2: pass']
+    lines, ok = chip_lines(list(CHIP_WORDS), CHIP_ON | {('PHY', 0x0176): CHIP_ON['PHY', 0x0176] ^ 0x0400})
+    assert not ok
+    assert lines[7:] == ['arm_chip regrst on equal=9 of 10: fail', 'arm_chip r176 on equal=2 of 2: pass']
 
 
 def test_array_argument_compares_each_element(tmp_path):
@@ -165,7 +188,7 @@ def test_array_argument_compares_each_element(tmp_path):
 def test_chip_mode_takes_the_array_argument(tmp_path, capsys):
     for name in ('mmio16write', 'mmio16read'):
         (tmp_path / name).write_text('')
-    run = fake_run({f'make_{n}_arg.py': (0, f'bcm43602_{n}_macos={",".join(map(hex, v)) if n == "ana" else hex(v)}\n')
+    run = fake_run({f'make_{n}_arg.py': (0, f'bcm43602_{n}_macos={",".join(map(hex, v)) if n in load_arm_args.ARRAYS else hex(v)}\n')
                     for n, v in CHIP_WORDS.items()})
     assert load_arm_args.main(['--mode', 'chip', '--makers', 'ana', '--dfs-dir', str(tmp_path)], run=run) == 1
     assert 'arm_chip ana on equal=0 of 13: fail' in capsys.readouterr().out
@@ -201,7 +224,7 @@ def chip_main(tmp_path, monkeypatch, *, state, makers=tuple(CHIP_WORDS), failed=
     (tmp_path / 'mmio16write').write_text('')
     monkeypatch.setattr(load_arm_args, 'chip_reader', lambda _dir: lambda kind, addr: state[kind, addr])
     run = fake_run({f'make_{n}_arg.py': (
-        int(n in failed), f'bcm43602_{n}_macos={",".join(map(hex, v)) if n == "ana" else hex(v)}\n')
+        int(n in failed), f'bcm43602_{n}_macos={",".join(map(hex, v)) if n in load_arm_args.ARRAYS else hex(v)}\n')
                     for n, v in CHIP_WORDS.items()})
     return load_arm_args.main(['--mode', 'chip', '--makers', ','.join(makers), '--dfs-dir', str(tmp_path)], run=run)
 

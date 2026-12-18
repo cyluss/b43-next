@@ -399,6 +399,118 @@ static void b43_phy_ac_ana_reset(struct b43_wldev *dev)
 			      modparam_bcm43602_ana_reset_macos[i]);
 }
 
+/*
+ * Test arms of #176 (chip 0xaa52, PHY rev 18). Both are off by default and
+ * each has its own parameter. The runs take the words from the public capture
+ * (test/phy_ac/make_regrst_arg.py and make_r176_arg.py), so no captured value
+ * is in this file.
+ *
+ * bcm43602_reg_reset_macos = W1,...,W10 gives one word for each register of
+ * b43_phy_ac_reg_reset_regs[]. b43_phy_ac_set_reg_on_reset() then does the
+ * 22 writes that macOS does in each PHY init, at the macOS places: 0x03c4 and
+ * 0x0027 are full writes, the others are read-modify-writes. In the captures
+ * every one of these read-modify-writes writes back the word that it read,
+ * so their masks are not visible. The arm sets the whole word, but not the
+ * two bits of 0x0176 that the second arm owns.
+ *
+ * bcm43602_r176_macos = W1,W2 gives the PHY 0x0176 words on 2.4 GHz at 20 MHz
+ * and on 5 GHz at 80 MHz. macOS changes two bits of it after the init: one
+ * right before the TX gain table, by the band, and one in the coefficient
+ * bank step, by the width (20 MHz, or 40 and 80 MHz).
+ *
+ * With fewer words an arm is off, so there is no partial block.
+ */
+#define B43_R176_BAND_BIT	0x0002
+#define B43_R176_WIDTH_BIT	0x0020
+
+static const u16 b43_phy_ac_reg_reset_regs[] = {
+	0x03c4, 0x0176, 0x0836, 0x0852, 0x0839, 0x0837, 0x0838, 0x02d7, 0x02d6,
+	0x0027,
+};
+/* The read-modify-writes between the clip masks and 0x0400, in macOS order. */
+static const u16 b43_phy_ac_reg_reset_block[] = {
+	0x0836, 0x0852, 0x0839, 0x0837, 0x0839, 0x0839, 0x0836, 0x0838, 0x0837,
+	0x0838, 0x0836, 0x0176, 0x02d7, 0x02d7, 0x02d7, 0x02d6, 0x02d6, 0x02d6,
+	0x02d6,
+};
+static ushort modparam_bcm43602_reg_reset_macos[ARRAY_SIZE(b43_phy_ac_reg_reset_regs)];
+static unsigned int modparam_bcm43602_reg_reset_macos_count;
+module_param_array_named(bcm43602_reg_reset_macos, modparam_bcm43602_reg_reset_macos,
+			 ushort, &modparam_bcm43602_reg_reset_macos_count, 0444);
+MODULE_PARM_DESC(bcm43602_reg_reset_macos, "BCM43602 (#176) test arm: 10 words for PHY 0x03c4, 0x0176, 0x0836, 0x0852, 0x0839, 0x0837, 0x0838, 0x02d7, 0x02d6, 0x0027 in the reset register block; fewer than 10 = off (default)");
+
+static ushort modparam_bcm43602_r176_macos[2];
+static unsigned int modparam_bcm43602_r176_macos_count;
+module_param_array_named(bcm43602_r176_macos, modparam_bcm43602_r176_macos,
+			 ushort, &modparam_bcm43602_r176_macos_count, 0444);
+MODULE_PARM_DESC(bcm43602_r176_macos, "BCM43602 (#176) test arm: 2 words of PHY 0x0176, on 2.4 GHz 20 MHz and on 5 GHz 80 MHz; bit 1 follows the band and bit 5 the width; fewer than 2 = off (default)");
+
+/* True when a #176 arm applies: all @want words given, chip 0xaa52, PHY rev 18. */
+static bool b43_phy_ac_reg_reset_on(unsigned int count, unsigned int want,
+				    u16 chip_id, u8 phy_rev)
+{
+	return count == want && chip_id == 0xaa52 && phy_rev == 18;
+}
+
+/* The bits of @reg that the first #176 arm sets. */
+static u16 b43_phy_ac_reg_reset_bits(u16 reg)
+{
+	return reg == 0x0176 ?
+	       (u16)~(B43_R176_BAND_BIT | B43_R176_WIDTH_BIT) : 0xffff;
+}
+
+/* One access of the first #176 arm: a full write, or with @rmw a read-modify-write. */
+static void b43_phy_ac_reg_reset(struct b43_wldev *dev, u16 reg, bool rmw)
+{
+	u16 bits = b43_phy_ac_reg_reset_bits(reg);
+	unsigned int i;
+
+	if (!b43_phy_ac_reg_reset_on(modparam_bcm43602_reg_reset_macos_count,
+				     ARRAY_SIZE(b43_phy_ac_reg_reset_regs),
+				     dev->dev->chip_id, dev->phy.rev))
+		return;
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_reg_reset_regs); i++) {
+		u16 word = modparam_bcm43602_reg_reset_macos[i];
+
+		if (b43_phy_ac_reg_reset_regs[i] != reg)
+			continue;
+		if (rmw)
+			b43_phy_maskset(dev, reg, (u16)~bits, word & bits);
+		else
+			b43_phy_write(dev, reg, word);
+		return;
+	}
+}
+
+/* The read-modify-writes of b43_phy_ac_reg_reset_block[]. */
+static void b43_phy_ac_reg_reset_run(struct b43_wldev *dev)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_reg_reset_block); i++)
+		b43_phy_ac_reg_reset(dev, b43_phy_ac_reg_reset_block[i], true);
+}
+
+/*
+ * The PHY 0x0176 bit @bit of the second #176 arm: from the 5 GHz 80 MHz word
+ * when @high, else from the 2.4 GHz 20 MHz word.
+ */
+static u16 b43_phy_ac_r176_set(const ushort *words, u16 bit, bool high)
+{
+	return (u16)(words[high ? 1 : 0] & bit);
+}
+
+/* One read-modify-write of the second #176 arm. No access when it is off. */
+static void b43_phy_ac_r176(struct b43_wldev *dev, u16 bit, bool high)
+{
+	if (!b43_phy_ac_reg_reset_on(modparam_bcm43602_r176_macos_count,
+				     ARRAY_SIZE(modparam_bcm43602_r176_macos),
+				     dev->dev->chip_id, dev->phy.rev))
+		return;
+	b43_phy_maskset(dev, 0x0176, (u16)~bit,
+			b43_phy_ac_r176_set(modparam_bcm43602_r176_macos, bit, high));
+}
+
 /* The check of B43_PHY_AC_REQUIRE(): true when @func must return. */
 bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			       const char *func)
@@ -4637,6 +4749,9 @@ static u16 b43_phy_ac_post_rfseq_misc_setup(struct b43_wldev *dev)
 	if (hweight8(dev->phy.ac->coremask) != dev->phy.ac->num_cores)
 		b43_phy_ac_rxcore_setstate(dev, dev->phy.ac->coremask);
 
+	/* #176 arm: macOS does this right before the lock of the TX gain table */
+	b43_phy_ac_r176(dev, B43_R176_BAND_BIT,
+			b43_current_band(dev->wl) == NL80211_BAND_5GHZ);
 	gate = b43_phy_ac_tbl_write_lock(dev);
 	if (dev->dev->chip_id == 0xaa52) {
 		/*
@@ -4887,6 +5002,10 @@ static void b43_phy_ac_coeff_bank_init(struct b43_wldev *dev)
 				bw == B43_PPR_BW_20 ? 0x0e00 :
 				bw == B43_PPR_BW_40 ? 0x1600 : 0x2c00);
 	}
+
+	/* #176 arm: macOS does this between the two per-core loops */
+	b43_phy_ac_r176(dev, B43_R176_WIDTH_BIT,
+			dev->phy.ac->cal_width != NL80211_CHAN_WIDTH_20);
 
 	/* 5. Per-core 0x06ef[7:0], second write: 15 / 30 / 60. */
 	for (core = 0; core < num_cores; core++) {
@@ -5188,10 +5307,12 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 			dev->phy.ac->gate_prep_saved &
 			B43_PHY_AC_RF_SEQ_OVERRIDE_GATE);
 	b43_phy_set(dev, B43_PHY_AC_REG_TBL_WRITE_GATE, 0x01c0);
+	b43_phy_ac_reg_reset(dev, 0x03c4, false);	/* #176 arm */
 	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE,
 			(u16)~0x0200, 0x0200);
 	if (dev->phy.rev == 1)
 		b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE, (u16)~0x003c, 0x0010);
+	b43_phy_ac_reg_reset(dev, 0x0176, true);	/* #176 arm */
 	b43_phy_write(dev, 0x01f2, 0x00c8);
 	if (dev->phy.rev == 1)
 		b43_phy_write(dev, 0x0026, 0x0092);
@@ -5212,6 +5333,8 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 	b43_phy_maskset(dev, 0x02f7, (u16)~0x00ff, clip_lo);
 	b43_phy_maskset(dev, 0x02f3, (u16)~0x00ff, clip_lo);
 
+	b43_phy_ac_reg_reset_run(dev);			/* #176 arm */
+
 	b43_phy_write(dev, B43_PHY_AC_RFCTL1, 0x0000);
 	if (dev->phy.rev == 1)
 		b43_phy_maskset(dev, 0x01ca, (u16)~0x1000, 0);
@@ -5229,6 +5352,7 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 	}
 
 	b43_phy_write(dev, 0x01e6, 0x0030);
+	b43_phy_ac_reg_reset(dev, 0x0027, false);	/* #176 arm */
 }
 
 /*
