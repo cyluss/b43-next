@@ -385,6 +385,25 @@ static bool b43_phy_ac_reset_init_on(unsigned int param, u16 chip_id, u8 phy_rev
 }
 
 /*
+ * Test arm of #167 (chip 0xaa52, PHY rev 18). Off by default.
+ *
+ * bcm43602_phy0020_macos = 1 writes PHY 0x0020 in the reset register block,
+ * between 0x01e6 and 0x0027, as macOS does. The function of this register is
+ * not known. It is not B43_PHY_AC_RF_SEQ_RST2RX, which is a bit of 0x0402.
+ */
+static unsigned int modparam_bcm43602_phy0020_macos;
+module_param_named(bcm43602_phy0020_macos, modparam_bcm43602_phy0020_macos, uint, 0444);
+MODULE_PARM_DESC(bcm43602_phy0020_macos, "BCM43602 (#167) test arm: write PHY 0x0020 in the reset register block; N bit 0 = enable; 0 = off (default)");
+
+#define B43_PHY0020_ENABLE	0x0001
+
+/* True when the #167 arm applies: enable bit set, chip 0xaa52, PHY rev 18. */
+static bool b43_phy_ac_phy0020_on(unsigned int param, u16 chip_id, u8 phy_rev)
+{
+	return (param & B43_PHY0020_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
+}
+
+/*
  * Test arm of #163 (chip 0xaa52, PHY rev 18). Off by default.
  *
  * bcm43602_pwrdet_reset_macos = 1 runs the power detector on reset block of
@@ -5511,6 +5530,9 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 	}
 
 	b43_phy_write(dev, 0x01e6, 0x0030);
+	if (b43_phy_ac_phy0020_on(modparam_bcm43602_phy0020_macos,
+				  dev->dev->chip_id, dev->phy.rev))
+		b43_phy_write(dev, 0x0020, 0x0012);
 	b43_phy_ac_reg_reset(dev, 0x0027, false);	/* #176 arm */
 }
 
