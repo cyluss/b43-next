@@ -364,6 +364,27 @@ static bool b43_phy_ac_txpwr_radio_65d_on(unsigned int param, u16 chip_id,
 }
 
 /*
+ * Test arm of #166 (chip 0xaa52, PHY rev 18). Off by default.
+ *
+ * bcm43602_reset_init_macos = 1 runs two reset init writes that the driver
+ * does on PHY rev 1 only: the full write of 0x0026 and the clear of 0x01ca
+ * bit 12. macOS does both on this chip, at the same place, with the same
+ * 0x0026 word.
+ */
+static unsigned int modparam_bcm43602_reset_init_macos;
+module_param_named(bcm43602_reset_init_macos, modparam_bcm43602_reset_init_macos, uint, 0444);
+MODULE_PARM_DESC(bcm43602_reset_init_macos, "BCM43602 (#166) test arm: run the PHY rev 1 reset init writes of 0x0026 and 0x01ca; N bit 0 = enable; 0 = off (default)");
+
+#define B43_RESET_INIT_ENABLE	0x0001
+
+/* True when the two writes run: always on PHY rev 1, else with the #166 arm on chip 0xaa52 PHY rev 18. */
+static bool b43_phy_ac_reset_init_on(unsigned int param, u16 chip_id, u8 phy_rev)
+{
+	return phy_rev == 1 ||
+	       ((param & B43_RESET_INIT_ENABLE) && chip_id == 0xaa52 && phy_rev == 18);
+}
+
+/*
  * Test arm of #163 (chip 0xaa52, PHY rev 18). Off by default.
  *
  * bcm43602_pwrdet_reset_macos = 1 runs the power detector on reset block of
@@ -5433,6 +5454,8 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 					  dev->dev->chip_id, dev->phy.rev);
 	u16 clip_lo = b43_phy_ac_clip_lo(modparam_bcm43602_clip_macos,
 					 clip_on, 0x0055);
+	bool reset_init = b43_phy_ac_reset_init_on(modparam_bcm43602_reset_init_macos,
+						   dev->dev->chip_id, dev->phy.rev);
 
 	/*
 	 * The RF-seq override gate back to what channel_switch_prep() found
@@ -5450,7 +5473,7 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 		b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE, (u16)~0x003c, 0x0010);
 	b43_phy_ac_reg_reset(dev, 0x0176, true);	/* #176 arm */
 	b43_phy_write(dev, 0x01f2, 0x00c8);
-	if (dev->phy.rev == 1)
+	if (reset_init)
 		b43_phy_write(dev, 0x0026, 0x0092);
 	b43_phy_write(dev, 0x0025, 0x0030);
 
@@ -5472,7 +5495,7 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 	b43_phy_ac_reg_reset_run(dev);			/* #176 arm */
 
 	b43_phy_write(dev, B43_PHY_AC_RFCTL1, 0x0000);
-	if (dev->phy.rev == 1)
+	if (reset_init)
 		b43_phy_maskset(dev, 0x01ca, (u16)~0x1000, 0);
 
 	b43_phy_ac_reset_cca(dev);

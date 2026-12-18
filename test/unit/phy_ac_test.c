@@ -457,9 +457,10 @@ static unsigned int b43_test_env_words(const char *name, ushort *words,
 }
 
 /*
- * These set the parameters of the #175 to #179 arms before
+ * These set the parameters of the #166 and #175 to #179 arms before
  * main(), as the module load line does. run_trace_match.py --ana-reset,
- * --reg-reset, --r176, --chan-setup, --radio-3c and --radio-65d give them.
+ * --reg-reset, --r176, --chan-setup, --radio-3c, --radio-65d and --reset-init
+ * give them.
  * Unset: the arm stays off.
  */
 __attribute__((constructor)) static void b43_test_array_params_env(void)
@@ -470,6 +471,8 @@ __attribute__((constructor)) static void b43_test_array_params_env(void)
 		modparam_bcm43602_radio_init_3c = word;
 	if (b43_test_env_words("AC_TXPWR_RADIO_65D", &word, 1))
 		modparam_bcm43602_txpwr_radio_65d = word;
+	if (b43_test_env_words("AC_RESET_INIT_MACOS", &word, 1))
+		modparam_bcm43602_reset_init_macos = word;
 	modparam_bcm43602_ana_reset_macos_count =
 		b43_test_env_words("AC_ANA_RESET_MACOS",
 				   modparam_bcm43602_ana_reset_macos,
@@ -747,6 +750,45 @@ static int b43_phy_ac_txpwr_radio_65d_selftest(void)
 }
 
 /*
+ * Self-test of the #166 arm (bcm43602_reset_init_macos). PHY rev 1 always runs
+ * the two writes. Else only bit 0 on chip 0xaa52 PHY rev 18 does. Without
+ * AC_RESET_INIT_MACOS the parameter starts at 0 (off). Returns the count of
+ * failures.
+ */
+static int b43_phy_ac_reset_init_selftest(void)
+{
+	static const struct {
+		unsigned int param;
+		u16 chip;
+		u8 rev;
+		bool on;
+	} gate[] = {
+		{ 0, 0xaa52, 18, false },
+		{ 0xfffe, 0xaa52, 18, false },
+		{ 1, 0xaa52, 18, true },
+		{ 1, 0x4360, 18, false },
+		{ 1, 0xaa52, 3, false },
+		{ 0, 0x4360, 1, true },
+		{ 1, 0x4360, 1, true },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		if (b43_phy_ac_reset_init_on(gate[i].param, gate[i].chip,
+					     gate[i].rev) != gate[i].on) {
+			fprintf(stderr, "capdiff: reset_init gate case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	if (!getenv("AC_RESET_INIT_MACOS") && modparam_bcm43602_reset_init_macos != 0) {
+		fprintf(stderr, "capdiff: reset_init default not off FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
  * Self-test of the #49 arms: the table 0x11 gate and the 0xaa52 RX gain
  * words for each bcm43602_rxgain arm. Returns the count of failures.
  */
@@ -809,6 +851,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_chan_setup_selftest();
 	fails += b43_phy_ac_radio_init_3c_selftest();
 	fails += b43_phy_ac_txpwr_radio_65d_selftest();
+	fails += b43_phy_ac_reset_init_selftest();
 	return fails;
 }
 
