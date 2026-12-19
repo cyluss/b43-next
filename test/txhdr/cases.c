@@ -138,6 +138,8 @@ static void setup(const struct dev_spec *d)
 	dev.rxchain = d->rxchain;
 	dev.fw.layout.hdr = d->hdr;
 	dev.bcm43602_tx_ampdu_mpdu_count = d->ampdu49;
+	dev.bcm43602_tx_2ss_mcs_max = 9;	/* the default: no limit */
+	dev.bcm43602_tx_high_fallback_mcs = -1;	/* the default: none */
 	dev.fw.layout.new_kidx_api = d->hdr == &b43_ac_hdr_784;
 	dev.fw.layout.sec_algo_d11 = d->hdr == &b43_ac_hdr_784;
 
@@ -1101,6 +1103,210 @@ static bool report_fill(struct ieee80211_tx_info *info,
 	return b43_fill_txstatus_report(&dev, info, st);
 }
 
+/* The header of a data frame at VHT rate @idx; @info gets the rates sent. */
+static void fallback_frame(struct ieee80211_tx_info *info, s8 idx, u16 flags,
+			   s8 fallback, struct b43_txhdr_ac *h)
+{
+	unsigned int i;
+
+	setup(dev_find("ac49"));
+	dev.bcm43602_tx_high_fallback_mcs = fallback;
+	memset(info, 0, sizeof(*info));
+	info->band = cur->band;
+	info->flags = IEEE80211_TX_CTL_FIRST_FRAGMENT;
+	info->control.vif = &vif;
+	for (i = 0; i < IEEE80211_TX_MAX_RATES; i++)
+		info->control.rates[i].idx = -1;
+	info->control.rates[0].idx = idx;
+	info->control.rates[0].flags = flags;
+	info->control.rates[0].count = 2;
+	report_expect("fallback: header made",
+		      !b43_generate_txhdr(&dev, (u8 *)h, &skb, info, 0x4321, NULL));
+}
+
+/* #233: the second rate block of two-stream MCS 8 and 9 */
+static void fallback_checks(void)
+{
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(&skb);
+	const struct ieee80211_tx_rate *r = info->control.rates;
+	const __le16 last = cpu_to_le16(B43_TXH_AC_RTS_LAST_RATE);
+	struct b43_txhdr_ac off, on, low;
+
+	fallback_frame(info, 0x14, VHT | W80, -1, &low);
+	fallback_frame(info, 0x18, VHT | W80 | SGI, -1, &off);
+	report_expect("fallback off: one rate", r[1].idx < 0);
+	report_expect("fallback off: first block is the last",
+		      off.rate[0].rts_cts_ctl & last);
+
+	fallback_frame(info, 0x18, VHT | W80 | SGI, 4, &on);
+	report_expect("fallback 4: the second rate is MCS 4, two streams, long GI",
+		      r[1].idx == 0x14 && !(r[1].flags & SGI) &&
+		      r[1].flags & W80 && r[2].idx < 0);
+	report_expect("fallback 4: first rate kept",
+		      r[0].idx == 0x18 && r[0].flags & SGI);
+	report_expect("fallback 4: first block is not the last",
+		      !(on.rate[0].rts_cts_ctl & last));
+	report_expect("fallback 4: second block is that of an MCS 4 frame",
+		      !memcmp(&on.rate[1], &low.rate[0], sizeof(on.rate[1])));
+	on.rate[0].rts_cts_ctl |= last;
+	report_expect("fallback 4: first block as without a fallback",
+		      !memcmp(&on.rate[0], &off.rate[0], sizeof(on.rate[0])));
+
+	fallback_frame(info, 0x17, VHT | W80, 4, &on);
+	report_expect("fallback 4: none for two-stream MCS 7", r[1].idx < 0);
+	fallback_frame(info, 0x09, VHT | W80, 4, &on);
+	report_expect("fallback 4: none for one-stream MCS 9", r[1].idx < 0);
+}
+
+/* #233: the rates of mac80211 in the rate blocks, MCS 8, 7, 6 and 4 */
+static void chain_frame(struct ieee80211_tx_info *info, u8 chain, bool mcast,
+			struct b43_txhdr_ac *h)
+{
+	static const s8 idx[] = { 0x18, 0x17, 0x16, 0x14 };
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)frame;
+	unsigned int i;
+
+	setup(dev_find("ac49"));
+	dev.bcm43602_tx_rate_chain = chain;
+	memset(info, 0, sizeof(*info));
+	info->band = cur->band;
+	info->flags = IEEE80211_TX_CTL_FIRST_FRAGMENT;
+	info->control.vif = &vif;
+	for (i = 0; i < ARRAY_SIZE(idx); i++) {
+		info->control.rates[i].idx = idx[i];
+		info->control.rates[i].flags = VHT | W80;
+		info->control.rates[i].count = 2;
+	}
+	hdr->addr1[0] = mcast ? 0x03 : 0x02;
+	report_expect("chain: header made",
+		      !b43_generate_txhdr(&dev, (u8 *)h, &skb, info, 0x4321, NULL));
+	hdr->addr1[0] = 0x02;
+}
+
+static unsigned int blocks(const struct b43_txhdr_ac *h)
+{
+	unsigned int i;
+
+	for (i = 0; i < B43_TXH_AC_RATES; i++)
+		if (h->rate[i].rts_cts_ctl & cpu_to_le16(B43_TXH_AC_RTS_LAST_RATE))
+			return i + 1;
+	return 0;
+}
+
+static void chain_checks(void)
+{
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(&skb);
+	const struct ieee80211_tx_rate *r = info->control.rates;
+	struct ieee80211_tx_info report;
+	struct b43_txhdr_ac h, low;
+	struct b43_txstatus st;
+
+	fallback_frame(info, 0x14, VHT | W80, -1, &low);
+	chain_frame(info, 0, false, &h);
+	report_expect("chain 0: one block", blocks(&h) == 1 && r[1].idx < 0);
+	chain_frame(info, 1, false, &h);
+	report_expect("chain 1: four blocks in order",
+		      blocks(&h) == 4 && r[0].idx == 0x18 && r[1].idx == 0x17 &&
+		      r[2].idx == 0x16 && r[3].idx == 0x14);
+	report_expect("chain 1: last block is that of an MCS 4 frame",
+		      !memcmp(&h.rate[3], &low.rate[0], sizeof(low.rate[0])));
+	chain_frame(info, 2, false, &h);
+	report_expect("chain 2: the first and the last rate",
+		      blocks(&h) == 2 && r[0].idx == 0x18 && r[1].idx == 0x14 &&
+		      r[2].idx < 0);
+	report_expect("chain 2: second block is that of an MCS 4 frame",
+		      !memcmp(&h.rate[1], &low.rate[0], sizeof(low.rate[0])));
+	chain_frame(info, 1, true, &h);
+	report_expect("chain 1: one block for a group frame", blocks(&h) == 1);
+
+	/* A frame that passes at the second block: its attempts stay with it */
+	memset(&st, 0, sizeof(st));
+	st.mpdus = 1;
+	st.acked = 1;
+	st.frame_count = 3;
+	st.rate_tries[0] = 3;
+	st.rate_tries[1] = 1;
+	report_fill(&report, &st, 2, 0);
+	report_expect("chain report: 3 attempts at the first rate, 1 at the second",
+		      report.status.rates[0].count == 3 &&
+		      report.status.rates[1].count == 1 &&
+		      report.status.rates[2].idx < 0);
+}
+
+/* #233: the header of a VHT rate on device @name with the three rate switches */
+static void limit_frame(const char *name, s8 idx, u8 mcs_max, s8 fallback,
+			u8 chain, struct b43_txhdr_ac *h)
+{
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(&skb);
+	unsigned int i;
+
+	setup(dev_find(name));
+	dev.bcm43602_tx_2ss_mcs_max = mcs_max;
+	dev.bcm43602_tx_high_fallback_mcs = fallback;
+	dev.bcm43602_tx_rate_chain = chain;
+	memset(info, 0, sizeof(*info));
+	memset(h, 0, sizeof(*h));
+	info->band = cur->band;
+	info->flags = IEEE80211_TX_CTL_FIRST_FRAGMENT;
+	info->control.vif = &vif;
+	for (i = 0; i < IEEE80211_TX_MAX_RATES; i++)
+		info->control.rates[i].idx = -1;
+	info->control.rates[0].idx = idx;
+	info->control.rates[0].flags = VHT | W80;
+	info->control.rates[0].count = 2;
+	info->control.rates[1].idx = 0x14;
+	info->control.rates[1].flags = VHT | W80;
+	info->control.rates[1].count = 2;
+	report_expect("limit: header made",
+		      !b43_generate_txhdr(&dev, (u8 *)h, &skb, info, 0x4321, NULL));
+}
+
+static void limit_checks(void)
+{
+	struct b43_txhdr_ac a, b;
+
+	limit_frame("ac49", 0x18, 7, -1, 0, &a);
+	limit_frame("ac49", 0x17, 9, -1, 0, &b);
+	report_expect("limit 7: two-stream MCS 8 goes out as MCS 7",
+		      !memcmp(&a.rate[0], &b.rate[0], sizeof(a.rate[0])));
+	limit_frame("ac49", 0x18, 9, -1, 0, &a);
+	report_expect("limit 9: two-stream MCS 8 stays",
+		      memcmp(&a.rate[0], &b.rate[0], sizeof(a.rate[0])));
+	limit_frame("ac49", 0x09, 7, -1, 0, &a);
+	limit_frame("ac49", 0x09, 9, -1, 0, &b);
+	report_expect("limit 7: one-stream MCS 9 stays",
+		      !memcmp(a.rate, b.rate, sizeof(a.rate)));
+
+	/* Another AC chip sends the same with each switch set */
+	limit_frame("ac-5g80", 0x18, 9, -1, 0, &a);
+	limit_frame("ac-5g80", 0x18, 7, -1, 0, &b);
+	report_expect("other chip: no MCS limit", !memcmp(a.rate, b.rate, sizeof(a.rate)));
+	limit_frame("ac-5g80", 0x18, 9, 2, 0, &b);
+	report_expect("other chip: no fallback switch", !memcmp(a.rate, b.rate, sizeof(a.rate)));
+	limit_frame("ac-5g80", 0x18, 9, -1, 2, &b);
+	report_expect("other chip: no rate chain switch", !memcmp(a.rate, b.rate, sizeof(a.rate)));
+}
+
+/* #283: an A-MPDU of which all MPDUs are sent again, the last one too */
+static void resend_report_checks(void)
+{
+	struct ieee80211_tx_info info;
+	struct b43_txstatus st;
+
+	memset(&st, 0, sizeof(st));
+	st.mpdus = 16;
+	st.mpdu_index = 15;
+	st.mpdus_lost = 16;
+	st.frame_count = 112;
+	st.rate_tries[0] = 112;
+	report_fill(&info, &st, 1, IEEE80211_TX_CTL_AMPDU);
+	report_expect("resend report: 7 attempts of 16 MPDUs, none acknowledged",
+		      info.status.rates[0].count == 7 &&
+		      info.status.ampdu_len == 16 &&
+		      info.status.ampdu_ack_len == 0 &&
+		      (info.flags & IEEE80211_TX_STAT_AMPDU));
+}
+
 static void rate_report_checks(void)
 {
 	struct ieee80211_tx_info info;
@@ -1187,6 +1393,42 @@ static void rate_report_checks(void)
 	report_fill(&info, &st, 1, 0);
 	report_expect("known fault: 96 lost attempts are 0", r[0].count == 0);
 
+	/* With bcm43602_tx_mpdu_report the counts of the chip go through */
+	st.acked = 1;
+	st.frame_count = 16;
+	st.rate_tries[0] = 16;
+	st.raw[2] = 14 << 8 | 16;
+	report_fill(&info, &st, 1, 0);
+	b43_txstatus_mpdu_report(&info, &st, 16);
+	report_expect("MPDU report: 14 of 16, sent one time",
+		      r[0].count == 1 && info.status.ampdu_len == 16 &&
+		      info.status.ampdu_ack_len == 14 &&
+		      info.flags & IEEE80211_TX_STAT_AMPDU &&
+		      info.flags & IEEE80211_TX_STAT_ACK);
+	st.acked = 0;
+	st.frame_count = 96;
+	st.rate_tries[0] = 96;
+	st.raw[2] = 96;
+	report_fill(&info, &st, 1, 0);
+	b43_txstatus_mpdu_report(&info, &st, 16);
+	report_expect("MPDU report: 0 of 16, sent 6 times",
+		      r[0].count == 6 && info.status.ampdu_len == 16 &&
+		      info.status.ampdu_ack_len == 0 &&
+		      !(info.flags & IEEE80211_TX_STAT_ACK));
+	st.acked = 1;
+	st.frame_count = 1;
+	st.rate_tries[0] = 1;
+	st.raw[2] = 1 << 8 | 1;
+	report_fill(&info, &st, 1, 0);
+	b43_txstatus_mpdu_report(&info, &st, 16);
+	report_expect("MPDU report: 1 of 1, sent one time",
+		      r[0].count == 1 && info.status.ampdu_len == 1 &&
+		      info.status.ampdu_ack_len == 1);
+
+	fallback_checks();
+	chain_checks();
+	limit_checks();
+	resend_report_checks();
 	txhdr_value("rate report failed", report_failed);
 }
 

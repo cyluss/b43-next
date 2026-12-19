@@ -335,6 +335,9 @@ static bool b43_tx_rate_get(struct b43_wldev *dev,
 		if ((!r->bw && r->nss <= 2 && r->rate == 9) ||
 		    (r->bw == 2 && r->nss == 3 && r->rate == 6))
 			r->rate--;
+		/* BCM43602 (#233), see modparam_bcm43602_tx_2ss_mcs_max. */
+		if (dev->dev->core_rev == 49 && r->nss >= 2)
+			r->rate = min(r->rate, dev->bcm43602_tx_2ss_mcs_max);
 		r->ofdm = b43_mcs_ofdm_rate(r->rate);
 	} else {
 		if (!b43_tx_ht_ok(band, t))
@@ -1304,7 +1307,26 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	if (c49) {
 		if (t[0].enc == B43_TX_CCK)
 			b43_tx_rate_legacy(&t[0], B43_OFDM_RATE_6MB, false);
-		n = 1;
+		/* #233, see modparam_bcm43602_tx_rate_chain. */
+		if (!dev->bcm43602_tx_rate_chain || t[0].enc != B43_TX_VHT ||
+		    is_multicast_ether_addr(wlhdr->addr1))
+			n = 1;
+		if (dev->bcm43602_tx_rate_chain == 2 && n > 2) {
+			t[1] = t[n - 1];
+			rates[1] = rates[n - 1];
+			n = 2;
+		}
+		/* #233, see modparam_bcm43602_tx_high_fallback_mcs. */
+		if (n == 1 && dev->bcm43602_tx_high_fallback_mcs >= 0 &&
+		    t[0].enc == B43_TX_VHT && t[0].nss >= 2 && t[0].rate >= 8) {
+			t[1] = t[0];
+			t[1].rate = dev->bcm43602_tx_high_fallback_mcs;
+			t[1].ofdm = b43_mcs_ofdm_rate(t[1].rate);
+			t[1].sgi = false;
+			rates[1] = rates[0];
+			rates[1].flags &= ~IEEE80211_TX_RC_SHORT_GI;
+			n = 2;
+		}
 	}
 	for (i = n; i < IEEE80211_TX_MAX_RATES; i++)
 		rates[i].idx = -1;
@@ -2932,6 +2954,31 @@ bool b43_fill_txstatus_report(struct b43_wldev *dev,
 	}
 
 	return frame_success;
+}
+
+/*
+ * BCM43602 (#233): word 2 of a status that names one MPDU has the MPDU attempts
+ * in bits 7:0 and the acknowledged MPDUs in bits 15:8, also of a whole A-MPDU.
+ * Puts them into @report, after b43_fill_txstatus_report(), as an A-MPDU of
+ * @mpdu_max MPDUs at most. The attempts of a rate have 5 bits in mac80211, so
+ * they count A-MPDUs here and not MPDUs. The ACK flag of the frame stays.
+ */
+void b43_txstatus_mpdu_report(struct ieee80211_tx_info *report,
+			      const struct b43_txstatus *status,
+			      unsigned int mpdu_max)
+{
+	unsigned int tries = status->raw[2] & 0xff;
+	unsigned int acked = (status->raw[2] >> 8) & 0xff;
+	unsigned int sent;
+
+	if (!tries || !mpdu_max)
+		return;
+	sent = min(DIV_ROUND_UP(tries, mpdu_max),
+		   (unsigned int)IEEE80211_MAX_TX_RETRY);
+	report->status.rates[0].count = sent;
+	report->status.ampdu_len = DIV_ROUND_UP(tries, sent);
+	report->status.ampdu_ack_len = min(acked, tries);
+	report->flags |= IEEE80211_TX_STAT_AMPDU;
 }
 
 /* Stop any TX operation on the device (suspend the hardware queues) */

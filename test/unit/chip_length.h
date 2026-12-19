@@ -223,6 +223,11 @@ struct ieee80211_tx_rate {
 	u16 count, flags;
 };
 
+#define IEEE80211_TX_RC_VHT_MCS	0x100
+
+static inline u8 ieee80211_rate_get_vht_mcs(const struct ieee80211_tx_rate *r) { return r->idx & 0xf; }
+static inline u8 ieee80211_rate_get_vht_nss(const struct ieee80211_tx_rate *r) { return (r->idx >> 4) + 1; }
+
 struct ieee80211_vif;
 struct ieee80211_tx_info {
 	u32 flags;
@@ -479,7 +484,8 @@ struct b43_wldev {
 	bool rx_ac_sig_valid;
 	bool ps, ps_tbtt, ps_poll;
 	unsigned int rx_count, bcm43602_tx_ampdu_mpdu_count;
-	bool bcm43602_tx_ampdu_single_ack;
+	bool bcm43602_tx_ampdu_single_ack, bcm43602_tx_ampdu_single_resend;
+	bool bcm43602_tx_mpdu_report, bcm43602_tx_resend_report;
 	int fw_load_complete;
 };
 

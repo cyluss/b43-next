@@ -64,6 +64,61 @@ ap_station_sample() {
   unset res
 }
 
+# #233: the TCP state of the iperf3 sockets during an upload, on this host
+# (side=sender) and on the AP host (side=receiver). tcp_reduce reads `ss -tinH`
+# and keeps named fields only, so no address gets into the file.
+tcp_reduce() {
+  awk -v t="$1" '/^[ \t]/ {
+    s = ""
+    for (i = 1; i <= NF; i++) {
+      if ($i ~ /^(rto|backoff|rtt|ato|cwnd|unacked|retrans|lastsnd|lastrcv|lastack|rcv_rtt|bytes_sent|bytes_received):[0-9.\/]+$/) s = s " " $i
+      else if ($i == "pacing_rate" && $(i + 1) ~ /^[0-9.]+[KMG]?bps$/) s = s " pacing_rate:" $(i + 1)
+    }
+    if (s != "") print "t=" t s
+  }'
+}
+# $1: seconds. $2: iperf3 port. Five samples a second, and the count of TCP
+# timeouts of the whole host with each.
+tcp_loop() {
+  local i t
+  for ((i = 0; i < $1 * 5; i++)); do
+    t="$(date +%s.%N)"
+    ss -tinH "( sport = :$2 or dport = :$2 )" 2>/dev/null | tcp_reduce "$t"
+    awk -v t="$t" '$1 == "TcpExt:" { if (!n) { n = split($0, h) } else { for (i = 1; i <= n; i++) if (h[i] == "TCPTimeouts") print "t=" t " tcp_timeouts:" $i } }' /proc/net/netstat
+    sleep 0.2
+  done
+}
+# $1: phase name. $2: seconds. $3: port. $4: output file (appended).
+tcp_sample() {
+  local phase="$1" count="$2" port="$3" out="$4" res pid
+  tcp_loop "$count" "$port" | sed "s/^/phase=$phase side=sender /" >> "$out" &
+  pid=$!
+  res="$( { declare -f tcp_reduce tcp_loop; echo 'tcp_loop "$@"'; } | \
+    runuser -u "$STA_USER" -- ssh -o BatchMode=yes -o ConnectTimeout=5 "$AP_HOST" bash -s -- "$count" "$port" 2>/dev/null)" \
+    || res="tcp_ssh_failed"
+  printf '%s\n' "$res" | sed "s/^/phase=$phase side=receiver /" >> "$out"
+  wait "$pid" || true
+}
+
+# #284: the mac80211 queues and TX aggregation sessions of interface $3, five
+# times in a second for $2 seconds. $1: phase name. $4: output file (appended).
+# `queues` gives the stop reasons of each queue. Only the rows of agg_status
+# with a TX session are kept. The station's address is in the path only and is
+# not written.
+queue_sample() {
+  local phase="$1" count="$2" ifc="$3" out="$4" root="${DEBUGFS_80211:-/sys/kernel/debug/ieee80211}" phy i t f
+  phy="$(cat "${SYS_NET:-/sys/class/net}/$ifc/phy80211/name" 2>/dev/null)" || return 0
+  for ((i = 0; i < count * 5; i++)); do
+    t="$(date +%s.%N)"
+    echo "phase=$phase t=$t queues $(tr '\n' ' ' < "$root/$phy/queues" 2>/dev/null)" >> "$out"
+    for f in "$root/$phy/netdev:$ifc"/stations/*/agg_status; do
+      [ -r "$f" ] || continue
+      awk -v p="$phase" -v t="$t" '/^[0-9]/ && $5 + 0 { print "phase=" p " t=" t " agg " $0 }' "$f" >> "$out"
+    done
+    sleep 0.2
+  done
+}
+
 # #35: the test device's own mac80211 view, sampled on this host (no ssh).
 # $1: phase name. $2: sample count (one per second). $3: interface. $4:
 # output file (appended). Same line format as ap-station.txt; on the test

@@ -320,7 +320,8 @@ struct b43_txstatus {
 	u8 rate_tries[B43_TXH_AC_RATES]; /* AC: attempts at each rate block */
 	u8 mpdus;		/* AC: MPDUs the status covers */
 	u8 mpdu_index;		/* AC: the MPDU being reported, from 0 */
-	u8 mpdus_lost;		/* AC: of them not acknowledged so far */
+	u8 mpdus_lost;		/* AC: of them not acknowledged so far, see
+				 * modparam_bcm43602_tx_resend_report */
 	u16 ba_ssn;		/* A-MPDU: sequence number of the first MPDU */
 	u64 ba_bitmap;		/* A-MPDU: block ack bitmap from ba_ssn */
 	u32 raw[8];		/* AC: the two packages, as read */
@@ -502,6 +503,9 @@ void b43_txstatus_drain_fw4(struct b43_wldev *dev);
 void b43_txstatus_drain_ac(struct b43_wldev *dev);
 void b43_handle_txstatus(struct b43_wldev *dev,
 			 const struct b43_txstatus *status);
+void b43_txstatus_mpdu_report(struct ieee80211_tx_info *report,
+			      const struct b43_txstatus *status,
+			      unsigned int mpdu_max);
 bool b43_fill_txstatus_report(struct b43_wldev *dev,
 			      struct ieee80211_tx_info *report,
 			      const struct b43_txstatus *status);

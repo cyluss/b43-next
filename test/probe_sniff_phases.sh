@@ -17,6 +17,8 @@ sniff_link_ap() { echo "ap-$1"; }
 ap_station_sample() { :; }
 ap_station_summary() { :; }
 dut_station_sample() { :; }
+tcp_sample() { echo "$1 $2" >> "$tmp/tcp-calls.txt"; }
+queue_sample() { echo "$1 $2 $3" >> "$tmp/queue-calls.txt"; }
 dut_station_summary() { :; }
 timeout() { shift; "$@"; }
 iperf3() { echo "[  5]   0.00-1.00 sec  10 MBytes  5.00 MBytes/sec   receiver"; }
@@ -54,6 +56,10 @@ check "ref up line" "sniff ref-up-3 tool=stub capture_s=12 pcap=deleted" "$(grep
 check "sniff line count" "12" "$(grep -c -e '^sniff ' "$SPEED_LINES" || true)"
 check "ref ap address" "sample ref-down-1 22  ap-dev-ref" "$(sed -n 1p "$tmp/calls.txt")"
 check "fork ap address" "sample fork-down-1 22  ap-dev-fork" "$(sed -n 7p "$tmp/calls.txt")"
+
+check "TCP state in fork uploads only" "fork-up-1 11 fork-up-2 11 fork-up-3 11" "$(xargs < "$tmp/tcp-calls.txt")"
+
+check "queue state in fork uploads only" "fork-up-1 11 dev-fork fork-up-2 11 dev-fork fork-up-3 11 dev-fork" "$(xargs < "$tmp/queue-calls.txt")"
 
 SNIFF_HOST=""
 : > "$tmp/calls.txt"

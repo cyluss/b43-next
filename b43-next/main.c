@@ -172,6 +172,70 @@ module_param_named(bcm43602_tx_ampdu_single_ack,
 MODULE_PARM_DESC(bcm43602_tx_ampdu_single_ack, "BCM43602 (core rev 49): with TX A-MPDU, judge a TX status of one MPDU by its ACK bit, 1 (default); 0 turns this off and uses the block ack bitmap");
 
 /*
+ * BCM43602 (#233): what happens to an AMPDU-marked frame whose TX status
+ * covers one MPDU or none and has no ACK. 0 (default): it is dropped, and the
+ * recipient's reorder buffer waits for its sequence number. 1: it is sent once
+ * more, and a BAR follows a second miss, as for an MPDU of a longer A-MPDU.
+ */
+static bool modparam_bcm43602_tx_ampdu_single_resend;
+module_param_named(bcm43602_tx_ampdu_single_resend,
+		   modparam_bcm43602_tx_ampdu_single_resend, bool, 0444);
+MODULE_PARM_DESC(bcm43602_tx_ampdu_single_resend, "BCM43602 (core rev 49): send a single MPDU with no ACK once more, then a BAR, 1; 0 (default) drops it");
+
+/*
+ * BCM43602 (#233): a TX status that names one MPDU can have the counts of a
+ * whole A-MPDU. 0 (default): rate control gets one frame with all attempts and
+ * one success at most. 1: it gets the attempted and the acknowledged MPDUs.
+ */
+static bool modparam_bcm43602_tx_mpdu_report;
+module_param_named(bcm43602_tx_mpdu_report,
+		   modparam_bcm43602_tx_mpdu_report, bool, 0444);
+MODULE_PARM_DESC(bcm43602_tx_mpdu_report, "BCM43602 (core rev 49): report attempted and acknowledged MPDUs of a TX status to rate control, 1; 0 (default) reports one frame");
+
+/*
+ * BCM43602 (#283): an MPDU of an A-MPDU without its block ack bit is sent once
+ * more. 0 (default): rate control gets it as acknowledged, and nothing of an
+ * A-MPDU whose last MPDU is sent again. 1: it counts as not acknowledged, and
+ * each A-MPDU is reported.
+ */
+static bool modparam_bcm43602_tx_resend_report;
+module_param_named(bcm43602_tx_resend_report,
+		   modparam_bcm43602_tx_resend_report, bool, 0444);
+MODULE_PARM_DESC(bcm43602_tx_resend_report, "BCM43602 (core rev 49): count an MPDU that is sent again as not acknowledged for rate control, 1; 0 (default) counts it as acknowledged");
+
+/*
+ * BCM43602 (#233): the highest VHT MCS sent on two streams or more. A higher
+ * one from rate control goes out, and is reported, as this one. MCS 8 and 9
+ * on two streams got an ACK for 5 of 183 frames sent alone.
+ */
+static unsigned int modparam_bcm43602_tx_2ss_mcs_max = 9;
+module_param_named(bcm43602_tx_2ss_mcs_max,
+		   modparam_bcm43602_tx_2ss_mcs_max, uint, 0444);
+MODULE_PARM_DESC(bcm43602_tx_2ss_mcs_max, "BCM43602 (core rev 49): highest VHT MCS sent on two streams or more, 0-9 (default 9, no limit)");
+
+/*
+ * BCM43602 (#233): the header has one rate block on core rev 49, so a frame at
+ * MCS 8 or 9 on two streams uses all its attempts there. 0-7: such a frame gets
+ * a second block with this MCS, the same streams and width and a long guard
+ * interval. -1 (default): no second block.
+ */
+static int modparam_bcm43602_tx_high_fallback_mcs = -1;
+module_param_named(bcm43602_tx_high_fallback_mcs,
+		   modparam_bcm43602_tx_high_fallback_mcs, int, 0444);
+MODULE_PARM_DESC(bcm43602_tx_high_fallback_mcs, "BCM43602 (core rev 49): fallback VHT MCS of two-stream MCS 8 and 9, 0-7; -1 (default) has no fallback");
+
+/*
+ * BCM43602 (#233): which rates of mac80211 a unicast VHT frame gets on core
+ * rev 49. 0 (default): the first only. 1: all, up to four blocks. 2: the first
+ * and the last, which is the most reliable one of minstrel_ht. With 1 or 2,
+ * bcm43602_tx_high_fallback_mcs has no effect on a frame with two rates or more.
+ */
+static unsigned int modparam_bcm43602_tx_rate_chain;
+module_param_named(bcm43602_tx_rate_chain, modparam_bcm43602_tx_rate_chain,
+		   uint, 0444);
+MODULE_PARM_DESC(bcm43602_tx_rate_chain, "BCM43602 (core rev 49): rates in a unicast VHT frame: 0 (default) the first, 1 all, 2 the first and the last");
+
+/*
  * BCM43602 (#22): one receive line per second on core rev 49, to show where
  * a download stalls. Off by default.
  */
@@ -4195,6 +4259,25 @@ static void b43_txring49_state(struct b43_wldev *dev, const char *at)
 	}
 }
 
+/*
+ * #284: whether the driver holds each mac80211 queue stopped, the driver's own
+ * mark, and the frames that wait in the driver. stopped=1 with an empty ring
+ * is a queue that nothing wakes.
+ */
+static void b43_queue49_state(struct b43_wldev *dev, const char *at)
+{
+	struct b43_wl *wl = dev->wl;
+	int q;
+
+	for (q = 0; q < B43_QOS_QUEUE_NUM; q++)
+		wiphy_info(wl->hw->wiphy,
+			   "BCM43602 (#284) queue at=%s ac=%d stopped=%d qstopped=%d waiting=%u stop_count=%lu wake_count=%lu\n",
+			   at, q, ieee80211_queue_stopped(wl->hw, q),
+			   wl->tx_queue_stopped[q],
+			   skb_queue_len(&wl->tx_queue[q]),
+			   dev->queue_stop_count[q], dev->queue_wake_count[q]);
+}
+
 /* The counts since the interface start, and the drops by name. */
 static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 {
@@ -4236,7 +4319,16 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   d->tx_ampdu_single_noack_nopkg2_count,
 		   d->tx_ampdu_single_mpdus0_count,
 		   d->tx_ampdu_single_mpdus1_count);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#233) tx single at=%s bcm43602_tx_ampdu_single_resend=%u tx_ampdu_single_resend_count=%lu tx_ampdu_single_lost_count=%lu bcm43602_tx_mpdu_report=%u tx_mpdu_report_count=%lu bcm43602_tx_resend_report=%u tx_resend_report_count=%lu bcm43602_tx_rate_chain=%u bcm43602_tx_high_fallback_mcs=%d\n",
+		   at, dev->bcm43602_tx_ampdu_single_resend,
+		   d->tx_ampdu_single_resend_count, d->tx_ampdu_single_lost_count,
+		   dev->bcm43602_tx_mpdu_report, d->tx_mpdu_report_count,
+		   dev->bcm43602_tx_resend_report, d->tx_resend_report_count,
+		   dev->bcm43602_tx_rate_chain,
+		   dev->bcm43602_tx_high_fallback_mcs);
 	b43_txring49_state(dev, at);
+	b43_queue49_state(dev, at);
 	wiphy_info(dev->wl->hw->wiphy,
 		   "BCM43602 (#1542) rx to_me at=%s mgmt=%lu mgmt_retry=%lu data=%lu data_retry=%lu\n",
 		   at, d->rx_mgmt_me, d->rx_mgmt_me_retry, d->rx_data_me,
@@ -7035,6 +7127,18 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 			n = 0;
 		}
 		dev->bcm43602_tx_ampdu_single_ack = n;
+		dev->bcm43602_tx_ampdu_single_resend =
+			modparam_bcm43602_tx_ampdu_single_resend;
+		dev->bcm43602_tx_mpdu_report = modparam_bcm43602_tx_mpdu_report;
+		dev->bcm43602_tx_resend_report =
+			modparam_bcm43602_tx_resend_report;
+		dev->bcm43602_tx_2ss_mcs_max =
+			min(modparam_bcm43602_tx_2ss_mcs_max, 9U);
+		n = modparam_bcm43602_tx_high_fallback_mcs;
+		dev->bcm43602_tx_high_fallback_mcs = n >= 0 && n <= 7 ? n : -1;
+		dev->bcm43602_tx_rate_chain =
+			modparam_bcm43602_tx_rate_chain <= 2 ?
+			modparam_bcm43602_tx_rate_chain : 0;
 	}
 
 	drain_txstatus_queue(dev);

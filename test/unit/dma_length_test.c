@@ -57,7 +57,14 @@ static void udelay(unsigned long us)
 #define b43_txstatus_dump(...)		do { } while (0)
 #define ieee80211_send_bar(...)		do { } while (0)
 #define b43_dma_read(ring, reg)		rx_status
+#define b43_txstatus_mpdu_report(...)	do { } while (0)
+#define ieee80211_tx_rate_update(...)	do { } while (0)
 #define ieee80211_get_tid(hdr)		0
+#define jiffies				0UL
+#define HZ				1000
+#define time_after(a, b)		((long)((b) - (a)) < 0)
+#define ktime_get()			0LL
+#define ktime_to_us(t)			(t)
 #define skb_get_queue_mapping(skb)	0
 #define ieee80211_sn_less(a, b)		((((a) - (b)) & 0xfff) > 0x800)
 #define ieee80211_sn_inc(sn)		(((sn) + 1) & 0xfff)

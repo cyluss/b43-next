@@ -45,6 +45,12 @@ Numbers with `#` are issues of this fork.
 | `bcm43602_vht` | core rev 49 | #286 | diagnostic | The off value moves to the debug build. |
 | `bcm43602_tx_ampdu_mpdu_count` | core rev 49 | #214, #223 | under test | #223 ends the stop at 32 MPDUs. #214 then selects one count for the default. |
 | `bcm43602_tx_ampdu_single_ack` | core rev 49, TX A-MPDU on | #16, #287 | fix, confirmed | #287 removes it and names jobs 13151 and 13152. |
+| `bcm43602_tx_ampdu_single_resend` | core rev 49 | #233 | under test | #233 closes with a cause that does not need a second send. The switch then goes. If the second send is the fix, it becomes the default. |
+| `bcm43602_tx_mpdu_report` | core rev 49 | #233, #283 | under test | #283 gives one correct report to rate control. That report is then always on, and the switch goes. |
+| `bcm43602_tx_resend_report` | core rev 49 | #283 | under test | #283 gives one correct report to rate control. That report is then always on, and the switch goes. |
+| `bcm43602_tx_2ss_mcs_max` | core rev 49 | #233 | under test | Two-stream MCS 8 and 9 work at 80 MHz. The limit is then not necessary, and the switch goes. |
+| `bcm43602_tx_high_fallback_mcs` | core rev 49 | #233 | under test | Two-stream MCS 8 and 9 work at 80 MHz, or #233 makes a fallback rate the default. The switch then goes. |
+| `bcm43602_tx_rate_chain` | core rev 49 | #233 | under test | A run of #233 compares the three values. The best one becomes fixed, and the switch goes. |
 | `bcm43602_rx_stats` | core rev 49 for each log line, each chip for the TX A-MSDU counters | #22 | diagnostic | The counters move to debugfs, for core rev 49 only. |
 | `bcm43602_rx_lazy_reg_value` | core rev 49 with DMA | #22 | test arm, no effect shown | A pull request removes it. #22 keeps the results of jobs 13251 and 13316. |
 | `bcm43602_dma0_irq_mask_stock` | core rev 49 | #22 | test arm, no effect shown | A pull request removes it. #22 keeps the result of job 13316. |
@@ -56,7 +62,7 @@ Numbers with `#` are issues of this fork.
 | `bcm43602_agc_sprom` | chip 0xaa52 on 5 GHz | #82 | under test | A comparison with the macOS captures of #221 at 5 GHz selects the SROM words or the present words. |
 | `bcm43602_afe728` | chip 0xaa52 | #82 | equal to macOS, effect not known | A run at 80 MHz shows no harm against the old value. The default already has the macOS value. |
 | `bcm43602_tpc80_macos` | core rev 49 at 80 MHz | #142, #233 | under test | The repeat of the four arms of #229 has a result without stalls. #218 no longer needs the arm. |
-| `bcm43602_lut80` | as `bcm43602_est_pwr_r12` and only with it on, at 80 MHz | #229, #233 | under test | #233 decides H23 from two-stream MCS 8 and the signal. A fix is limited to chip 0xaa52. |
+| `bcm43602_lut80` | as `bcm43602_est_pwr_r12` and only with it on, at 80 MHz | #229, #233 | under test | H23 is refuted for the signal (job 16810). #233 decides it for two-stream MCS 8, with 200 attempts in each start. A fix is limited to chip 0xaa52. |
 | `bcm43602_r08ec_macos` | chip 0xaa52, PHY rev 18 | #148 | under test | #148 has the grid on channels 149 to 161. #218 no longer needs the arm. |
 | `bcm43602_r33_macos` | chip 0xaa52, PHY rev 18 | #144 | under test | #144 has the grid on channels 149 to 161. #218 no longer needs the arm. |
 | `bcm43602_clip_macos` | chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz | #145 | under test | #145 has the grid on channels 149 to 161. #218 no longer needs the arm. |

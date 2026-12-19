@@ -1910,6 +1910,7 @@ epoch:
  */
 struct b43_dma_ampdu_sta {
 	struct b43_sta *bsta;
+	struct ieee80211_sta *sta;
 	struct ieee80211_vif *vif;
 	u8 ra[ETH_ALEN];
 	u8 tid;
@@ -1937,6 +1938,7 @@ static void b43_dma_ampdu_sta(struct b43_dma_ampdu_sta *a,
 	a->vif = info->control.vif;
 	memcpy(a->ra, hdr->addr1, ETH_ALEN);
 	a->bsta = (struct b43_sta *)sta->drv_priv;
+	a->sta = sta;
 }
 
 /*
@@ -2584,6 +2586,123 @@ static void dma_txstatus49_single(struct b43_wldev *dev,
 			   w[6], w[7]);
 }
 
+/*
+ * #233: the rate and the attempts of a frame sent alone, before rate control
+ * changes them. At most 60 lines a second. No address is printed.
+ */
+static void dma_txstatus49_single_log(struct b43_wldev *dev,
+				      const struct b43_txstatus *status,
+				      struct sk_buff *skb)
+{
+	const struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+	const struct ieee80211_tx_rate *r = &info->status.rates[0];
+	struct b43_rxdiag49 *d = &dev->rxdiag49;
+
+	if (!d->tx_single_log_count ||
+	    time_after(jiffies, d->tx_single_log_start_jiffies + HZ)) {
+		d->tx_single_log_start_jiffies = jiffies;
+		d->tx_single_log_count = 0;
+	}
+	if (d->tx_single_log_count++ >= 60)
+		return;
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#233) single acked=%u mpdus=%u tries=%u rate0_idx=%d rate0_flags=0x%x len=%u supp=%u phy_stat=0x%x w=%08x %08x %08x %08x\n",
+		   status->acked, status->mpdus, status->frame_count, r->idx,
+		   r->flags, skb->len, status->supp_reason, status->phy_stat,
+		   status->raw[0], status->raw[1], status->raw[2],
+		   status->raw[3]);
+}
+
+/*
+ * #233: what happens to two-stream MCS 8 and 9 ("high"), with the fallback
+ * block. One line for each high status, at most 8 in 100 ms, and one line with
+ * the sums of all statuses for each 100 ms with a status. The counts are the
+ * chip's, MPDUs. No address is printed.
+ */
+static void dma_txstatus49_high_log(struct b43_wldev *dev,
+				    const struct b43_txstatus *status,
+				    const struct ieee80211_tx_info *info)
+{
+	const struct ieee80211_tx_rate *r = info->status.rates;
+	struct b43_rxdiag49 *d = &dev->rxdiag49;
+	u64 now_us = ktime_to_us(ktime_get());
+	unsigned int tries = status->raw[2] & 0xff;
+	unsigned int acked = (status->raw[2] >> 8) & 0xff;
+	unsigned int fb_tries = (status->raw[2] >> 16) & 0xff;
+	unsigned int fb_acked = status->raw[2] >> 24;
+	unsigned int more[2] = {};	/* blocks 3 and 4 */
+	unsigned int i;
+	bool fallback = r[0].idx >= 0 && r[1].idx >= 0;
+
+	if (now_us - d->tx_high_start_us >= 100000) {
+		if (d->tx_high_start_us)
+			wiphy_info(dev->wl->hw->wiphy,
+				   "BCM43602 (#233) window t_us=%llu tries=%u acked=%u high_tries=%u high_acked=%u fallback_tries=%u fallback_acked=%u\n",
+				   d->tx_high_start_us, d->tx_win_tries_count,
+				   d->tx_win_acked_count, d->tx_high_tries_count,
+				   d->tx_high_acked_count,
+				   d->tx_high_fallback_tries_count,
+				   d->tx_high_fallback_acked_count);
+		d->tx_high_start_us = now_us;
+		d->tx_high_line_count = 0;
+		d->tx_win_tries_count = 0;
+		d->tx_win_acked_count = 0;
+		d->tx_high_tries_count = 0;
+		d->tx_high_acked_count = 0;
+		d->tx_high_fallback_tries_count = 0;
+		d->tx_high_fallback_acked_count = 0;
+	}
+	/* With one block these bits are not attempts (b43_txstatus_read_ac()). */
+	if (!fallback)
+		fb_tries = fb_acked = 0;
+	for (i = 2; fallback && i < B43_TXH_AC_RATES && r[i].idx >= 0; i++) {
+		u16 w = status->raw[3] >> (16 * (i - 2));
+
+		more[i - 2] = w & 0xff;
+		fb_tries += w & 0xff;
+		fb_acked += w >> 8;
+	}
+	d->tx_win_tries_count += tries + fb_tries;
+	d->tx_win_acked_count += acked + fb_acked;
+	if (r[0].idx < 0 || !(r[0].flags & IEEE80211_TX_RC_VHT_MCS) ||
+	    ieee80211_rate_get_vht_nss(&r[0]) < 2 ||
+	    ieee80211_rate_get_vht_mcs(&r[0]) < 8)
+		return;
+	d->tx_high_tries_count += tries;
+	d->tx_high_acked_count += acked;
+	d->tx_high_fallback_tries_count += fb_tries;
+	d->tx_high_fallback_acked_count += fb_acked;
+	if (d->tx_high_line_count++ >= 8)
+		return;
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#233) high t_us=%llu mcs=%u fallback_mcs=%d mpdus=%u ack=%u tries=%u acked=%u fallback_tries=%u fallback_acked=%u block3_tries=%u block4_tries=%u probe=%d\n",
+		   now_us, ieee80211_rate_get_vht_mcs(&r[0]),
+		   fallback ? ieee80211_rate_get_vht_mcs(&r[1]) : -1,
+		   status->mpdus, status->acked, tries, acked, fb_tries, fb_acked,
+		   more[0], more[1],
+		   !!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE));
+}
+
+/*
+ * #283: the last MPDU of an A-MPDU carries its figures for rate control. When
+ * it is sent again there is no TX status for mac80211, so they go alone, from
+ * @info, a copy from before the frame was queued again. Called under
+ * rcu_read_lock(), with @status->mpdus_lost up to date.
+ */
+static void dma_txstatus49_resend_report(struct b43_wldev *dev,
+					 const struct b43_dma_ampdu_sta *a,
+					 const struct ieee80211_tx_info *info,
+					 const struct b43_txstatus *status)
+{
+	struct ieee80211_tx_info report = *info;
+
+	if (!a->sta || status->mpdu_index + 1 != status->mpdus)
+		return;
+	b43_fill_txstatus_report(dev, &report, status);
+	ieee80211_tx_rate_update(dev->wl->hw, a->sta, &report);
+	dev->rxdiag49.tx_resend_report_count++;
+}
+
 /* One frame's status. Returns its ring, NULL when it could not be matched. */
 static struct b43_dmaring *
 dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
@@ -2598,7 +2717,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 	struct b43_ampdu_bar *bar;
 	u16 seq = 0;
 	int slot, firstused;
-	bool frame_succeed;
+	bool frame_succeed, mpdu_report, resend_report;
+	struct ieee80211_tx_info resent;
 	int skip;
 	static u8 err_out1;
 
@@ -2696,6 +2816,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 			}
 
 			info = IEEE80211_SKB_CB(meta->skb);
+			if (dev->dev->core_rev == 49 && !skip && !status->mpdu_index)
+				dma_txstatus49_high_log(dev, status, info);
 
 			/*
 			 * Call back to inform the ieee80211 subsystem about
@@ -2706,6 +2828,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 			 * an A-MPDU is acknowledged by its block ack bit.
 			 */
 			bar = NULL;
+			mpdu_report = false;
 			if (info->flags & IEEE80211_TX_CTL_AMPDU) {
 				b43_dma_ampdu_sta(a, info, meta->skb);
 				if (a->bsta)
@@ -2721,7 +2844,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 				if (dev->dev->core_rev == 49)	/* #16 */
 					dev->rxdiag49.tx_status_skip_frame_count++;
 			} else if (info->flags & IEEE80211_TX_CTL_AMPDU) {
-				bool single_ack = false;
+				bool single_ack = false, single;
 
 				if (b43_bcm43602_ampdu_mpdu_count(dev)) {	/* #16 */
 					dma_txstatus49_single(dev, status);
@@ -2738,8 +2861,22 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 					else
 						dev->rxdiag49.tx_ampdu_mpdu_nacked_count++;
 				}
-				if (b43_txstatus_ampdu_single(status,
-							      single_ack)) {
+				single = b43_txstatus_ampdu_single(status,
+								   single_ack);
+				mpdu_report = single && status->frame_count &&
+					      dev->bcm43602_tx_mpdu_report;
+				/* #283: before a resend, which keeps the frame. */
+				resend_report = !single && !mpdu.acked &&
+						dev->bcm43602_tx_resend_report;
+				if (resend_report) {
+					mpdu.mpdus_lost = ++status->mpdus_lost;
+					resent = *info;
+				}
+				if (single && dev->dev->core_rev == 49)
+					dma_txstatus49_single_log(dev, status,
+								  meta->skb);
+				if (single && (mpdu.acked ||
+					       !dev->bcm43602_tx_ampdu_single_resend)) {
 					/*
 					 * #16: a status of one MPDU or none
 					 * has no block ack to judge. Its ACK
@@ -2753,13 +2890,30 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 				} else if (!mpdu.acked && (!bar ||
 					   bar->npend < B43_AMPDU_RESEND_MAX) &&
 					   b43_dma_ampdu_resend(dev, meta->skb)) {
+					if (single)	/* #233 */
+						dev->rxdiag49.tx_ampdu_single_resend_count++;
+					if (resend_report)
+						dma_txstatus49_resend_report(dev, a,
+									     &resent, &mpdu);
 					if (bar)
 						b43_ampdu_bar_pend_add(bar, seq);
 					meta->skb = B43_DMA_PTR_POISON;
 					goto slot_done;
+				} else if (single) {
+					/*
+					 * #233: lost for good. Rate control gets it
+					 * as a single frame, and the BAR releases the
+					 * frames behind it at the recipient.
+					 */
+					dev->rxdiag49.tx_ampdu_single_lost_count++;
+					if (bar)
+						b43_ampdu_bar_lost(bar, seq);
+					info->flags &= ~IEEE80211_TX_CTL_AMPDU;
+					txstat = status;
 				} else {
 					if (!mpdu.acked) {
-						mpdu.mpdus_lost = ++status->mpdus_lost;
+						if (!resend_report)
+							mpdu.mpdus_lost = ++status->mpdus_lost;
 						if (bar)
 							b43_ampdu_bar_lost(bar, seq);
 					}
@@ -2773,6 +2927,11 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 
 			frame_succeed = b43_fill_txstatus_report(dev, info,
 								 txstat);
+			if (mpdu_report) {	/* #233 */
+				b43_txstatus_mpdu_report(info, status,
+					b43_bcm43602_ampdu_mpdu_count(dev));
+				dev->rxdiag49.tx_mpdu_report_count++;
+			}
 #ifdef CONFIG_B43_NEXT_DEBUG
 			if (frame_succeed)
 				ring->nr_succeed_tx_packets++;

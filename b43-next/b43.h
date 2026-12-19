@@ -1051,6 +1051,24 @@ struct b43_rxdiag49 {
 	unsigned long tx_ampdu_single_noack_nopkg2_count;
 	unsigned long tx_ampdu_single_mpdus0_count;
 	unsigned long tx_ampdu_single_mpdus1_count;
+	/* #233: of them, the ones queued again and the ones lost with a BAR */
+	unsigned long tx_ampdu_single_resend_count;
+	unsigned long tx_ampdu_single_lost_count;
+	/* #233: statuses reported to rate control with their MPDU counts */
+	unsigned long tx_mpdu_report_count;
+	unsigned long tx_resend_report_count;	/* #283 */
+	/* #233: limit of the per-status log, lines in this second */
+	unsigned long tx_single_log_start_jiffies;
+	unsigned int tx_single_log_count;
+	/* #233: sums of this 100 ms window, "high" is two-stream MCS 8 and 9 */
+	u64 tx_high_start_us;
+	unsigned int tx_high_line_count;
+	u32 tx_win_tries_count;
+	u32 tx_win_acked_count;
+	u32 tx_high_tries_count;
+	u32 tx_high_acked_count;
+	u32 tx_high_fallback_tries_count;
+	u32 tx_high_fallback_acked_count;
 	/* The last frame b43_rx() saw: length and status words, no address */
 	u16 last_len;
 	u16 last_phystat0;
@@ -1378,6 +1396,29 @@ struct b43_wldev {
 	 * frame is judged as a single frame (b43_txstatus_ampdu_single()).
 	 */
 	bool bcm43602_tx_ampdu_single_ack;
+	/*
+	 * BCM43602 (#233): the module parameter of the same name, taken at the
+	 * interface start: such a frame with no ACK is sent once more, and a
+	 * BAR follows a second miss.
+	 */
+	bool bcm43602_tx_ampdu_single_resend;
+	/*
+	 * BCM43602 (#233): the module parameter of the same name, taken at the
+	 * interface start: rate control gets the MPDU counts of such a status
+	 * (b43_txstatus_mpdu_report()).
+	 */
+	bool bcm43602_tx_mpdu_report;
+	/* #283: rate control counts an MPDU sent again as not acknowledged. */
+	bool bcm43602_tx_resend_report;
+	/* #284: calls that stopped and woke each mac80211 queue. */
+	unsigned long queue_stop_count[B43_QOS_QUEUE_NUM];
+	unsigned long queue_wake_count[B43_QOS_QUEUE_NUM];
+	/* #233: highest VHT MCS on two streams or more, 9 for no limit. */
+	u8 bcm43602_tx_2ss_mcs_max;
+	/* #233: VHT MCS of the second rate block of MCS 8 and 9, -1 for none. */
+	s8 bcm43602_tx_high_fallback_mcs;
+	/* #233: rates of mac80211 in a VHT frame: 0 first, 1 all, 2 first and last. */
+	u8 bcm43602_tx_rate_chain;
 	bool dirmap_read;
 };
 
@@ -1720,6 +1761,7 @@ static inline bool b43_using_pio_transfers(struct b43_wldev *dev)
 
 static inline void b43_wake_queue(struct b43_wldev *dev, int queue_prio)
 {
+	dev->queue_wake_count[queue_prio]++;
 	if (dev->qos_enabled)
 		ieee80211_wake_queue(dev->wl->hw, queue_prio);
 	else
@@ -1728,6 +1770,7 @@ static inline void b43_wake_queue(struct b43_wldev *dev, int queue_prio)
 
 static inline void b43_stop_queue(struct b43_wldev *dev, int queue_prio)
 {
+	dev->queue_stop_count[queue_prio]++;
 	if (dev->qos_enabled)
 		ieee80211_stop_queue(dev->wl->hw, queue_prio);
 	else

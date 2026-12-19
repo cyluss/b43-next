@@ -100,6 +100,27 @@ CHANGES = {
         "(false && !r->bw && r->nss <= 2 && r->rate == 9)",
         frozenset({"txhdr"}),
     ),
+    "mcs_limit_on_other_chips": WrongChange(
+        "wrong rate",
+        XMIT,
+        "if (dev->dev->core_rev == 49 && r->nss >= 2)",
+        "if (r->nss >= 2)",
+        frozenset({"txhdr"}),
+    ),
+    "mcs_limit_on_one_stream": WrongChange(
+        "wrong rate",
+        XMIT,
+        "if (dev->dev->core_rev == 49 && r->nss >= 2)",
+        "if (dev->dev->core_rev == 49)",
+        frozenset({"txhdr"}),
+    ),
+    "fallback_for_one_stream": WrongChange(
+        "wrong rate",
+        XMIT,
+        "t[0].enc == B43_TX_VHT && t[0].nss >= 2 && t[0].rate >= 8)",
+        "t[0].enc == B43_TX_VHT && t[0].rate >= 8)",
+        frozenset({"txhdr"}),
+    ),
     "status_fallback_rate_count": WrongChange(
         "wrong rate in the status",
         XMIT,
@@ -112,14 +133,14 @@ CHANGES = {
         XMIT,
         "rates[0].count = DIV_ROUND_UP(status->frame_count, mpdus);",
         "rates[0].count = 1;",
-        failed=frozenset({"txhdr"}),
+        failed=frozenset({"txhdr", "unit"}),
     ),
     "status_all_mpdus_acked": WrongChange(
         "wrong rate in the status",
         XMIT,
         "mpdus - status->mpdus_lost : status->acked;",
         "mpdus : status->acked;",
-        failed=frozenset({"txhdr"}),
+        failed=frozenset({"txhdr", "unit"}),
     ),
     "status_word_wrong_bits": WrongChange(
         "wrong rate in the status",
@@ -133,7 +154,7 @@ CHANGES = {
         XMIT,
         "(sn - status->ba_ssn) & IEEE80211_MAX_SN;",
         "(sn - status->ba_ssn + 1) & IEEE80211_MAX_SN;",
-        frozenset({"txhdr"}),
+        frozenset({"txhdr", "unit"}),
     ),
     "resend_lost": WrongChange(
         "lost resend",
