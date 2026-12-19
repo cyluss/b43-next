@@ -145,8 +145,16 @@ build/mac_suspend_test: mac_suspend_test.c build/mac_suspend.inc $(B43)/b43.h
 	awk '/^#define B43_(MACCTL_ENABLED|IRQ_MAC_SUSPENDED|MMIO_MACCTL|MMIO_GEN_IRQ_REASON)[[:space:]]/' $(B43)/b43.h > build/mac_regs.h
 	$(CC) -Wall -Werror -Ibuild -include build/mac_regs.h $< -o $@
 
-check: $(BIN) build/mac_suspend_test
+build/core_reset.inc: $(B43)/main.c | build
+	echo '#ifdef CONFIG_B43_NEXT_BCMA' > $@
+	sed -n '/^static int b43_bcma_wireless_core_reset(/,/^#define B43_TXST_AC_INTERMEDIATE/{ /^#define B43_TXST_AC_INTERMEDIATE/!p; }' $< >> $@
+
+build/core_reset_test: core_reset_test.c build/core_reset.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/core_reset_test
 	./build/mac_suspend_test
+	./build/core_reset_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) capdiff d6220 > /dev/null
