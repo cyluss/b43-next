@@ -3,6 +3,7 @@
 This page is for owners of a MacBook Pro 2015 with the BCM43602 chip.
 It shows which features of this fork work on that chip.
 For install and test steps, read [testing.md](testing.md).
+For the module parameters, read [module-parameters.md](module-parameters.md).
 
 ## How to read the table
 
