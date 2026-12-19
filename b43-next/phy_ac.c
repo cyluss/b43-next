@@ -151,6 +151,35 @@ static bool b43_phy_ac_tpc80_dev_on(struct b43_wldev *dev)
 }
 
 /*
+ * Test arm of #229 (SROM revision 12, 80 MHz only). Off by default.
+ *
+ * bcm43602_lut80=1 builds the est_pwr tables at 80 MHz from the 80 MHz
+ * coefficients of the SROM (pa5ga_r12_bw80). Off, they come from the 20 MHz
+ * group, and are then equal to the macOS tables at 20 MHz.
+ */
+static bool modparam_bcm43602_lut80;
+module_param_named(bcm43602_lut80, modparam_bcm43602_lut80, bool, 0444);
+MODULE_PARM_DESC(bcm43602_lut80, "BCM43602 (#229) test arm: at 80 MHz, build the est_pwr tables from the 80 MHz SROM coefficients (default 0 = 20 MHz coefficients)");
+
+/*
+ * The pa5ga_r12_bw80 block, counted from 1, or 0 for the 20 MHz group. @freq
+ * is the primary or the centre of the channel: both are inside the block. The
+ * macOS captures show the block for 36-48 and for 149-161 only.
+ */
+static unsigned int b43_phy_ac_est_pwr_bw80_block(bool on,
+						  enum nl80211_chan_width width,
+						  u16 freq)
+{
+	if (!on || width != NL80211_CHAN_WIDTH_80)
+		return 0;
+	if (freq >= 5180 && freq <= 5240)
+		return 1;
+	if (freq >= 5745 && freq <= 5805)
+		return 2;
+	return 0;
+}
+
+/*
  * Test arm of #148 (chip 0xaa52, PHY rev 18). Off by default.
  *
  * bcm43602_r08ec_macos = N with bit 3 set adds the two radio 0x08ec
@@ -3848,13 +3877,12 @@ static bool b43_phy_ac_est_pwr_lut(struct b43_wldev *dev, unsigned int core,
 
 	if (sprom->revision >= 12 && modparam_bcm43602_est_pwr_r12 && !g &&
 	    sprom->subband5gver == 5 && freq) {
-		/*
-		 * The 80 MHz block when the channel code asked for it
-		 * (est_pwr_bw80, which this driver does not set yet), else the
-		 * 20 MHz group of the slot.
-		 */
-		const u16 *w = sprom->est_pwr_bw80 ?
-			pw->pa5ga_r12_bw80[sprom->est_pwr_bw80 - 1] :
+		/* The 80 MHz block (#229), else the 20 MHz group of the slot. */
+		unsigned int bw80 =
+			b43_phy_ac_est_pwr_bw80_block(modparam_bcm43602_lut80,
+						      dev->phy.ac->cal_width,
+						      freq);
+		const u16 *w = bw80 ? pw->pa5ga_r12_bw80[bw80 - 1] :
 			&pw->pa5ga_r12[(b43_phy_ac_r12_slot(freq) - 1) * 4];
 
 		if (w[0]) {

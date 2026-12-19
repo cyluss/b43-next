@@ -126,6 +126,49 @@ static void b43_phy_ac_prb_rsp_plcp(struct b43_wldev *dev, u16 len)
 }
 
 /*
+ * Self-test of the #229 arm (bcm43602_lut80): which SROM block the est_pwr
+ * tables take. Returns the count of failures.
+ */
+static int b43_phy_ac_lut80_selftest(void)
+{
+	static const struct {
+		bool on;
+		enum nl80211_chan_width width;
+		u16 freq;
+		unsigned int block;
+	} c[] = {
+		{ false, NL80211_CHAN_WIDTH_80, 5180, 0 },
+		{ true, NL80211_CHAN_WIDTH_20, 5180, 0 },
+		{ true, NL80211_CHAN_WIDTH_40, 5190, 0 },
+		{ true, NL80211_CHAN_WIDTH_80, 5180, 1 },
+		{ true, NL80211_CHAN_WIDTH_80, 5210, 1 },
+		{ true, NL80211_CHAN_WIDTH_80, 5240, 1 },
+		{ true, NL80211_CHAN_WIDTH_80, 5260, 0 },
+		{ true, NL80211_CHAN_WIDTH_80, 5530, 0 },
+		{ true, NL80211_CHAN_WIDTH_80, 5720, 0 },
+		{ true, NL80211_CHAN_WIDTH_80, 5745, 2 },
+		{ true, NL80211_CHAN_WIDTH_80, 5775, 2 },
+		{ true, NL80211_CHAN_WIDTH_80, 5805, 2 },
+		{ true, NL80211_CHAN_WIDTH_80, 2437, 0 },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(c); i++) {
+		if (b43_phy_ac_est_pwr_bw80_block(c[i].on, c[i].width,
+						  c[i].freq) != c[i].block) {
+			fprintf(stderr, "capdiff: lut80 case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	if (!getenv("AC_LUT80") && modparam_bcm43602_lut80) {
+		fprintf(stderr, "capdiff: lut80 default not off FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
  * Self-test of the #142 arm (bcm43602_tpc80_macos). The parameter here is a
  * made-up test pattern, not a captured value. Off, or not core rev 49, or
  * not 80 MHz: the fields keep the driver's values. On: 0x0071 bits 7:0 and
@@ -461,7 +504,7 @@ static unsigned int b43_test_env_words(const char *name, ushort *words,
  * before
  * main(), as the module load line does. run_trace_match.py --ana-reset,
  * --reg-reset, --r176, --chan-setup, --radio-3c, --radio-65d, --reset-init
- * and --phy0020 give them.
+ * and --phy0020 give them. AC_LUT80=1 (--lut80) turns the #229 arm on.
  * Unset: the arm stays off.
  */
 __attribute__((constructor)) static void b43_test_array_params_env(void)
@@ -476,6 +519,8 @@ __attribute__((constructor)) static void b43_test_array_params_env(void)
 		modparam_bcm43602_reset_init_macos = word;
 	if (b43_test_env_words("AC_PHY0020_MACOS", &word, 1))
 		modparam_bcm43602_phy0020_macos = word;
+	if (b43_test_env_words("AC_LUT80", &word, 1))
+		modparam_bcm43602_lut80 = word;
 	modparam_bcm43602_ana_reset_macos_count =
 		b43_test_env_words("AC_ANA_RESET_MACOS",
 				   modparam_bcm43602_ana_reset_macos,
@@ -879,6 +924,7 @@ int b43_phy_ac_capdiff_selftest(void)
 		}
 	}
 	fails += b43_phy_ac_tpc80_selftest();
+	fails += b43_phy_ac_lut80_selftest();
 	fails += b43_phy_ac_r08ec_selftest();
 	fails += b43_phy_ac_r33_selftest();
 	fails += b43_phy_ac_clip_selftest();
