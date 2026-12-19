@@ -132,3 +132,13 @@ A row "hardware" needs the test AP. Its replay is not in the test gate.
 | #215 | Uses the 802.11 core while it stays in reset | PR #216 | no hardware | `test/unit/core_reset_test.c`. Do not replay it on the device, it can stop the computer. |
 | #217 | All macOS switches together break the radio for the next driver | PR #219, the run stops, the cause is open | no hardware | `test/phy_ac/test_run_grid_exit.py`. It tests the stop. Do not replay the fault on the device. |
 | #229 | Fills the 80 MHz power tables from 20 MHz coefficients | PR #232, a switch, default off | no hardware | `test/unit/phy_ac_test.c`, self-test `lut80`. With the default the fault stays. |
+
+## 12. Wrong driver changes
+
+A test that never failed gives no proof. `test/phy_ac/confirm_dut_wrong_change.py` puts small faults into a copy of the driver, one at a time.
+It shows which test step fails. Nothing is loaded on a device.
+
+- Run it on the build host after a change of `test/unit` or `test/txhdr`. It is not in the test gate.
+- A change that no step sees has the issue of its gap in the list.
+- The pull request that closes a gap moves its changes from `gap_issue` to `failed`.
+- Trace "differs" with no failed step means that only a comparison with a capture can see the fault.
