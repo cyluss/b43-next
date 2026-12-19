@@ -30,6 +30,7 @@ Reason: a write that the chip does not keep gives a false result.
 
 A commit is "not build-checked" until a module build passes.
 `test/txhdr` and `test/unit` do not compile `main.c`, `dma.c` and `ampdu.c`.
+The length tests of section 12 compile some functions of `main.c` and `dma.c`, not the files.
 For a commit that changes these files, the first hardware run is its build check.
 Do not build modules on a host while a hardware job runs on that host.
 
@@ -132,3 +133,18 @@ A row "hardware" needs the test AP. Its replay is not in the test gate.
 | #215 | Uses the 802.11 core while it stays in reset | PR #216 | no hardware | `test/unit/core_reset_test.c`. Do not replay it on the device, it can stop the computer. |
 | #217 | All macOS switches together break the radio for the next driver | PR #219, the run stops, the cause is open | no hardware | `test/phy_ac/test_run_grid_exit.py`. It tests the stop. Do not replay the fault on the device. |
 | #229 | Fills the 80 MHz power tables from 20 MHz coefficients | PR #232, a switch, default off | no hardware | `test/unit/phy_ac_test.c`, self-test `lut80`. With the default the fault stays. |
+
+## 12. Lengths and indexes from the chip
+
+`make -C test/unit check-lengths` tests each check of a length, an offset or an index that the driver reads from the chip.
+It needs no hardware and no kernel headers. The address sanitizer is on.
+
+- `test/unit/dma_length_test.c`: the frame length in a receive header, the ring index, the frame ID and the MPDU count of a TX status.
+- `test/unit/rx_length_test.c`: the frame, the pieces of an A-MSDU, the key index, the rate index and the block ack bitmap.
+- `test/unit/fw_length_test.c`: the header and the initial values of a firmware file.
+
+A test whose name starts with `present_` records a fault that is still in the driver.
+The pull request that fixes the fault changes the test.
+
+`test/phy_ac/test_chip_length_checks.py` takes out each check and shows that the named test then fails.
+A pull request that adds a check adds its test and its row there.
