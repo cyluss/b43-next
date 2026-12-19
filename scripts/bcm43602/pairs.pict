@@ -1,0 +1,22 @@
+# Settings for the pair runs of the BCM43602. The format is that of PICT.
+# new_dut_pair_runs.py reads the same file, so PICT itself is not necessary.
+
+band:       2g, 5g
+channel:    6, 36, 149
+width:      20, 40, 80
+mcs_max:    9, 7
+power_save: off, on
+
+# The test access point has no 40 MHz on 2.4 GHz.
+IF [band] = "2g" THEN [channel] = "6";
+IF [band] = "5g" THEN [channel] <> "6";
+IF [band] = "2g" THEN [width] = "20";
+
+# The default settings: first, in the middle and last.
+#@default 5g 36 80 9 off
+
+# Held out: for a final check only. No tuning run and no capture uses them.
+# Channel 44 at 80 MHz has the same centre as channel 36, so it is a weak check.
+#@holdout 5g 44 20 9 off
+#@holdout 5g 44 40 9 off
+#@holdout 5g 44 80 9 off
