@@ -34,6 +34,11 @@ void b43_rfkill_poll(struct ieee80211_hw *hw)
 		if (b43_bus_powerup(dev, 0))
 			return;
 		b43_device_enable(dev, 0);
+		if (!b43_device_is_enabled(dev)) {
+			/* #215: still in reset, so do not read it. */
+			b43_bus_may_powerdown(dev);
+			return;
+		}
 		brought_up = true;
 	}
 

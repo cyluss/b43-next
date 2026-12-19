@@ -2033,7 +2033,7 @@ static void b43_bcma_phy_reset(struct b43_wldev *dev)
 	b43_phy_take_out_of_reset(dev);
 }
 
-static void b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
+static int b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 {
 	u32 req = B43_BCMA_CLKCTLST_80211_PLL_REQ |
 		  B43_BCMA_CLKCTLST_PHY_PLL_REQ;
@@ -2045,6 +2045,14 @@ static void b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 	if (gmode)
 		flags |= B43_BCMA_IOCTL_GMODE;
 	b43_device_enable(dev, flags);
+	/*
+	 * #215: bcma only logs a reset that timed out. A read of a core that
+	 * is still in reset can stall the PCIe host, so do not touch it.
+	 */
+	if (!b43_device_is_enabled(dev)) {
+		b43err(dev->wl, "The wireless core did not come out of reset\n");
+		return -EIO;
+	}
 
 	/*
 	 * wl on the BCM43142 turns the MAC's side of the PHY clock on at every
@@ -2091,6 +2099,7 @@ static void b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 	else if (!b43_is_ac_core(dev) ||
 		 (bcmn_read32(dev->dev->bdev, BCMN_CLKCTLST) & status) != status)
 		bcmn_core_pll_ctl(dev->dev->bdev, req, status, true);
+	return 0;
 }
 #endif
 
@@ -2112,14 +2121,16 @@ static void b43_ssb_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 }
 #endif
 
-void b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
+/* On an error the core is not usable: the caller must not access it. */
+int b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 {
 	u32 macctl;
+	int err = 0;
 
 	switch (dev->dev->bus_type) {
 #ifdef CONFIG_B43_NEXT_BCMA
 	case B43_BUS_BCMA:
-		b43_bcma_wireless_core_reset(dev, gmode);
+		err = b43_bcma_wireless_core_reset(dev, gmode);
 		break;
 #endif
 #ifdef CONFIG_B43_NEXT_SSB
@@ -2128,6 +2139,8 @@ void b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 		break;
 #endif
 	}
+	if (err)
+		return err;
 
 	/* Turn Analog ON, but only if we already know the PHY-type.
 	 * This protects against very early setup where we don't know the
@@ -2149,6 +2162,7 @@ void b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 	if (b43_is_ac_core(dev))
 		macctl |= B43_MACCTL_AWAKE;
 	b43_macctl_write(dev, macctl);
+	return 0;
 }
 
 #define B43_TXST_AC_INTERMEDIATE	0x00000004
@@ -7742,8 +7756,11 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	err = b43_bus_powerup(dev, 0);
 	if (err)
 		goto out;
-	if (!b43_device_is_enabled(dev))
-		b43_wireless_core_reset(dev, phy->gmode);
+	if (!b43_device_is_enabled(dev)) {
+		err = b43_wireless_core_reset(dev, phy->gmode);
+		if (err)
+			goto err_busdown;
+	}
 
 	/* Reset all data structures. */
 	setup_struct_wldev_for_init(dev);
@@ -9277,7 +9294,9 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 	}
 
 	dev->phy.gmode = have_2ghz_phy;
-	b43_wireless_core_reset(dev, dev->phy.gmode);
+	err = b43_wireless_core_reset(dev, dev->phy.gmode);
+	if (err)
+		goto err_powerdown;
 
 	/* Get the PHY type. */
 	err = b43_phy_versioning(dev);
@@ -9308,7 +9327,9 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 		goto err_powerdown;
 
 	dev->phy.gmode = have_2ghz_phy;
-	b43_wireless_core_reset(dev, dev->phy.gmode);
+	err = b43_wireless_core_reset(dev, dev->phy.gmode);
+	if (err)
+		goto err_phy_free;
 
 	err = b43_validate_chipaccess(dev);
 	if (err)
