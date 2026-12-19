@@ -22,6 +22,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 PCI = pathlib.Path("/sys/bus/pci/devices/0000:03:00.0")
 BCM_REPO = pathlib.Path("/home/kang/repos/bcm43602-driver")
+STOCK_TOOL = BCM_REPO / "tools/measure_dut_stock_speed.py"
 FORK_MODULE = pathlib.Path("/sys/module/b43_next")
 INTERVAL_S = 0.2
 MAX_SAMPLES_COUNT = 15000
@@ -210,19 +211,30 @@ def run_logged(argv: list[str], *, path: pathlib.Path, limit_s: int, env: dict[s
             return 124
 
 
+def restore() -> int:
+    """Give the card back after a stopped run: first the fork, then brcmfmac. Safe to run more than once."""
+    fork = subprocess.run(["bash", str(HERE / "cleanup-step1.sh")], check=False).returncode
+    stock = subprocess.run(["python3", str(STOCK_TOOL), "--restore"], check=False).returncode
+    return fork or stock
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the three parts and print the summary. 0 when each part has its uploads."""
     p = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    p.add_argument("--grid", required=True, help="one arm of run-grid.sh")
+    p.add_argument("--grid", help="one arm of run-grid.sh")
+    p.add_argument("--restore", action="store_true", help="only give the card back (the cleanup of the job)")
     p.add_argument("--ap-host", default="root@z83-arch")
-    p.add_argument("--ap-addr", required=True)
-    p.add_argument("--sta-addr", required=True)
+    p.add_argument("--ap-addr")
+    p.add_argument("--sta-addr")
     args = p.parse_args(argv)
+    if args.restore:
+        return restore()
+    if not (args.grid and args.ap_addr and args.sta_addr):
+        p.error("--grid, --ap-addr and --sta-addr are required")
     out = pathlib.Path(os.environ.get("AJOB_OUT_DIR") or os.environ.get("AJOB_OUT") or "build-out").resolve()
     out.mkdir(parents=True, exist_ok=True)
-    tool = BCM_REPO / "tools/measure_dut_stock_speed.py"
     user = BCM_REPO.owner()
-    stock = ["python3", str(tool), "--ap-host", args.ap_host, "--ap-addr", args.ap_addr, "--sta-addr", args.sta_addr,
+    stock = ["python3", str(STOCK_TOOL), "--ap-host", args.ap_host, "--ap-addr", args.ap_addr, "--sta-addr", args.sta_addr,
              "--country", "KR", "--station-countries", "none", "--firmware-countries", "KR/8", "--seconds", "15",
              "--repeat-count", "3"]
     ap: list[dict] = []
@@ -243,11 +255,15 @@ def main(argv: list[str] | None = None) -> int:
                 codes["b43-next"] = run_logged(
                     ["bash", str(HERE / "run-grid.sh")], path=out / "b43-next.txt", limit_s=1200,
                     env={"GRID": args.grid, "AP_ADDR": args.ap_addr, "STA_ADDR": args.sta_addr, "AJOB_OUT": str(out)})
+                if codes["b43-next"] == 124:
+                    restore()
                 codes["brcmfmac 2"] = run_logged(stock, path=out / "brcmfmac-2.txt", limit_s=STOCK_LIMIT_S)
         finally:
             stop.set()
             for t in threads:
                 t.join(timeout=10)
+            if 124 in codes.values():
+                restore()
     lines, complete = report([summarize_upload(u, dut=dut) for u in find_uploads(ap)], marks=marks)
     lines = [f"exit codes: {codes}", f"samples: ap {len(ap)} dut {len(dut)}", *lines]
     (out / "streams.txt").write_text("\n".join(lines) + "\n")
