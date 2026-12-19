@@ -133,14 +133,14 @@ CHANGES = {
         XMIT,
         "rates[0].count = DIV_ROUND_UP(status->frame_count, mpdus);",
         "rates[0].count = 1;",
-        failed=frozenset({"txhdr"}),
+        failed=frozenset({"txhdr", "unit"}),
     ),
     "status_all_mpdus_acked": WrongChange(
         "wrong rate in the status",
         XMIT,
         "mpdus - status->mpdus_lost : status->acked;",
         "mpdus : status->acked;",
-        failed=frozenset({"txhdr"}),
+        failed=frozenset({"txhdr", "unit"}),
     ),
     "status_word_wrong_bits": WrongChange(
         "wrong rate in the status",
@@ -154,7 +154,7 @@ CHANGES = {
         XMIT,
         "(sn - status->ba_ssn) & IEEE80211_MAX_SN;",
         "(sn - status->ba_ssn + 1) & IEEE80211_MAX_SN;",
-        frozenset({"txhdr"}),
+        frozenset({"txhdr", "unit"}),
     ),
     "resend_lost": WrongChange(
         "lost resend",
