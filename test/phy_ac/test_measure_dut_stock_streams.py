@@ -1,0 +1,89 @@
+"""measure_dut_stock_streams.py (#285): sample parsing, upload search and the decision rules."""
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts/bcm43602/measure_dut_stock_streams.py"
+SPEC = importlib.util.spec_from_file_location("measure_dut_stock_streams", SCRIPT)
+M = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(M)
+
+RATE = "702.0 MBit/s VHT-MCS 8 80MHz VHT-NSS 2"
+
+
+def ap_samples(start: float, *, seconds: int, mbps: float, rate: str = RATE, base: int = 0) -> list[dict]:
+    return [{"t": start + i * 0.2, "bytes": base + int(i * 0.2 * mbps * 1e6 / 8), **M.parse_rate(rate)}
+            for i in range(seconds * 5)]
+
+
+def dut_samples(start: float, *, seconds: int, driver: str, rate: str) -> list[dict]:
+    return [{"t": start + i * 0.2, "driver": driver, **M.parse_rate(rate)} for i in range(seconds * 5)]
+
+
+def test_rate_with_and_without_streams() -> None:
+    assert M.parse_rate(RATE) == {"mbps": 702.0, "mcs": 8, "nss": 2, "width": 80}
+    assert M.parse_rate("702.0 MBit/s") == {"mbps": 702.0, "mcs": None, "nss": None, "width": None}
+
+
+def test_driver_names() -> None:
+    assert M.name_driver("brcmfmac", fork_loaded=False) == "brcmfmac"
+    assert M.name_driver("bcma-pci-bridge", fork_loaded=True) == "b43-next"
+    assert M.name_driver("bcma-pci-bridge", fork_loaded=False) == "reference"
+
+
+def test_ap_line_without_station_is_dropped() -> None:
+    assert M.parse_ap_line("bytes=- rate=-", t=1.0) is None
+    assert M.parse_ap_line(f"bytes=10 rate={RATE}", t=1.0)["bytes"] == 10
+
+
+def test_ap_program_prints_no_address(tmp_path: Path) -> None:
+    iw = tmp_path / "iw"
+    iw.write_text("#!/bin/bash\nif [ $# = 1 ]; then printf '\\tInterface ap0\\n\\t\\ttype AP\\n'; else\n"
+                  "printf 'Station 02:00:00:00:00:01 (on ap0)\\n\\trx bytes:\\t1234\\n\\ttx bytes:\\t9\\n"
+                  f"\\trx bitrate:\\t{RATE}\\n'; fi\n")
+    iw.chmod(0o755)
+    program = M.AP_PROGRAM.replace(str(M.MAX_SAMPLES_COUNT), "2")
+    out = subprocess.run(["bash", "-s"], input=program, check=True, capture_output=True, text=True,
+                         env={"PATH": f"{tmp_path}:/usr/bin:/bin"}).stdout
+    assert out == f"bytes=1234 rate={RATE}\n" * 2
+
+
+def test_uploads_are_found_and_downloads_are_not() -> None:
+    down = ap_samples(0, seconds=15, mbps=8)
+    up = ap_samples(20, seconds=15, mbps=500, base=down[-1]["bytes"])
+    found = M.find_uploads(down + up)
+    assert len(found) == 1
+    one = M.summarize_upload(found[0], dut=dut_samples(20, seconds=15, driver="brcmfmac", rate="702.0 MBit/s"))
+    assert one["driver"] == "brcmfmac"
+    assert abs(one["mean_mbps"] - 500) < 5
+    assert (one["ap_high_pct"], one["dut_high_pct"], one["width_ok_pct"]) == (100, 100, 100)
+
+
+def test_rows_of_the_table() -> None:
+    assert M.decide_row(80, ap_pct=70) == "works"
+    assert M.decide_row(80, ap_pct=5) == "tried but failing"
+    assert M.decide_row(20, ap_pct=5) == "avoided, unknown"
+    assert M.decide_row(80, ap_pct=30) == "no decision"
+    assert M.decide_row(None, ap_pct=30) == "not measured"
+
+
+def test_drift_rule() -> None:
+    assert M.decide_drift(500, second=470)[1]
+    assert not M.decide_drift(500, second=400)[1]
+    assert M.decide_drift(None, second=400) == (None, False)
+
+
+def test_report_splits_the_two_brcmfmac_runs() -> None:
+    def upload(t: float, *, driver: str, mbps: float) -> dict:
+        return {"t": t, "driver": driver, "samples_count": 70, "mean_mbps": mbps, "over_one_stream_pct": 0.0,
+                "ap_high_pct": 60.0, "width_ok_pct": 100.0, "dut_high_pct": 60.0}
+    ups = [upload(t, driver=d, mbps=m) for t, d, m in (
+        (1, "brcmfmac", 500), (2, "brcmfmac", 500), (11, "reference", 190), (12, "b43-next", 200),
+        (13, "b43-next", 200), (21, "brcmfmac", 400), (22, "brcmfmac", 400))]
+    lines, complete = M.report(ups, marks={"b43": 10})
+    assert complete
+    assert lines[-1] == "drift_pct=22.2 limit=15.0 b43_next_compared=no"
+    assert "part brcmfmac 1: uploads_count=2 mean_mbps=500.0 width_80_mhz=yes row=works" in lines
+    assert not M.report(ups[:2], marks={"b43": 10})[1]
