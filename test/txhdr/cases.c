@@ -1071,6 +1071,125 @@ static void rx_rates(void)
 	}
 }
 
+/*
+ * #273: what rate control gets from a TX status of the AC microcode, through
+ * b43_fill_txstatus_report(). @rates is the number of rate blocks of the frame.
+ */
+static unsigned int report_failed;
+
+static void report_expect(const char *what, bool ok)
+{
+	if (ok)
+		return;
+	report_failed++;
+	txhdr_text("rate report FAIL", what);
+}
+
+static bool report_fill(struct ieee80211_tx_info *info,
+			const struct b43_txstatus *st, unsigned int rates,
+			u32 flags)
+{
+	unsigned int i;
+
+	memset(info, 0, sizeof(*info));
+	info->flags = flags;
+	for (i = 0; i < IEEE80211_TX_MAX_RATES; i++) {
+		info->status.rates[i].idx = i < rates ? 7 - (int)i : -1;
+		info->status.rates[i].count = 2;
+		info->status.rates[i].flags = VHT | W80;
+	}
+	return b43_fill_txstatus_report(&dev, info, st);
+}
+
+static void rate_report_checks(void)
+{
+	struct ieee80211_tx_info info;
+	const struct ieee80211_tx_rate *r = info.status.rates;
+	struct b43_txstatus st;
+	bool ok;
+
+	setup(dev_find("ac49"));
+
+	/* One frame, acknowledged at the third attempt */
+	memset(&st, 0, sizeof(st));
+	st.mpdus = 1;
+	st.acked = 1;
+	st.frame_count = 3;
+	st.rate_tries[0] = 3;
+	ok = report_fill(&info, &st, 1, 0);
+	report_expect("one frame: success", ok);
+	report_expect("one frame: ACK flag", info.flags & IEEE80211_TX_STAT_ACK);
+	report_expect("one frame: not an A-MPDU",
+		      !(info.flags & IEEE80211_TX_STAT_AMPDU));
+	report_expect("one frame: 3 attempts", r[0].count == 3);
+	report_expect("one frame: no second rate", r[1].idx < 0);
+
+	/* The same frame, lost */
+	st.acked = 0;
+	ok = report_fill(&info, &st, 1, 0);
+	report_expect("lost frame: no success", !ok);
+	report_expect("lost frame: no ACK flag",
+		      !(info.flags & IEEE80211_TX_STAT_ACK));
+	report_expect("lost frame: 3 attempts", r[0].count == 3);
+
+	/* Three rates: each has the attempts of its own block */
+	st.acked = 1;
+	st.frame_count = 4;
+	st.rate_tries[0] = 4;
+	st.rate_tries[1] = 2;
+	st.rate_tries[2] = 1;
+	report_fill(&info, &st, 3, 0);
+	report_expect("fallback rates: 4, 2 and 1 attempts",
+		      r[0].count == 4 && r[1].count == 2 && r[2].count == 1);
+	report_expect("fallback rates: no fourth rate", r[3].idx < 0);
+
+	/* An A-MPDU of 8 sent two times, 3 of its MPDUs lost: the last MPDU
+	 * has the figures for rate control, the others have none. */
+	memset(&st, 0, sizeof(st));
+	st.mpdus = 8;
+	st.acked = 1;
+	st.frame_count = 16;
+	st.rate_tries[0] = 16;
+	st.mpdus_lost = 3;
+	st.mpdu_index = 6;
+	report_fill(&info, &st, 1, IEEE80211_TX_CTL_AMPDU);
+	report_expect("A-MPDU, not the last MPDU: no figures",
+		      !(info.flags & IEEE80211_TX_STAT_AMPDU));
+	st.mpdu_index = 7;
+	report_fill(&info, &st, 1, IEEE80211_TX_CTL_AMPDU);
+	report_expect("A-MPDU, last MPDU: figures",
+		      info.flags & IEEE80211_TX_STAT_AMPDU);
+	report_expect("A-MPDU: 8 MPDUs", info.status.ampdu_len == 8);
+	report_expect("A-MPDU: 5 acknowledged", info.status.ampdu_ack_len == 5);
+	report_expect("A-MPDU: 2 attempts", r[0].count == 2);
+
+	/*
+	 * Known fault (#233): a status that names one MPDU and has the counts of
+	 * a whole A-MPDU. The chip counted 16 attempts with 14 acknowledged.
+	 * Rate control gets 16 attempts and one success.
+	 */
+	memset(&st, 0, sizeof(st));
+	st.mpdus = 1;
+	st.acked = 1;
+	st.frame_count = 16;
+	st.rate_tries[0] = 16;
+	st.raw[2] = 14 << 8 | 16;
+	report_fill(&info, &st, 1, 0);
+	report_expect("known fault: 16 attempts of one frame",
+		      r[0].count == 16 &&
+		      !(info.flags & IEEE80211_TX_STAT_AMPDU));
+
+	/* Known fault (#233): count has 5 bits, so 96 lost attempts are 0. */
+	st.acked = 0;
+	st.frame_count = 96;
+	st.rate_tries[0] = 96;
+	st.raw[2] = 96;
+	report_fill(&info, &st, 1, 0);
+	report_expect("known fault: 96 lost attempts are 0", r[0].count == 0);
+
+	txhdr_value("rate report failed", report_failed);
+}
+
 void txhdr_run(void)
 {
 	unsigned int i;
@@ -1098,4 +1217,5 @@ void txhdr_run(void)
 	rxsig_checks();
 	vht_rate_limits();
 	rx_rates();
+	rate_report_checks();
 }

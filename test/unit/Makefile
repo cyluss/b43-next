@@ -152,9 +152,86 @@ build/core_reset.inc: $(B43)/main.c | build
 build/core_reset_test: core_reset_test.c build/core_reset.inc
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/core_reset_test
+build/pmu_resources.inc: ../../bcma-next/driver_chipcommon_pmu.c | build
+	sed -n '/^static void bcmn_pmu_resources_init(/,/^}/p' $< > $@
+
+build/pmu_log_test: pmu_log_test.c build/pmu_resources.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+# The lengths, offsets and indexes the driver reads from the chip (#263): the
+# driver's functions with its own record structures, under the address sanitizer.
+CUT = sed -n -e '/$(1)/,/$(2)/{ /$(2)/!p; }' $(3) >> $@
+FUNC = sed -n -e '/^[a-z].*\b$(1)(/,/^}/p' $(2) >> $@
+# An open parenthesis in an argument of CUT
+LP := (
+LENGTH_INC := build/chip_defs.inc build/chip_inline.inc
+
+build/chip_defs.inc: $(addprefix $(B43)/,xmit.h dma.h b43.h fw_layout.h) Makefile | build
+	: > $@
+	sed -n -e '/^#define B43_TXH_AC_RATES/p' $(B43)/xmit.h >> $@
+	$(call CUT,^struct b43_txstatus {,^u16 b43_ofdm_airtime,$(B43)/xmit.h)
+	sed -n -e '/^#define.*B43_DMA64_RXSTATDPTR/p' -e '/^struct b43_dmadesc64 {/,/^}/p' $(B43)/dma.h >> $@
+	$(call CUT,^#define B43_DMA0_RX_FW598_FO,^static inline u32 b43_dma_read,$(B43)/dma.h)
+	$(call CUT,^struct b43_fw_hdr {,^struct b43_fw_range,$(B43)/fw_layout.h)
+	$(call CUT,^#define B43_NR_GROUP_KEYS,^struct b43_dmaring;,$(B43)/b43.h)
+	$(call CUT,^#define B43_FW_TYPE_UCODE,^struct b43_pio_txqueue;,$(B43)/b43.h)
+	$(call CUT,^#define B43_AMPDU_RESEND_MAX,^struct b43_sta {,$(B43)/b43.h)
+	echo 'struct b43_sta { struct b43_ampdu_bar ampdu_bar[IEEE80211_NUM_TIDS]; };' >> $@
+	$(call CUT,^struct b43_key {,^#define B43_QOS_PARAMS,$(B43)/b43.h)
+	$(call CUT,^enum b43_rxdiag49_drop {,^\/\* #22: an RX interrupt.s ring run starts,$(B43)/b43.h)
+
+build/chip_inline.inc: $(B43)/b43.h $(B43)/xmit.h Makefile | build
+	: > $@
+	sed -n -e '/^b43_rxdiag49_drop_total(/,/^}/p' $(B43)/b43.h | sed '1s/^/static inline unsigned long /' >> $@
+	$(call FUNC,b43_rxdiag49_rx_frame,$(B43)/b43.h)
+	$(call FUNC,b43_rxdiag49_ring_used,$(B43)/b43.h)
+	$(call FUNC,b43_bcm43602_ampdu_mpdu_count,$(B43)/b43.h)
+	$(call FUNC,b43_rxdiag49_drop,$(B43)/b43.h)
+	$(call FUNC,b43_kidx_to_raw,$(B43)/xmit.h)
+
+build/dma_length.inc: $(B43)/dma.c Makefile | build
+	: > $@
+	$(call FUNC,op64_get_current_rxslot,$<)
+	$(call FUNC,next_slot,$<)
+	sed -n -e '/^static u8 \*b43_rx_slot_buf(/,/^}/p' $< >> $@
+	$(call CUT,^#define B43_RX_POISON_LEN,^#if IS_ENABLED,$<)
+	$(call CUT,^static bool dma_txid49$(LP),^\/\* Whether @buf goes into one,$<)
+	$(call CUT,^struct b43_dma_ampdu_sta {,^static bool b43_dma_ampdu_resend$(LP),$<)
+	$(call CUT,^static int first_used_slot$(LP),^static void dma_tx_wake$(LP),$<)
+	$(call CUT,^bool b43_dma_ampdu_complete$(LP),^void b43_dma_rx$(LP),$<)
+	$(call FUNC,b43_dma_rx,$<)
+
+build/rx_length.inc: $(B43)/xmit.c $(B43)/main.c Makefile | build
+	: > $@
+	sed -n -e '/^static const s8 b43_lcn_rssi_gain_offset/,/^};/p' $< >> $@
+	$(call CUT,^#define B43_HT_SIG_CRC_POLY,^void b43_rx$(LP),$<)
+	$(call FUNC,b43_rx,$<)
+	$(call FUNC,b43_txstatus_mpdu_acked,$<)
+	$(call FUNC,b43_fill_txstatus_rates_ac,$<)
+	$(call FUNC,b43_ps_rx,$(B43)/main.c)
+
+build/fw_length.inc: $(B43)/fw.c Makefile | build
+	: > $@
+	$(call FUNC,b43_do_request_fw,$<)
+	$(call FUNC,b43_write_initvals,$<)
+	$(call FUNC,b43_upload_initvals,$<)
+	$(call FUNC,b43_upload_initvals_band,$<)
+
+build/%_length_test: %_length_test.c build/%_length.inc chip_length.h $(B43)/rx_rate49.h $(LENGTH_INC)
+	$(CC) -O0 -g -fsanitize=address -Wall -Werror -Wno-unused-function -Wno-unused-variable \
+		-Wno-unused-but-set-variable -Wno-address-of-packed-member -Ibuild $< -o $@
+
+LENGTH_TESTS := $(addprefix build/,dma_length_test rx_length_test fw_length_test)
+
+check-lengths: $(LENGTH_TESTS)
+	./build/dma_length_test
+	./build/rx_length_test
+	./build/fw_length_test
+
+check: $(BIN) build/mac_suspend_test build/core_reset_test build/pmu_log_test check-lengths
 	./build/mac_suspend_test
 	./build/core_reset_test
+	./build/pmu_log_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) capdiff d6220 > /dev/null
@@ -167,4 +244,4 @@ check: $(BIN) build/mac_suspend_test build/core_reset_test
 clean:
 	rm -rf build $(BIN) trace.*.out
 
-.PHONY: all check clean trace
+.PHONY: all check check-lengths clean trace
