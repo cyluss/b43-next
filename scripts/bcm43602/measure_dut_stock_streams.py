@@ -14,6 +14,7 @@ import argparse
 import os
 import pathlib
 import re
+import statistics
 import subprocess
 import sys
 import threading
@@ -33,6 +34,8 @@ ONE_STREAM_MAX_MBPS = 433.3
 HIGH_RATE_MIN_MBPS = 700.0  # two streams at MCS 8 and 80 MHz give 702
 MOSTLY_PCT, RARELY_PCT, DRIFT_MAX_PCT = 50.0, 10.0, 15.0
 STOCK_LIMIT_S = 600
+POWER_INTERVAL_S = 5.0
+SIGNAL_MAX_DB = 3.0  # a larger difference at the access point is a power difference
 
 # Runs on the access point. One line each time, also with no station, so a closed ssh ends the loop.
 AP_PROGRAM = r"""
@@ -42,8 +45,9 @@ for ((n = 0; n < %d; n++)); do
   iw dev "$ifc" station dump 2>/dev/null | awk '
     $1 == "Station" { seen++ }
     seen == 1 && $1 == "rx" && $2 == "bytes:" { b = $3 }
+    seen == 1 && $1 == "signal:" { s = $2 }
     seen == 1 && $1 == "rx" && $2 == "bitrate:" { r = $0; sub(/^[ \t]*rx bitrate:[ \t]*/, "", r) }
-    END { print "bytes=" (b == "" ? "-" : b) " rate=" (r == "" ? "-" : r) }' || exit 0
+    END { print "bytes=" (b == "" ? "-" : b) " signal=" (s == "" ? "-" : s) " rate=" (r == "" ? "-" : r) }' || exit 0
   sleep %s
 done
 """ % (MAX_SAMPLES_COUNT, INTERVAL_S)
@@ -68,8 +72,35 @@ def parse_rate(text: str) -> dict[str, float | int | None]:
 
 def parse_ap_line(line: str, *, t: float) -> dict | None:
     """One sample of the access point, or None for a line without a byte count."""
-    found = re.match(r"bytes=(\d+) rate=(.*)$", line.strip())
-    return {"t": t, "bytes": int(found.group(1)), **parse_rate(found.group(2))} if found else None
+    found = re.match(r"bytes=(\d+) (?:signal=(\S+) )?rate=(.*)$", line.strip())
+    if not found:
+        return None
+    signal = int(found.group(2)) if re.fullmatch(r"-\d+", found.group(2) or "") else None
+    return {"t": t, "bytes": int(found.group(1)), "signal_dbm": signal, **parse_rate(found.group(3))}
+
+
+def parse_power(info: str, *, reg: str, channels: str) -> dict:
+    """TX power and channel of `iw dev X info`, country of each `iw reg get` part, and the limit of channel 36.
+
+    Only these values are kept, because `iw dev X info` also has an address and a network name.
+    """
+    def first(regex: str, text: str) -> str | None:
+        found = re.search(regex, text)
+        return found.group(1) if found else None
+    block = first(r"\[36\]([\s\S]*?)(?:\n\s*\* \d+ MHz|\Z)", channels) or ""
+    return {"txpower_dbm": first(r"txpower (-?[\d.]+) dBm", info), "channel": first(r"channel (\d+)", info),
+            "width": first(r"width: (\d+) MHz", info),
+            "domains": re.findall(r"(?m)^(global|phy#\d+)[^\n]*\ncountry (\S+?):", reg),
+            "rules_5150": re.findall(r"(?m)^\s*(\((?:5150|5170) - .*)$", reg),
+            "ch36_limit_dbm": first(r"Maximum TX power: ([\d.]+) dBm", block)}
+
+
+def read_power(dev: str) -> dict:
+    """`parse_power` of this computer now."""
+    def iw(*argv: str) -> str:
+        return subprocess.run(["iw", *argv], capture_output=True, text=True, check=False).stdout
+    phy = (pathlib.Path("/sys/class/net") / dev / "phy80211").resolve().name
+    return parse_power(iw("dev", dev, "info"), reg=iw("reg", "get"), channels=iw("phy", phy, "channels"))
 
 
 def find_uploads(ap: list[dict]) -> list[list[dict]]:
@@ -106,6 +137,7 @@ def summarize_upload(samples: list[dict], *, dut: list[dict]) -> dict:
     span = end - start
     return {
         "t": start, "driver": drivers.pop() if len(drivers) == 1 else "unknown", "samples_count": len(samples),
+        "signal_dbm": statistics.median([s["signal_dbm"] for s in samples if s.get("signal_dbm") is not None] or [0]) or None,
         "mean_mbps": (samples[-1]["bytes"] - samples[0]["bytes"]) * 8 / span / 1e6,
         "over_one_stream_pct": share_pct([s["rx_mbps"] > ONE_STREAM_MAX_MBPS for s in samples]),
         "ap_high_pct": share_pct([s["nss"] == 2 and (s["mcs"] or 0) >= 8 for s in samples if s["mcs"] is not None]),
@@ -163,6 +195,12 @@ def report(uploads: list[dict], *, marks: dict[str, float]) -> tuple[list[str], 
                      f"row={decide_row(over('dut_high_pct'), ap_pct=over('ap_high_pct'))}")
     drift, valid = decide_drift(means["brcmfmac 1"], second=means["brcmfmac 2"])
     lines.append(f"drift_pct={drift and round(drift, 1)} limit={DRIFT_MAX_PCT} b43_next_compared={'yes' if valid else 'no'}")
+    levels = {part: [u["signal_dbm"] for u in us if u["signal_dbm"] is not None] for part, us in parts.items()}
+    stock = mean(levels["brcmfmac 1"] + levels["brcmfmac 2"])
+    fork = mean(levels["b43-next"])
+    more = None if stock is None or fork is None else stock - fork
+    lines.append(f"signal_brcmfmac_minus_b43_next_db={'-' if more is None else round(more, 1)} limit={SIGNAL_MAX_DB} "
+                 f"power_difference={'unknown' if more is None else 'yes' if abs(more) > SIGNAL_MAX_DB else 'no'}")
     return lines, all(len(us) >= 2 for us in parts.values())
 
 
@@ -197,8 +235,9 @@ def sample_ap(host: str, *, user: str, out: list[dict], log, stop: threading.Eve
         stop.wait(1)
 
 
-def sample_dut(*, out: list[dict], log, stop: threading.Event) -> None:
-    """Keep the driver name and the TX rate of this computer until STOP."""
+def sample_dut(*, out: list[dict], powers: list[dict], log, stop: threading.Event) -> None:
+    """Keep the driver name, the TX rate and each new power setting of this computer until STOP."""
+    next_power = 0.0
     while not stop.wait(INTERVAL_S):
         nets = sorted(PCI.glob("**/net/*/phy80211"))
         if not nets:
@@ -208,9 +247,15 @@ def sample_dut(*, out: list[dict], log, stop: threading.Event) -> None:
         text = subprocess.run(["iw", "dev", dev, "link"], capture_output=True, text=True, check=False).stdout
         found = re.search(r"tx bitrate:(.*)", text)
         if found:
-            sample = {"t": time.time(), "driver": driver,**parse_rate(found.group(1))}
+            sample = {"t": time.time(), "driver": driver, **parse_rate(found.group(1))}
             out.append(sample)
             log.write(f"dut {sample}\n")
+            if sample["t"] >= next_power:
+                next_power = sample["t"] + POWER_INTERVAL_S
+                power = {"driver": driver, **read_power(dev)}
+                log.write(f"power t={sample['t']} {power}\n")
+                if power not in powers:
+                    powers.append(power)
 
 
 def run_logged(argv: list[str], *, path: pathlib.Path, limit_s: int, env: dict[str, str] | None = None) -> int:
@@ -257,13 +302,15 @@ def main(argv: list[str] | None = None) -> int:
              "--repeat-count", "3", "--ap-country-off"]
     ap: list[dict] = []
     dut: list[dict] = []
+    powers: list[dict] = []
     marks: dict[str, float] = {}
     codes: dict[str, int] = {}
     stop = threading.Event()
     with (out / "samples.txt").open("w") as log:
         threads = [threading.Thread(target=sample_ap, args=(args.ap_host,), daemon=True,
                                     kwargs={"user": user, "out": ap, "log": log, "stop": stop}),
-                   threading.Thread(target=sample_dut, daemon=True, kwargs={"out": dut, "log": log, "stop": stop})]
+                   threading.Thread(target=sample_dut, daemon=True,
+                                    kwargs={"out": dut, "powers": powers, "log": log, "stop": stop})]
         for t in threads:
             t.start()
         try:
@@ -283,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
             if 124 in codes.values():
                 restore()
     lines, complete = report([summarize_upload(u, dut=dut) for u in find_uploads(ap)], marks=marks)
-    lines = [f"exit codes: {codes}", f"samples: ap {len(ap)} dut {len(dut)}", *lines]
+    lines = [f"exit codes: {codes}", f"samples: ap {len(ap)} dut {len(dut)}", *(f"power {p}" for p in powers), *lines]
     (out / "streams.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 0 if complete and len(codes) == 3 and not any(codes.values()) else 1

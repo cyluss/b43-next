@@ -36,6 +36,28 @@ def test_ap_must_be_on_channel_36_at_80_mhz() -> None:
     assert not M.ap_is_ready("")
 
 
+def test_power_keeps_no_address() -> None:
+    info = ("Interface wlp3s0\n\taddr 02:00:00:00:00:01\n\tssid name\n\ttype managed\n"
+            "\tchannel 36 (5180 MHz), width: 80 MHz, center1: 5210 MHz\n\ttxpower 31.00 dBm\n")
+    reg = ("global\ncountry US: DFS-FCC\n\t(5150 - 5250 @ 80), (N/A, 23), (N/A), AUTO-BW\n\n"
+           "phy#3\ncountry 99: DFS-UNSET\n\t(5140 - 5360 @ 160), (6, 20), (N/A)\n")
+    channels = ("Band 2:\n\t* 5180 MHz [36] \n\t  Maximum TX power: 23.0 dBm\n"
+                "\t* 5200 MHz [40] \n\t  Maximum TX power: 17.0 dBm\n")
+    out = M.parse_power(info, reg=reg, channels=channels)
+    assert out["txpower_dbm"] == "31.00" and out["channel"] == "36" and out["width"] == "80"
+    assert out["domains"] == [("global", "US"), ("phy#3", "99")] and out["ch36_limit_dbm"] == "23.0"
+    assert len(out["rules_5150"]) == 1
+    assert "02:00" not in str(out) and "name" not in str(out)
+    assert M.parse_power(info, reg=reg, channels="\t* 5180 MHz [36] (disabled)\n"
+                         "\t* 5200 MHz [40] \n\t  Maximum TX power: 17.0 dBm\n")["ch36_limit_dbm"] is None
+
+
+def test_ap_signal_is_read() -> None:
+    rate = "866.7 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 2"
+    assert M.parse_ap_line(f"bytes=5 signal=-41 rate={rate}", t=1.0)["signal_dbm"] == -41
+    assert M.parse_ap_line(f"bytes=5 signal=- rate={rate}", t=1.0)["signal_dbm"] is None
+
+
 def test_driver_names() -> None:
     assert M.name_driver("brcmfmac", fork_loaded=False) == "brcmfmac"
     assert M.name_driver("bcma-pci-bridge", fork_loaded=True) == "b43-next"
@@ -50,13 +72,13 @@ def test_ap_line_without_station_is_dropped() -> None:
 def test_ap_program_prints_no_address(tmp_path: Path) -> None:
     iw = tmp_path / "iw"
     iw.write_text("#!/bin/bash\nif [ $# = 1 ]; then printf '\\tInterface ap0\\n\\t\\ttype AP\\n'; else\n"
-                  "printf 'Station 02:00:00:00:00:01 (on ap0)\\n\\trx bytes:\\t1234\\n\\ttx bytes:\\t9\\n"
+                  "printf 'Station 02:00:00:00:00:01 (on ap0)\\n\\tsignal:  \\t-41 [-44, -45] dBm\\n\\trx bytes:\\t1234\\n\\ttx bytes:\\t9\\n"
                   f"\\trx bitrate:\\t{RATE}\\n'; fi\n")
     iw.chmod(0o755)
     program = M.AP_PROGRAM.replace(str(M.MAX_SAMPLES_COUNT), "2")
     out = subprocess.run(["bash", "-s"], input=program, check=True, capture_output=True, text=True,
                          env={"PATH": f"{tmp_path}:/usr/bin:/bin"}).stdout
-    assert out == f"bytes=1234 rate={RATE}\n" * 2
+    assert out == f"bytes=1234 signal=-41 rate={RATE}\n" * 2
 
 
 def test_uploads_are_found_and_downloads_are_not() -> None:
@@ -87,12 +109,14 @@ def test_drift_rule() -> None:
 def test_report_splits_the_two_brcmfmac_runs() -> None:
     def upload(t: float, *, driver: str, mbps: float) -> dict:
         return {"t": t, "driver": driver, "samples_count": 70, "mean_mbps": mbps, "over_one_stream_pct": 0.0,
-                "ap_high_pct": 60.0, "width_ok_pct": 100.0, "dut_high_pct": 60.0}
+                "ap_high_pct": 60.0, "width_ok_pct": 100.0, "dut_high_pct": 60.0,
+                "signal_dbm": -40 if driver == "brcmfmac" else -45}
     ups = [upload(t, driver=d, mbps=m) for t, d, m in (
         (1, "brcmfmac", 500), (2, "brcmfmac", 500), (11, "reference", 190), (12, "b43-next", 200),
         (13, "b43-next", 200), (21, "brcmfmac", 400), (22, "brcmfmac", 400))]
     lines, complete = M.report(ups, marks={"b43": 10})
     assert complete
-    assert lines[-1] == "drift_pct=22.2 limit=15.0 b43_next_compared=no"
+    assert lines[-2] == "drift_pct=22.2 limit=15.0 b43_next_compared=no"
+    assert lines[-1] == "signal_brcmfmac_minus_b43_next_db=5.0 limit=3.0 power_difference=yes"
     assert "part brcmfmac 1: uploads_count=2 mean_mbps=500.0 width_80_mhz=yes row=works" in lines
     assert not M.report(ups[:2], marks={"b43": 10})[1]
