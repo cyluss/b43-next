@@ -193,6 +193,17 @@ module_param_named(bcm43602_tx_mpdu_report,
 MODULE_PARM_DESC(bcm43602_tx_mpdu_report, "BCM43602 (core rev 49): report attempted and acknowledged MPDUs of a TX status to rate control, 1; 0 (default) reports one frame");
 
 /*
+ * BCM43602 (#283): an MPDU of an A-MPDU without its block ack bit is sent once
+ * more. 0 (default): rate control gets it as acknowledged, and nothing of an
+ * A-MPDU whose last MPDU is sent again. 1: it counts as not acknowledged, and
+ * each A-MPDU is reported.
+ */
+static bool modparam_bcm43602_tx_resend_report;
+module_param_named(bcm43602_tx_resend_report,
+		   modparam_bcm43602_tx_resend_report, bool, 0444);
+MODULE_PARM_DESC(bcm43602_tx_resend_report, "BCM43602 (core rev 49): count an MPDU that is sent again as not acknowledged for rate control, 1; 0 (default) counts it as acknowledged");
+
+/*
  * BCM43602 (#233): the highest VHT MCS sent on two streams or more. A higher
  * one from rate control goes out, and is reported, as this one. MCS 8 and 9
  * on two streams got an ACK for 5 of 183 frames sent alone.
@@ -4290,10 +4301,11 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   d->tx_ampdu_single_mpdus0_count,
 		   d->tx_ampdu_single_mpdus1_count);
 	wiphy_info(dev->wl->hw->wiphy,
-		   "BCM43602 (#233) tx single at=%s bcm43602_tx_ampdu_single_resend=%u tx_ampdu_single_resend_count=%lu tx_ampdu_single_lost_count=%lu bcm43602_tx_mpdu_report=%u tx_mpdu_report_count=%lu bcm43602_tx_rate_chain=%u bcm43602_tx_high_fallback_mcs=%d\n",
+		   "BCM43602 (#233) tx single at=%s bcm43602_tx_ampdu_single_resend=%u tx_ampdu_single_resend_count=%lu tx_ampdu_single_lost_count=%lu bcm43602_tx_mpdu_report=%u tx_mpdu_report_count=%lu bcm43602_tx_resend_report=%u tx_resend_report_count=%lu bcm43602_tx_rate_chain=%u bcm43602_tx_high_fallback_mcs=%d\n",
 		   at, dev->bcm43602_tx_ampdu_single_resend,
 		   d->tx_ampdu_single_resend_count, d->tx_ampdu_single_lost_count,
 		   dev->bcm43602_tx_mpdu_report, d->tx_mpdu_report_count,
+		   dev->bcm43602_tx_resend_report, d->tx_resend_report_count,
 		   dev->bcm43602_tx_rate_chain,
 		   dev->bcm43602_tx_high_fallback_mcs);
 	b43_txring49_state(dev, at);
@@ -7098,6 +7110,8 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 		dev->bcm43602_tx_ampdu_single_resend =
 			modparam_bcm43602_tx_ampdu_single_resend;
 		dev->bcm43602_tx_mpdu_report = modparam_bcm43602_tx_mpdu_report;
+		dev->bcm43602_tx_resend_report =
+			modparam_bcm43602_tx_resend_report;
 		dev->bcm43602_tx_2ss_mcs_max =
 			min(modparam_bcm43602_tx_2ss_mcs_max, 9U);
 		n = modparam_bcm43602_tx_high_fallback_mcs;

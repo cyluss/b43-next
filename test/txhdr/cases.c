@@ -1233,6 +1233,26 @@ static void chain_checks(void)
 		      report.status.rates[2].idx < 0);
 }
 
+/* #283: an A-MPDU of which all MPDUs are sent again, the last one too */
+static void resend_report_checks(void)
+{
+	struct ieee80211_tx_info info;
+	struct b43_txstatus st;
+
+	memset(&st, 0, sizeof(st));
+	st.mpdus = 16;
+	st.mpdu_index = 15;
+	st.mpdus_lost = 16;
+	st.frame_count = 112;
+	st.rate_tries[0] = 112;
+	report_fill(&info, &st, 1, IEEE80211_TX_CTL_AMPDU);
+	report_expect("resend report: 7 attempts of 16 MPDUs, none acknowledged",
+		      info.status.rates[0].count == 7 &&
+		      info.status.ampdu_len == 16 &&
+		      info.status.ampdu_ack_len == 0 &&
+		      (info.flags & IEEE80211_TX_STAT_AMPDU));
+}
+
 static void rate_report_checks(void)
 {
 	struct ieee80211_tx_info info;
@@ -1353,6 +1373,7 @@ static void rate_report_checks(void)
 
 	fallback_checks();
 	chain_checks();
+	resend_report_checks();
 	txhdr_value("rate report failed", report_failed);
 }
 

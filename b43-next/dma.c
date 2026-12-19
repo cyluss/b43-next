@@ -1910,6 +1910,7 @@ epoch:
  */
 struct b43_dma_ampdu_sta {
 	struct b43_sta *bsta;
+	struct ieee80211_sta *sta;
 	struct ieee80211_vif *vif;
 	u8 ra[ETH_ALEN];
 	u8 tid;
@@ -1937,6 +1938,7 @@ static void b43_dma_ampdu_sta(struct b43_dma_ampdu_sta *a,
 	a->vif = info->control.vif;
 	memcpy(a->ra, hdr->addr1, ETH_ALEN);
 	a->bsta = (struct b43_sta *)sta->drv_priv;
+	a->sta = sta;
 }
 
 /*
@@ -2681,6 +2683,26 @@ static void dma_txstatus49_high_log(struct b43_wldev *dev,
 		   !!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE));
 }
 
+/*
+ * #283: the last MPDU of an A-MPDU carries its figures for rate control. When
+ * it is sent again there is no TX status for mac80211, so they go alone, from
+ * @info, a copy from before the frame was queued again. Called under
+ * rcu_read_lock(), with @status->mpdus_lost up to date.
+ */
+static void dma_txstatus49_resend_report(struct b43_wldev *dev,
+					 const struct b43_dma_ampdu_sta *a,
+					 const struct ieee80211_tx_info *info,
+					 const struct b43_txstatus *status)
+{
+	struct ieee80211_tx_info report = *info;
+
+	if (!a->sta || status->mpdu_index + 1 != status->mpdus)
+		return;
+	b43_fill_txstatus_report(dev, &report, status);
+	ieee80211_tx_rate_update(dev->wl->hw, a->sta, &report);
+	dev->rxdiag49.tx_resend_report_count++;
+}
+
 /* One frame's status. Returns its ring, NULL when it could not be matched. */
 static struct b43_dmaring *
 dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
@@ -2695,7 +2717,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 	struct b43_ampdu_bar *bar;
 	u16 seq = 0;
 	int slot, firstused;
-	bool frame_succeed, mpdu_report;
+	bool frame_succeed, mpdu_report, resend_report;
+	struct ieee80211_tx_info resent;
 	int skip;
 	static u8 err_out1;
 
@@ -2842,6 +2865,13 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 								   single_ack);
 				mpdu_report = single && status->frame_count &&
 					      dev->bcm43602_tx_mpdu_report;
+				/* #283: before a resend, which keeps the frame. */
+				resend_report = !single && !mpdu.acked &&
+						dev->bcm43602_tx_resend_report;
+				if (resend_report) {
+					mpdu.mpdus_lost = ++status->mpdus_lost;
+					resent = *info;
+				}
 				if (single && dev->dev->core_rev == 49)
 					dma_txstatus49_single_log(dev, status,
 								  meta->skb);
@@ -2862,6 +2892,9 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 					   b43_dma_ampdu_resend(dev, meta->skb)) {
 					if (single)	/* #233 */
 						dev->rxdiag49.tx_ampdu_single_resend_count++;
+					if (resend_report)
+						dma_txstatus49_resend_report(dev, a,
+									     &resent, &mpdu);
 					if (bar)
 						b43_ampdu_bar_pend_add(bar, seq);
 					meta->skb = B43_DMA_PTR_POISON;
@@ -2879,7 +2912,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 					txstat = status;
 				} else {
 					if (!mpdu.acked) {
-						mpdu.mpdus_lost = ++status->mpdus_lost;
+						if (!resend_report)
+							mpdu.mpdus_lost = ++status->mpdus_lost;
 						if (bar)
 							b43_ampdu_bar_lost(bar, seq);
 					}
