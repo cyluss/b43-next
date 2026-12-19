@@ -108,3 +108,27 @@ A report must not select its results. `scripts/bcm43602/confirm_dut_issue_report
 
 `scripts/bcm43602/find_dut_report_loophole.py` tries to hide a bad run by selection.
 Run it after a change of these rules. It must find no loophole.
+
+## 11. Replays of fixed driver bugs
+
+This table has each closed driver bug. A closed bug in a script or a document is not in it.
+A pull request that fixes a driver bug adds its row and its replay.
+Run all replays before a default changes: `scripts/bcm43602/run-suite.sh`.
+
+`test/phy_ac/test_fixed_bug_replay.py` takes out each fix and shows that the replay then fails.
+A row "hardware" needs the test AP. Its replay is not in the test gate.
+
+| Bug | Fault | Fix | Replay | Test or reason |
+|---|---|---|---|---|
+| #2 | Sends no TCP upload data | #14 in part, the rest has no named cause | hardware | The uploads of section 7. `scripts/bcm43602/measure_dut_frame_delivery.py` counts the stalled seconds. |
+| #12 | Logs a PMU mask write that does not happen | PR #13 | no hardware | `test/unit/pmu_log_test.c` |
+| #14 | Ignores the SROM rev 12 power coefficients | PR #15 | no hardware | `test/unit/phy_ac_test.c`, self-test `est_pwr_r12` |
+| #22 | Download reaches 40 % of upload at 20 MHz | no named cause | hardware | The downloads of section 7 at 20 MHz. `scripts/bcm43602/confirm_dut_issue_report.py` compares them with the reference driver. |
+| #35 | Reads an all-zero SIG as VHT MCS 0 | PR #36 | no hardware | `test/txhdr/cases.c`, `rxsig_checks` |
+| #49 | Two writes differ from the bus capture | PR #112, switches only, the default did not change | no hardware | `test/unit/phy_ac_test.c`, self-test `capdiff`. It tests the switches. |
+| #67 | Writes constants of another chip to PHY 0x00ec-0x00f5 | PR #68 | no hardware | `test/unit/bcm43602_check.sh`, check 7 |
+| #73 | Leaves 39 registers off the macOS value | PR #113, tools only | no replay | No driver change was merged. The trace match counts these registers. |
+| #131 | Writes another 80 MHz gain than macOS | PR #132 | no hardware | `test/unit/bcm43602_check.sh`, check 8 |
+| #215 | Uses the 802.11 core while it stays in reset | PR #216 | no hardware | `test/unit/core_reset_test.c`. Do not replay it on the device, it can stop the computer. |
+| #217 | All macOS switches together break the radio for the next driver | PR #219, the run stops, the cause is open | no hardware | `test/phy_ac/test_run_grid_exit.py`. It tests the stop. Do not replay the fault on the device. |
+| #229 | Fills the 80 MHz power tables from 20 MHz coefficients | PR #232, a switch, default off | no hardware | `test/unit/phy_ac_test.c`, self-test `lut80`. With the default the fault stays. |
