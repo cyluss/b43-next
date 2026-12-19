@@ -10,7 +10,7 @@ This page keeps what was tested, so that nobody tests it again. The full record 
 |---|---|---|
 | H6: two-stream MCS 8 and 9 start the stalls | agrees | Job 16760: 17 stalled seconds in 4 default starts, 0 in 4 starts with MCS 7 as the limit. The limit does not show why. |
 | H8: the microcode does not try again | refuted | Job 16749: most lost frames had 7 attempts or more, all at one rate. |
-| H10: the transmit power is too high | refuted | Job 16753: with less power, MCS 8 stayed at 5 % and the uploads failed. |
+| H10: the transmit power is too high | not decided | Job 16753: the arm was meant to lower the power, but the access point measured 7 to 8 dB more. |
 | H12: the stalls are random and the limit has no effect | refuted | Job 16760: the lowest mean with the limit (19.0 MB/s) is above the highest mean without it (18.3 MB/s). |
 | H13: the report of statuses that name one MPDU starts the stalls | refuted | Job 16779, see below. |
 | H14: rate control uses MCS 8 and 9 as often with another report | agrees | Job 16779: 3.6 and 4.1 % of the attempts by default, 3.3 and 3.8 % with the other report. |
@@ -69,3 +69,4 @@ Result of job 16788, four starts of each kind in the order b f f b f b b f:
 ## Not the cause so far
 
 - 80 MHz power tables: with `bcm43602_lut80=1` the three tables equal macOS in 128 of 128 cells (job 16727). The upload did not go up in both rounds (job 16728). The stalls hide small effects there, so the test needs a repeat without stalls.
+- The same tables and the signal (H23): in job 16810 the access point received -55 dBm with the switch off, on and off. The tables do not set the power. Two-stream MCS 8 had too few attempts for a decision.
