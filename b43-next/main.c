@@ -4259,6 +4259,25 @@ static void b43_txring49_state(struct b43_wldev *dev, const char *at)
 	}
 }
 
+/*
+ * #284: whether the driver holds each mac80211 queue stopped, the driver's own
+ * mark, and the frames that wait in the driver. stopped=1 with an empty ring
+ * is a queue that nothing wakes.
+ */
+static void b43_queue49_state(struct b43_wldev *dev, const char *at)
+{
+	struct b43_wl *wl = dev->wl;
+	int q;
+
+	for (q = 0; q < B43_QOS_QUEUE_NUM; q++)
+		wiphy_info(wl->hw->wiphy,
+			   "BCM43602 (#284) queue at=%s ac=%d stopped=%d qstopped=%d waiting=%u stop_count=%lu wake_count=%lu\n",
+			   at, q, ieee80211_queue_stopped(wl->hw, q),
+			   wl->tx_queue_stopped[q],
+			   skb_queue_len(&wl->tx_queue[q]),
+			   dev->queue_stop_count[q], dev->queue_wake_count[q]);
+}
+
 /* The counts since the interface start, and the drops by name. */
 static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 {
@@ -4309,6 +4328,7 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   dev->bcm43602_tx_rate_chain,
 		   dev->bcm43602_tx_high_fallback_mcs);
 	b43_txring49_state(dev, at);
+	b43_queue49_state(dev, at);
 	wiphy_info(dev->wl->hw->wiphy,
 		   "BCM43602 (#1542) rx to_me at=%s mgmt=%lu mgmt_retry=%lu data=%lu data_retry=%lu\n",
 		   at, d->rx_mgmt_me, d->rx_mgmt_me_retry, d->rx_data_me,

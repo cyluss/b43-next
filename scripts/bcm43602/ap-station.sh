@@ -100,6 +100,25 @@ tcp_sample() {
   wait "$pid" || true
 }
 
+# #284: the mac80211 queues and TX aggregation sessions of interface $3, five
+# times in a second for $2 seconds. $1: phase name. $4: output file (appended).
+# `queues` gives the stop reasons of each queue. Only the rows of agg_status
+# with a TX session are kept. The station's address is in the path only and is
+# not written.
+queue_sample() {
+  local phase="$1" count="$2" ifc="$3" out="$4" root="${DEBUGFS_80211:-/sys/kernel/debug/ieee80211}" phy i t f
+  phy="$(cat "${SYS_NET:-/sys/class/net}/$ifc/phy80211/name" 2>/dev/null)" || return 0
+  for ((i = 0; i < count * 5; i++)); do
+    t="$(date +%s.%N)"
+    echo "phase=$phase t=$t queues $(tr '\n' ' ' < "$root/$phy/queues" 2>/dev/null)" >> "$out"
+    for f in "$root/$phy/netdev:$ifc"/stations/*/agg_status; do
+      [ -r "$f" ] || continue
+      awk -v p="$phase" -v t="$t" '/^[0-9]/ && $5 + 0 { print "phase=" p " t=" t " agg " $0 }' "$f" >> "$out"
+    done
+    sleep 0.2
+  done
+}
+
 # #35: the test device's own mac80211 view, sampled on this host (no ssh).
 # $1: phase name. $2: sample count (one per second). $3: interface. $4:
 # output file (appended). Same line format as ap-station.txt; on the test

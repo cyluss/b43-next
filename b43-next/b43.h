@@ -1410,6 +1410,9 @@ struct b43_wldev {
 	bool bcm43602_tx_mpdu_report;
 	/* #283: rate control counts an MPDU sent again as not acknowledged. */
 	bool bcm43602_tx_resend_report;
+	/* #284: calls that stopped and woke each mac80211 queue. */
+	unsigned long queue_stop_count[B43_QOS_QUEUE_NUM];
+	unsigned long queue_wake_count[B43_QOS_QUEUE_NUM];
 	/* #233: highest VHT MCS on two streams or more, 9 for no limit. */
 	u8 bcm43602_tx_2ss_mcs_max;
 	/* #233: VHT MCS of the second rate block of MCS 8 and 9, -1 for none. */
@@ -1758,6 +1761,7 @@ static inline bool b43_using_pio_transfers(struct b43_wldev *dev)
 
 static inline void b43_wake_queue(struct b43_wldev *dev, int queue_prio)
 {
+	dev->queue_wake_count[queue_prio]++;
 	if (dev->qos_enabled)
 		ieee80211_wake_queue(dev->wl->hw, queue_prio);
 	else
@@ -1766,6 +1770,7 @@ static inline void b43_wake_queue(struct b43_wldev *dev, int queue_prio)
 
 static inline void b43_stop_queue(struct b43_wldev *dev, int queue_prio)
 {
+	dev->queue_stop_count[queue_prio]++;
 	if (dev->qos_enabled)
 		ieee80211_stop_queue(dev->wl->hw, queue_prio);
 	else
