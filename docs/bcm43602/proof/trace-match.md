@@ -48,6 +48,7 @@ A rate of 100 % would say nothing about the items below.
 | MAC core registers, with DMA and interrupts (`REG`) | no |
 | Template memory (`TPL`), address match (`ADDRM`, `AMT`) | no |
 | GPIO (`GPIO`) | no |
+| Other chipcommon registers: clock, power and SROM reads (`CC`) | no |
 | PMU and PLL | no |
 | Writes after the first MAC enable | no. `late.tsv` shows a missing register that comes later |
 

@@ -36,7 +36,8 @@ def lines(*items):
 
 def test_ops_outside_the_rate_are_counted_by_family():
     trace = lines('PHY.WR addr=0x0100 val=0x0001', 'PHY.RD addr=0x0100 val=0x0001', 'RAD.RD addr=0x0010 val=0x0001',
-                  'MAC.MCTRL val=0x00000001', 'GPIO.OUT val=0x00000001')
+                  'MAC.MCTRL val=0x00000001', 'GPIO.OUT val=0x00000001',
+                  'CC.WR addr=0x0600 val=0x00000001')
     assert dict(grid.uncompared_ops(trace, [(1, 4)])) == {'read': 2, 'MAC': 1}
 
 
