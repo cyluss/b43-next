@@ -139,6 +139,7 @@ static void setup(const struct dev_spec *d)
 	dev.fw.layout.hdr = d->hdr;
 	dev.bcm43602_tx_ampdu_mpdu_count = d->ampdu49;
 	dev.bcm43602_tx_2ss_mcs_max = 9;	/* the default: no limit */
+	dev.bcm43602_tx_high_fallback_mcs = -1;	/* the default: none */
 	dev.fw.layout.new_kidx_api = d->hdr == &b43_ac_hdr_784;
 	dev.fw.layout.sec_algo_d11 = d->hdr == &b43_ac_hdr_784;
 
@@ -1102,6 +1103,61 @@ static bool report_fill(struct ieee80211_tx_info *info,
 	return b43_fill_txstatus_report(&dev, info, st);
 }
 
+/* The header of a data frame at VHT rate @idx; @info gets the rates sent. */
+static void fallback_frame(struct ieee80211_tx_info *info, s8 idx, u16 flags,
+			   s8 fallback, struct b43_txhdr_ac *h)
+{
+	unsigned int i;
+
+	setup(dev_find("ac49"));
+	dev.bcm43602_tx_high_fallback_mcs = fallback;
+	memset(info, 0, sizeof(*info));
+	info->band = cur->band;
+	info->flags = IEEE80211_TX_CTL_FIRST_FRAGMENT;
+	info->control.vif = &vif;
+	for (i = 0; i < IEEE80211_TX_MAX_RATES; i++)
+		info->control.rates[i].idx = -1;
+	info->control.rates[0].idx = idx;
+	info->control.rates[0].flags = flags;
+	info->control.rates[0].count = 2;
+	report_expect("fallback: header made",
+		      !b43_generate_txhdr(&dev, (u8 *)h, &skb, info, 0x4321, NULL));
+}
+
+/* #233: the second rate block of two-stream MCS 8 and 9 */
+static void fallback_checks(void)
+{
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(&skb);
+	const struct ieee80211_tx_rate *r = info->control.rates;
+	const __le16 last = cpu_to_le16(B43_TXH_AC_RTS_LAST_RATE);
+	struct b43_txhdr_ac off, on, low;
+
+	fallback_frame(info, 0x14, VHT | W80, -1, &low);
+	fallback_frame(info, 0x18, VHT | W80 | SGI, -1, &off);
+	report_expect("fallback off: one rate", r[1].idx < 0);
+	report_expect("fallback off: first block is the last",
+		      off.rate[0].rts_cts_ctl & last);
+
+	fallback_frame(info, 0x18, VHT | W80 | SGI, 4, &on);
+	report_expect("fallback 4: the second rate is MCS 4, two streams, long GI",
+		      r[1].idx == 0x14 && !(r[1].flags & SGI) &&
+		      r[1].flags & W80 && r[2].idx < 0);
+	report_expect("fallback 4: first rate kept",
+		      r[0].idx == 0x18 && r[0].flags & SGI);
+	report_expect("fallback 4: first block is not the last",
+		      !(on.rate[0].rts_cts_ctl & last));
+	report_expect("fallback 4: second block is that of an MCS 4 frame",
+		      !memcmp(&on.rate[1], &low.rate[0], sizeof(on.rate[1])));
+	on.rate[0].rts_cts_ctl |= last;
+	report_expect("fallback 4: first block as without a fallback",
+		      !memcmp(&on.rate[0], &off.rate[0], sizeof(on.rate[0])));
+
+	fallback_frame(info, 0x17, VHT | W80, 4, &on);
+	report_expect("fallback 4: none for two-stream MCS 7", r[1].idx < 0);
+	fallback_frame(info, 0x09, VHT | W80, 4, &on);
+	report_expect("fallback 4: none for one-stream MCS 9", r[1].idx < 0);
+}
+
 static void rate_report_checks(void)
 {
 	struct ieee80211_tx_info info;
@@ -1220,6 +1276,7 @@ static void rate_report_checks(void)
 		      r[0].count == 1 && info.status.ampdu_len == 1 &&
 		      info.status.ampdu_ack_len == 1);
 
+	fallback_checks();
 	txhdr_value("rate report failed", report_failed);
 }
 

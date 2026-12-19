@@ -2611,6 +2611,65 @@ static void dma_txstatus49_single_log(struct b43_wldev *dev,
 		   status->raw[3]);
 }
 
+/*
+ * #233: what happens to two-stream MCS 8 and 9 ("high"), with the fallback
+ * block. One line for each high status, at most 8 in 100 ms, and one line with
+ * the sums of all statuses for each 100 ms with a status. The counts are the
+ * chip's, MPDUs. No address is printed.
+ */
+static void dma_txstatus49_high_log(struct b43_wldev *dev,
+				    const struct b43_txstatus *status,
+				    const struct ieee80211_tx_info *info)
+{
+	const struct ieee80211_tx_rate *r = info->status.rates;
+	struct b43_rxdiag49 *d = &dev->rxdiag49;
+	u64 now_us = ktime_to_us(ktime_get());
+	unsigned int tries = status->raw[2] & 0xff;
+	unsigned int acked = (status->raw[2] >> 8) & 0xff;
+	unsigned int fb_tries = (status->raw[2] >> 16) & 0xff;
+	unsigned int fb_acked = status->raw[2] >> 24;
+	bool fallback = r[0].idx >= 0 && r[1].idx >= 0;
+
+	if (now_us - d->tx_high_start_us >= 100000) {
+		if (d->tx_high_start_us)
+			wiphy_info(dev->wl->hw->wiphy,
+				   "BCM43602 (#233) window t_us=%llu tries=%u acked=%u high_tries=%u high_acked=%u fallback_tries=%u fallback_acked=%u\n",
+				   d->tx_high_start_us, d->tx_win_tries_count,
+				   d->tx_win_acked_count, d->tx_high_tries_count,
+				   d->tx_high_acked_count,
+				   d->tx_high_fallback_tries_count,
+				   d->tx_high_fallback_acked_count);
+		d->tx_high_start_us = now_us;
+		d->tx_high_line_count = 0;
+		d->tx_win_tries_count = 0;
+		d->tx_win_acked_count = 0;
+		d->tx_high_tries_count = 0;
+		d->tx_high_acked_count = 0;
+		d->tx_high_fallback_tries_count = 0;
+		d->tx_high_fallback_acked_count = 0;
+	}
+	/* With one block these bits are not attempts (b43_txstatus_read_ac()). */
+	if (!fallback)
+		fb_tries = fb_acked = 0;
+	d->tx_win_tries_count += tries + fb_tries;
+	d->tx_win_acked_count += acked + fb_acked;
+	if (r[0].idx < 0 || !(r[0].flags & IEEE80211_TX_RC_VHT_MCS) ||
+	    ieee80211_rate_get_vht_nss(&r[0]) < 2 ||
+	    ieee80211_rate_get_vht_mcs(&r[0]) < 8)
+		return;
+	d->tx_high_tries_count += tries;
+	d->tx_high_acked_count += acked;
+	d->tx_high_fallback_tries_count += fb_tries;
+	d->tx_high_fallback_acked_count += fb_acked;
+	if (d->tx_high_line_count++ >= 8)
+		return;
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#233) high t_us=%llu mcs=%u fallback_mcs=%d mpdus=%u ack=%u tries=%u acked=%u fallback_tries=%u fallback_acked=%u\n",
+		   now_us, ieee80211_rate_get_vht_mcs(&r[0]),
+		   fallback ? ieee80211_rate_get_vht_mcs(&r[1]) : -1,
+		   status->mpdus, status->acked, tries, acked, fb_tries, fb_acked);
+}
+
 /* One frame's status. Returns its ring, NULL when it could not be matched. */
 static struct b43_dmaring *
 dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
@@ -2723,6 +2782,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 			}
 
 			info = IEEE80211_SKB_CB(meta->skb);
+			if (dev->dev->core_rev == 49 && !skip && !status->mpdu_index)
+				dma_txstatus49_high_log(dev, status, info);
 
 			/*
 			 * Call back to inform the ieee80211 subsystem about

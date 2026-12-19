@@ -1308,6 +1308,17 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 		if (t[0].enc == B43_TX_CCK)
 			b43_tx_rate_legacy(&t[0], B43_OFDM_RATE_6MB, false);
 		n = 1;
+		/* #233, see modparam_bcm43602_tx_high_fallback_mcs. */
+		if (dev->bcm43602_tx_high_fallback_mcs >= 0 &&
+		    t[0].enc == B43_TX_VHT && t[0].nss >= 2 && t[0].rate >= 8) {
+			t[1] = t[0];
+			t[1].rate = dev->bcm43602_tx_high_fallback_mcs;
+			t[1].ofdm = b43_mcs_ofdm_rate(t[1].rate);
+			t[1].sgi = false;
+			rates[1] = rates[0];
+			rates[1].flags &= ~IEEE80211_TX_RC_SHORT_GI;
+			n = 2;
+		}
 	}
 	for (i = n; i < IEEE80211_TX_MAX_RATES; i++)
 		rates[i].idx = -1;

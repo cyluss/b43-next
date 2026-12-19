@@ -1059,6 +1059,15 @@ struct b43_rxdiag49 {
 	/* #233: limit of the per-status log, lines in this second */
 	unsigned long tx_single_log_start_jiffies;
 	unsigned int tx_single_log_count;
+	/* #233: sums of this 100 ms window, "high" is two-stream MCS 8 and 9 */
+	u64 tx_high_start_us;
+	unsigned int tx_high_line_count;
+	u32 tx_win_tries_count;
+	u32 tx_win_acked_count;
+	u32 tx_high_tries_count;
+	u32 tx_high_acked_count;
+	u32 tx_high_fallback_tries_count;
+	u32 tx_high_fallback_acked_count;
 	/* The last frame b43_rx() saw: length and status words, no address */
 	u16 last_len;
 	u16 last_phystat0;
@@ -1400,6 +1409,8 @@ struct b43_wldev {
 	bool bcm43602_tx_mpdu_report;
 	/* #233: highest VHT MCS on two streams or more, 9 for no limit. */
 	u8 bcm43602_tx_2ss_mcs_max;
+	/* #233: VHT MCS of the second rate block of MCS 8 and 9, -1 for none. */
+	s8 bcm43602_tx_high_fallback_mcs;
 	bool dirmap_read;
 };
 
