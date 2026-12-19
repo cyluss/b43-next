@@ -155,6 +155,22 @@ Job 16692:
 
 A calibration result that is the same in all samples stays in the rate. The captures cannot show it.
 
+### Repeated accesses (#224)
+
+A polling loop reads a register until the chip is ready. The number of reads depends on the speed of the chip and of the capture, not on the driver.
+
+- The match rates do not depend on the number of polling reads. `equiv.py` builds the state from writes, and only the last written value counts.
+- A capture can hold repeated chip starts. `grid.py` cuts each start out as its own sample, so repeated starts do not mix. A value that differs between them is time-dependent.
+- The order score (`cmp_skip.py`) does not merge polling loops. Reads are part of its streams, so a different number of polling reads can lower that score.
+
+An order comparison must first replace each polling loop with one entry: the register and the last value. The number of reads is kept as a note and is not compared. These repeats are not polling loops and must stay:
+
+- reads of a table or memory data port, where each read gives the next cell;
+- reads that clear a status or take an entry from a queue;
+- repeats with a write in between, which can be a retry or a calibration round.
+
+Limit: the samples of a stage come from few boots. A value that changes only from boot to boot can look invariant here.
+
 Limits:
 
 - The 40 MHz stage has one sample. Every register counts as invariant there, also one that changes from run to run. So its 100 different registers are an upper bound, and the 28 registers of "ch40 only" are not proven differences.
