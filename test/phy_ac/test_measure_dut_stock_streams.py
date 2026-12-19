@@ -108,7 +108,7 @@ def test_drift_rule() -> None:
 
 def test_report_splits_the_two_brcmfmac_runs() -> None:
     def upload(t: float, *, driver: str, mbps: float) -> dict:
-        return {"t": t, "driver": driver, "samples_count": 70, "mean_mbps": mbps, "over_one_stream_pct": 0.0,
+        return {"t": t, "driver": driver, "samples_count": 70, "upload_s": 14.0, "mean_mbps": mbps, "over_one_stream_pct": 0.0,
                 "ap_high_pct": 60.0, "width_ok_pct": 100.0, "dut_high_pct": 60.0,
                 "signal_dbm": -40 if driver == "brcmfmac" else -45}
     ups = [upload(t, driver=d, mbps=m) for t, d, m in (
@@ -118,5 +118,5 @@ def test_report_splits_the_two_brcmfmac_runs() -> None:
     assert complete
     assert lines[-2] == "drift_pct=22.2 limit=15.0 b43_next_compared=no"
     assert lines[-1] == "signal_brcmfmac_minus_b43_next_db=5.0 limit=3.0 power_difference=yes"
-    assert "part brcmfmac 1: uploads_count=2 mean_mbps=500.0 width_80_mhz=yes row=works" in lines
+    assert "part brcmfmac 1: upload_s=28 mean_mbps=500.0 width_80_mhz=yes row=works" in lines
     assert not M.report(ups[:2], marks={"b43": 10})[1]

@@ -6,7 +6,8 @@
 Order: brcmfmac, run-grid.sh with one b43-next arm, brcmfmac again. Two samplers run all the time, five times a second:
 the access point gives the rate, MCS and stream count of the last frame that it received and its count of received
 bytes, and this computer gives its own TX rate. Each line gets the clock of this computer when it arrives. The received
-bytes give the throughput, so no address and no iperf3 output is needed. The summary has one line for each upload.
+bytes give the throughput, so no address and no iperf3 output is needed. The summary has one line for each time of steady upload.
+Uploads that follow each other with no pause are one line.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ INTERVAL_S = 0.2
 MAX_SAMPLES_COUNT = 15000
 UPLOAD_MIN_MBPS = 40.0  # the TCP answers of a download stay far below this
 UPLOAD_MIN_S = 8.0
+PART_MIN_S = 20.0  # upload time that a part needs
 GAP_MAX_S = 3.0
 ONE_STREAM_MAX_MBPS = 433.3
 HIGH_RATE_MIN_MBPS = 700.0  # two streams at MCS 8 and 80 MHz give 702
@@ -137,6 +139,7 @@ def summarize_upload(samples: list[dict], *, dut: list[dict]) -> dict:
     span = end - start
     return {
         "t": start, "driver": drivers.pop() if len(drivers) == 1 else "unknown", "samples_count": len(samples),
+        "upload_s": span,
         "signal_dbm": statistics.median([s["signal_dbm"] for s in samples if s.get("signal_dbm") is not None] or [0]) or None,
         "mean_mbps": (samples[-1]["bytes"] - samples[0]["bytes"]) * 8 / span / 1e6,
         "over_one_stream_pct": share_pct([s["rx_mbps"] > ONE_STREAM_MAX_MBPS for s in samples]),
@@ -190,7 +193,7 @@ def report(uploads: list[dict], *, marks: dict[str, float]) -> tuple[list[str], 
             return mean([u[key] for u in us if u[key] is not None])
         means[part] = over("mean_mbps")
         width = over("width_ok_pct")
-        lines.append(f"part {part}: uploads_count={len(us)} mean_mbps={means[part] and round(means[part], 1)} "
+        lines.append(f"part {part}: upload_s={sum(u['upload_s'] for u in us):.0f} mean_mbps={means[part] and round(means[part], 1)} "
                      f"width_80_mhz={'yes' if width is not None and width >= 90 else 'no'} "
                      f"row={decide_row(over('dut_high_pct'), ap_pct=over('ap_high_pct'))}")
     drift, valid = decide_drift(means["brcmfmac 1"], second=means["brcmfmac 2"])
@@ -201,7 +204,7 @@ def report(uploads: list[dict], *, marks: dict[str, float]) -> tuple[list[str], 
     more = None if stock is None or fork is None else stock - fork
     lines.append(f"signal_brcmfmac_minus_b43_next_db={'-' if more is None else round(more, 1)} limit={SIGNAL_MAX_DB} "
                  f"power_difference={'unknown' if more is None else 'yes' if abs(more) > SIGNAL_MAX_DB else 'no'}")
-    return lines, all(len(us) >= 2 for us in parts.values())
+    return lines, all(sum(u["upload_s"] for u in us) >= PART_MIN_S for us in parts.values())
 
 
 def ap_is_ready(text: str) -> bool:
