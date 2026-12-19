@@ -2673,11 +2673,12 @@ static void dma_txstatus49_high_log(struct b43_wldev *dev,
 	if (d->tx_high_line_count++ >= 8)
 		return;
 	wiphy_info(dev->wl->hw->wiphy,
-		   "BCM43602 (#233) high t_us=%llu mcs=%u fallback_mcs=%d mpdus=%u ack=%u tries=%u acked=%u fallback_tries=%u fallback_acked=%u block3_tries=%u block4_tries=%u\n",
+		   "BCM43602 (#233) high t_us=%llu mcs=%u fallback_mcs=%d mpdus=%u ack=%u tries=%u acked=%u fallback_tries=%u fallback_acked=%u block3_tries=%u block4_tries=%u probe=%d\n",
 		   now_us, ieee80211_rate_get_vht_mcs(&r[0]),
 		   fallback ? ieee80211_rate_get_vht_mcs(&r[1]) : -1,
 		   status->mpdus, status->acked, tries, acked, fb_tries, fb_acked,
-		   more[0], more[1]);
+		   more[0], more[1],
+		   !!(info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE));
 }
 
 /* One frame's status. Returns its ring, NULL when it could not be matched. */
