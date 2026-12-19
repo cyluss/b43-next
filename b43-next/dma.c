@@ -2628,6 +2628,7 @@ static void dma_txstatus49_high_log(struct b43_wldev *dev,
 	unsigned int acked = (status->raw[2] >> 8) & 0xff;
 	unsigned int fb_tries = (status->raw[2] >> 16) & 0xff;
 	unsigned int fb_acked = status->raw[2] >> 24;
+	unsigned int i;
 	bool fallback = r[0].idx >= 0 && r[1].idx >= 0;
 
 	if (now_us - d->tx_high_start_us >= 100000) {
@@ -2651,6 +2652,12 @@ static void dma_txstatus49_high_log(struct b43_wldev *dev,
 	/* With one block these bits are not attempts (b43_txstatus_read_ac()). */
 	if (!fallback)
 		fb_tries = fb_acked = 0;
+	for (i = 2; fallback && i < B43_TXH_AC_RATES && r[i].idx >= 0; i++) {
+		u16 w = status->raw[3] >> (16 * (i - 2));
+
+		fb_tries += w & 0xff;
+		fb_acked += w >> 8;
+	}
 	d->tx_win_tries_count += tries + fb_tries;
 	d->tx_win_acked_count += acked + fb_acked;
 	if (r[0].idx < 0 || !(r[0].flags & IEEE80211_TX_RC_VHT_MCS) ||

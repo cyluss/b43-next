@@ -1158,6 +1158,81 @@ static void fallback_checks(void)
 	report_expect("fallback 4: none for one-stream MCS 9", r[1].idx < 0);
 }
 
+/* #233: the rates of mac80211 in the rate blocks, MCS 8, 7, 6 and 4 */
+static void chain_frame(struct ieee80211_tx_info *info, u8 chain, bool mcast,
+			struct b43_txhdr_ac *h)
+{
+	static const s8 idx[] = { 0x18, 0x17, 0x16, 0x14 };
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)frame;
+	unsigned int i;
+
+	setup(dev_find("ac49"));
+	dev.bcm43602_tx_rate_chain = chain;
+	memset(info, 0, sizeof(*info));
+	info->band = cur->band;
+	info->flags = IEEE80211_TX_CTL_FIRST_FRAGMENT;
+	info->control.vif = &vif;
+	for (i = 0; i < ARRAY_SIZE(idx); i++) {
+		info->control.rates[i].idx = idx[i];
+		info->control.rates[i].flags = VHT | W80;
+		info->control.rates[i].count = 2;
+	}
+	hdr->addr1[0] = mcast ? 0x03 : 0x02;
+	report_expect("chain: header made",
+		      !b43_generate_txhdr(&dev, (u8 *)h, &skb, info, 0x4321, NULL));
+	hdr->addr1[0] = 0x02;
+}
+
+static unsigned int blocks(const struct b43_txhdr_ac *h)
+{
+	unsigned int i;
+
+	for (i = 0; i < B43_TXH_AC_RATES; i++)
+		if (h->rate[i].rts_cts_ctl & cpu_to_le16(B43_TXH_AC_RTS_LAST_RATE))
+			return i + 1;
+	return 0;
+}
+
+static void chain_checks(void)
+{
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(&skb);
+	const struct ieee80211_tx_rate *r = info->control.rates;
+	struct ieee80211_tx_info report;
+	struct b43_txhdr_ac h, low;
+	struct b43_txstatus st;
+
+	fallback_frame(info, 0x14, VHT | W80, -1, &low);
+	chain_frame(info, 0, false, &h);
+	report_expect("chain 0: one block", blocks(&h) == 1 && r[1].idx < 0);
+	chain_frame(info, 1, false, &h);
+	report_expect("chain 1: four blocks in order",
+		      blocks(&h) == 4 && r[0].idx == 0x18 && r[1].idx == 0x17 &&
+		      r[2].idx == 0x16 && r[3].idx == 0x14);
+	report_expect("chain 1: last block is that of an MCS 4 frame",
+		      !memcmp(&h.rate[3], &low.rate[0], sizeof(low.rate[0])));
+	chain_frame(info, 2, false, &h);
+	report_expect("chain 2: the first and the last rate",
+		      blocks(&h) == 2 && r[0].idx == 0x18 && r[1].idx == 0x14 &&
+		      r[2].idx < 0);
+	report_expect("chain 2: second block is that of an MCS 4 frame",
+		      !memcmp(&h.rate[1], &low.rate[0], sizeof(low.rate[0])));
+	chain_frame(info, 1, true, &h);
+	report_expect("chain 1: one block for a group frame", blocks(&h) == 1);
+
+	/* A frame that passes at the second block: its attempts stay with it */
+	memset(&st, 0, sizeof(st));
+	st.mpdus = 1;
+	st.acked = 1;
+	st.frame_count = 3;
+	st.rate_tries[0] = 3;
+	st.rate_tries[1] = 1;
+	report_fill(&report, &st, 2, 0);
+	report_expect("chain report: 3 attempts at the first rate, 1 at the second",
+		      report.status.rates[0].count == 3 &&
+		      report.status.rates[1].count == 1 &&
+		      report.status.rates[2].idx < 0);
+}
+
 static void rate_report_checks(void)
 {
 	struct ieee80211_tx_info info;
@@ -1277,6 +1352,7 @@ static void rate_report_checks(void)
 		      info.status.ampdu_ack_len == 1);
 
 	fallback_checks();
+	chain_checks();
 	txhdr_value("rate report failed", report_failed);
 }
 

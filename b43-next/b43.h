@@ -1411,6 +1411,8 @@ struct b43_wldev {
 	u8 bcm43602_tx_2ss_mcs_max;
 	/* #233: VHT MCS of the second rate block of MCS 8 and 9, -1 for none. */
 	s8 bcm43602_tx_high_fallback_mcs;
+	/* #233: rates of mac80211 in a VHT frame: 0 first, 1 all, 2 first and last. */
+	u8 bcm43602_tx_rate_chain;
 	bool dirmap_read;
 };
 

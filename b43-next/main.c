@@ -214,6 +214,17 @@ module_param_named(bcm43602_tx_high_fallback_mcs,
 MODULE_PARM_DESC(bcm43602_tx_high_fallback_mcs, "BCM43602 (core rev 49): fallback VHT MCS of two-stream MCS 8 and 9, 0-7; -1 (default) has no fallback");
 
 /*
+ * BCM43602 (#233): which rates of mac80211 a unicast VHT frame gets on core
+ * rev 49. 0 (default): the first only. 1: all, up to four blocks. 2: the first
+ * and the last, which is the most reliable one of minstrel_ht. With 1 or 2,
+ * bcm43602_tx_high_fallback_mcs has no effect on a frame with two rates or more.
+ */
+static unsigned int modparam_bcm43602_tx_rate_chain;
+module_param_named(bcm43602_tx_rate_chain, modparam_bcm43602_tx_rate_chain,
+		   uint, 0444);
+MODULE_PARM_DESC(bcm43602_tx_rate_chain, "BCM43602 (core rev 49): rates in a unicast VHT frame: 0 (default) the first, 1 all, 2 the first and the last");
+
+/*
  * BCM43602 (#22): one receive line per second on core rev 49, to show where
  * a download stalls. Off by default.
  */
@@ -4279,10 +4290,11 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   d->tx_ampdu_single_mpdus0_count,
 		   d->tx_ampdu_single_mpdus1_count);
 	wiphy_info(dev->wl->hw->wiphy,
-		   "BCM43602 (#233) tx single at=%s bcm43602_tx_ampdu_single_resend=%u tx_ampdu_single_resend_count=%lu tx_ampdu_single_lost_count=%lu bcm43602_tx_mpdu_report=%u tx_mpdu_report_count=%lu bcm43602_tx_high_fallback_mcs=%d\n",
+		   "BCM43602 (#233) tx single at=%s bcm43602_tx_ampdu_single_resend=%u tx_ampdu_single_resend_count=%lu tx_ampdu_single_lost_count=%lu bcm43602_tx_mpdu_report=%u tx_mpdu_report_count=%lu bcm43602_tx_rate_chain=%u bcm43602_tx_high_fallback_mcs=%d\n",
 		   at, dev->bcm43602_tx_ampdu_single_resend,
 		   d->tx_ampdu_single_resend_count, d->tx_ampdu_single_lost_count,
 		   dev->bcm43602_tx_mpdu_report, d->tx_mpdu_report_count,
+		   dev->bcm43602_tx_rate_chain,
 		   dev->bcm43602_tx_high_fallback_mcs);
 	b43_txring49_state(dev, at);
 	wiphy_info(dev->wl->hw->wiphy,
@@ -7090,6 +7102,9 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 			min(modparam_bcm43602_tx_2ss_mcs_max, 9U);
 		n = modparam_bcm43602_tx_high_fallback_mcs;
 		dev->bcm43602_tx_high_fallback_mcs = n >= 0 && n <= 7 ? n : -1;
+		dev->bcm43602_tx_rate_chain =
+			modparam_bcm43602_tx_rate_chain <= 2 ?
+			modparam_bcm43602_tx_rate_chain : 0;
 	}
 
 	drain_txstatus_queue(dev);
