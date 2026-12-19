@@ -55,13 +55,22 @@ BCM_REPO="${BCM_REPO:-/home/kang/repos/bcm43602-driver}"
 # The owner of the ssh key. Only an "ap:" item needs it.
 STA_USER="$(stat -c %U "$BCM_REPO" 2>/dev/null || true)"
 AP_CHANGED=0
-# ap_set CHANNEL-WIDTH: only the readback line is kept, the rest can hold addresses.
+# ap_set CHANNEL-WIDTH: the value comes from `iw dev` on the AP host. The tool prints
+# its own readback for the onboard radio only (job 16792). No output is kept, it can
+# hold addresses.
+ap_reads() {
+  awk -v c="$1" -v w="$2" '$1 == "Interface" { ap = 0 } $1 == "type" { ap = ($2 == "AP") }
+    ap && $1 == "channel" && $2 == c && $5 == "width:" && $6 == w { ok = 1 } END { exit !ok }'
+}
 ap_set() {
   local channel="${1%-*}" width="${1#*-}" out rc=0
   AP_CHANGED=1
   out="$(runuser -u "$STA_USER" -- ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$AP_HOST" \
     python3 "$AP_TOOL" retune --channel "$channel" --width "$width" 2>&1)" || rc=$?
-  if [ "$rc" = 0 ] && grep -q -x -e "up: readback: type=AP channel=$channel width_mhz=$width" <<< "$out"; then
+  if [ "$rc" = 0 ]; then
+    out="$(runuser -u "$STA_USER" -- ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$AP_HOST" iw dev 2>&1)" || rc=$?
+  fi
+  if [ "$rc" = 0 ] && ap_reads "$channel" "$width" <<< "$out"; then
     echo "ap_set channel=$channel width_mhz=$width: pass"
     return 0
   fi

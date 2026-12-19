@@ -49,11 +49,18 @@ fi
 
 # The test AP: it writes down each call and refuses the channel AP_REFUSES.
 RUNUSER = """#!/bin/bash
+if [ "${*: -2}" = "iw dev" ]; then
+  read -r channel width < "$AP_CALLS.now"
+  printf 'phy#0\\n\\tInterface mon0\\n\\t\\ttype monitor\\n\\t\\tchannel 1 (2412 MHz), width: 20 MHz\\n'
+  printf '\\tInterface ap0\\n\\t\\ttype AP\\n\\t\\tchannel %s (5000 MHz), width: %s MHz, center1: 5000 MHz\\n' "$channel" "$width"
+  exit 0
+fi
 while [ "$1" != retune ]; do shift; done
 echo "$3-$5" >> "$AP_CALLS"
 echo "a line that must not be in the report"
 [ "$3" != "${AP_REFUSES:-none}" ] || exit 1
-echo "up: readback: type=AP channel=$3 width_mhz=$5"
+# A radio that keeps its old width: the tool reports no error.
+echo "$3 ${AP_KEEPS_WIDTH:-$5}" > "$AP_CALLS.now"
 """
 
 
@@ -170,3 +177,11 @@ def test_power_save_that_reads_back_wrong_makes_the_arm_void(tmp_path: Path) -> 
 
 def test_power_save_that_reads_back_right_passes(tmp_path: Path) -> None:
     assert power_save(tmp_path, reads="on") == "fork power_save_set on: pass\n"
+
+
+def test_grid_stops_when_the_radio_keeps_its_old_width(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("AP_KEEPS_WIDTH", "80")
+    code, grid = run_grid(tmp_path, cases={}, grid="a=ap:149-40")
+    assert code != 0
+    assert "did not take 149-40" in grid
+    assert "ap_set channel=36 width_mhz=80: pass" in grid
