@@ -20,6 +20,9 @@ With the full port trace, a missing register or cell also gets a late class
 
 A value is time-dependent when two samples of one stage differ (#220), for
 example a calibration result. report_stable() leaves it out of every stage.
+
+Each register and cell outside the count gets a reason from NOT_COUNTED (#243),
+and each op family a line in NOT_COMPARED. One without a reason stops the run.
 """
 import argparse
 import collections
@@ -32,6 +35,32 @@ NUMBER = re.compile(r'#(\d+)\s')
 # ac_trace begins its interface down with this clear (emit_core_stop in ../unit/main.c).
 DOWN = re.compile(r'\bMAC\.MCTRL val=0x00000000 mask=0x00100000\b')
 MAC_ENABLE = re.compile(r'\bMAC\.MCTRL\b.*\bval=0x([0-9a-f]+)')
+# Why a register or table cell of a stage is not in the match rate (#243).
+NOT_COUNTED = {
+    'fork-only': 'the fork writes it, macOS does not write it in this stage',
+    'not-in-every-sample': 'macOS writes it in some samples only',
+    'macos-some-bits': 'macOS writes only some of its bits, so the other bits are not known',
+    'value-varies': 'macOS writes different values in the samples',
+}
+# Op families that are in a trace and not in the match rate. PHY and RAD writes are the rate.
+NOT_COMPARED = {
+    'read': 'results of PHY and radio reads',
+    'TBL': 'header line of a table access, the cells come from the PHY writes',
+    'WRAP': 'core reset and clock control, used only to find the stages',
+    'MAC': 'MAC control and host flags, used only to find the stages',
+    'OBJ': 'shared memory and other MAC memory, used only to find the channel',
+    'REG': 'other MAC core registers, also DMA and interrupts',
+    'TPL': 'template memory of the MAC',
+    'ADDRM': 'address match memory of the MAC',
+    'AMT': 'address match table of the MAC',
+    'GPIO': 'GPIO registers of the chipcommon core',
+    'CC': 'other chipcommon registers, also clock, power and SROM reads',
+    'CORE': 'registers of other cores',
+    'PCIE': 'registers of the PCIe core',
+    'PCICFG': 'PCI configuration space',
+    'SROM': 'reads of the board data',
+    'EROM': 'reads of the core list of the chip',
+}
 LATE_CLASSES = ('late-equal', 'late-equal-written-bits', 'late-different', 'never')
 
 
@@ -111,6 +140,48 @@ def varying(maps):
     return {k for k, vals in seen.items() if len(vals) > 1}
 
 
+def exclusions(samples, *, port, counted):
+    """{key: reason} of everything that a sample or the port writes and that is not in counted.
+    samples and port are {key: (value, True when all bits are known)}. The reason comes from the
+    samples and not from the filters of compare(), so a filter that drops more has no reason here."""
+    out = {}
+    for k in set(port).union(*samples) - set(counted):
+        have = [s[k] for s in samples if k in s]
+        if not have:
+            out[k] = 'fork-only'
+        elif len(have) < len(samples):
+            out[k] = 'not-in-every-sample'
+        elif not all(known for _, known in have):
+            out[k] = 'macos-some-bits'
+        elif len({v for v, _ in have}) > 1:
+            out[k] = 'value-varies'
+        else:
+            raise ValueError(f'{k} is not in the match rate and has no reason')
+    return out
+
+
+def family(cls):
+    """The op family of a trace op, or None for the writes that the match rate compares."""
+    kind, _, op = cls.partition('.')
+    if kind in ('PHY', 'RAD'):
+        return 'read' if op in ('RD', 'RDW') else None
+    return kind
+
+
+def uncompared_ops(lines, ranges):
+    """Counts the ops in the ranges that the match rate does not compare, by family."""
+    out = collections.Counter()
+    for line in lines:
+        n, m = NUMBER.search(line), equiv.OP.search(line)
+        if n and m and any(start <= int(n[1]) <= end for start, end in ranges):
+            out[family(m[2])] += 1
+    del out[None]
+    unknown = sorted(set(out) - set(NOT_COMPARED))
+    if unknown:
+        raise ValueError(f"op families without a reason in NOT_COMPARED: {', '.join(unknown)}")
+    return out
+
+
 def before_down(lines):
     """The port trace lines before the interface down that ac_trace runs at its end.
     The clear also occurs in the bring-up, so only one after the first MAC enable counts."""
@@ -148,7 +219,12 @@ def compare(states, port, late=None):
                for c, v in cinv.items()}
     cells = collections.Counter(by_cell.values())
     late_by_reg, late_by_cell = late_classes(inv, cinv, port, late) if late else ({}, {})
-    return {'late_by_reg': late_by_reg, 'late_regs': collections.Counter(late_by_reg.values()),
+    out_regs = exclusions([{k: (v, kn == equiv.FULL) for k, (v, kn) in r.items()} for r, _ in states],
+                          port={k: (v, kn == equiv.FULL) for k, (v, kn) in port[0].items()}, counted=inv)
+    out_cells = exclusions([{c: (v, True) for c, v in t.items()} for _, t in states],
+                           port={c: (v, True) for c, v in port[1].items()}, counted=cinv)
+    return {'out_regs': collections.Counter(out_regs.values()), 'out_cells': collections.Counter(out_cells.values()),
+            'late_by_reg': late_by_reg, 'late_regs': collections.Counter(late_by_reg.values()),
             'late_by_cell': late_by_cell, 'late_cells': collections.Counter(late_by_cell.values()), 'by_cell': by_cell,
             'varying_regs': varying(full), 'varying_cells': varying([c for _, c in states]),
             'samples': len(states), 'every': len(set(full[0]).intersection(*full[1:])),
@@ -159,16 +235,21 @@ def compare(states, port, late=None):
 def score(port_trace, ops, chanspec=None, *, full_trace=None):
     """compare() of one port trace with the phases or moves of the ops files.
     full_trace is the same port trace without the cut at the first MAC enable."""
-    states = []
+    states, skipped, uncompared = [], 0, collections.Counter()
     for path in ops:
         lines = list(equiv._lines(path))
         ranges = find_ranges(lines, chanspec)
         if ranges:
-            states += with_tables([merged(m) for m in equiv.replay(lines, ranges)])
+            found = [merged(m) for m in equiv.replay(lines, ranges)]
+            kept = with_tables(found)
+            states += kept
+            skipped += len(found) - len(kept)
+            uncompared += uncompared_ops(lines, ranges)
     if not states:
         return None
     late = merged(equiv.replay(before_down(list(equiv._lines(full_trace))))) if full_trace else None
-    return compare(states, merged(equiv.replay(port_trace)), late)
+    result = compare(states, merged(equiv.replay(port_trace)), late)
+    return result | {'skipped_samples': skipped, 'uncompared_ops': uncompared}
 
 
 def scope(stages, cls, groups):
@@ -231,6 +312,18 @@ def report_stable(results):
                   f"with late {rate(with_late, total)}")
 
 
+def report_excluded(result):
+    """What the match rate of a stage leaves out, with the reason (#243). Counts only."""
+    for what, name in (('out_regs', 'registers'), ('out_cells', 'table cells')):
+        print(f'  {name} not counted: {sum(result[what].values())}')
+        for reason, n in sorted(result[what].items()):
+            print(f'    {reason} {n}: {NOT_COUNTED[reason]}')
+    print(f"  samples without a table write, not counted: {result['skipped_samples']}")
+    print('  macOS ops not compared:')
+    for name, n in sorted(result['uncompared_ops'].items()):
+        print(f'    {name} {n}: {NOT_COMPARED[name]}')
+
+
 def report(stage, result):
     print(f"{stage}: samples {result['samples']}, registers in every sample {result['every']}, "
           f"invariant {result['invariant']}")
@@ -255,6 +348,7 @@ def main(argv=None):
         print(f"{a.stage}: samples 0")
         return 1
     report(a.stage, result)
+    report_excluded(result)
     return 0
 
 
