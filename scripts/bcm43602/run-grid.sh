@@ -51,7 +51,9 @@ REF_UNIT="${REF_UNIT:-bcm43602-daily.service}"
 AP_HOST="${AP_HOST:-root@z83-arch}"
 AP_TOOL="${AP_TOOL:-/root/set_lab_testap.py}"
 AP_RESTORE="${AP_RESTORE:-36-80}"
-STA_USER="$(stat -c %U "$BCM_REPO")"
+BCM_REPO="${BCM_REPO:-/home/kang/repos/bcm43602-driver}"
+# The owner of the ssh key. Only an "ap:" item needs it.
+STA_USER="$(stat -c %U "$BCM_REPO" 2>/dev/null || true)"
 AP_CHANGED=0
 # ap_set CHANNEL-WIDTH: only the readback line is kept, the rest can hold addresses.
 ap_set() {
@@ -121,6 +123,10 @@ for arm in "${ARMS[@]}"; do
     RC=1
   fi
   cat "$dir/delivery.txt" >> "$OUT/grid.txt"
+  if grep -q -e 'arm_valid: no' "$dir/speed.txt" 2>/dev/null; then
+    echo "arm $name: void, a set value did not arrive" | tee -a "$OUT/grid.txt"
+    RC=1
+  fi
   # #184: without a station file no later arm can join either, so stop here.
   if grep -q -e '^profile  *none$' "$dir/summary.txt" 2>/dev/null; then
     echo "arm $name: no station file from the test AP (is it up?); grid stopped" | tee -a "$OUT/grid.txt"

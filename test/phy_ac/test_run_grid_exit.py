@@ -30,6 +30,10 @@ case "${!case_var:-good}" in
     echo "fork down 1 rc=0 55.1 MBytes/sec" > "$AJOB_OUT/speed.txt"
     echo "[  4]   0.00-1.00   sec  55.1 MBytes  55.1 MBytes/sec" > "$AJOB_OUT/iperf-fork-down-1.txt"
     echo "profile                      testap" > "$AJOB_OUT/summary.txt" ;;
+  void)
+    echo "fork down 1 rc=0 55.1 MBytes/sec" > "$AJOB_OUT/speed.txt"
+    echo "arm_valid: no (fork power save is not on)" >> "$AJOB_OUT/speed.txt"
+    echo "profile                      testap" > "$AJOB_OUT/summary.txt" ;;
 esac
 """
 
@@ -137,3 +141,32 @@ def test_grid_stops_when_the_access_point_refuses_the_channel(tmp_path: Path) ->
 def test_grid_without_access_point_items_does_not_touch_it(tmp_path: Path) -> None:
     run_grid(tmp_path, cases={})
     assert not (tmp_path / "ap-calls").exists()
+
+
+def test_grid_fails_and_names_an_arm_whose_value_did_not_arrive(tmp_path: Path) -> None:
+    code, grid = run_grid(tmp_path, cases={"b": "void"})
+    assert code != 0
+    assert grid.count("== arm") == 3
+    assert grid.count(": void, a set value did not arrive") == 1
+    assert "arm b: void" in grid
+
+
+def power_save(tmp_path: Path, *, reads: str) -> str:
+    """Runs power_save_set of probe-step3.sh with an `iw` that always reads back @reads."""
+    text = SCRIPT.with_name("probe-step3.sh").read_text()
+    body = text[text.index("power_save_set() {"):]
+    body = body[:body.index("\n}\n") + 3]
+    (tmp_path / "iw").write_text(f'#!/bin/bash\n[ "$4" = power_save ] && [ "$3" = get ] && echo "Power save: {reads}"\n')
+    (tmp_path / "iw").chmod(0o755)
+    (tmp_path / "run.sh").write_text(f"set -euo pipefail\nSPEED_LINES={tmp_path}/lines\n{body}power_save_set dev0 fork\n")
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", PROBE_POWER_SAVE="on")
+    subprocess.run(["bash", str(tmp_path / "run.sh")], env=env, check=True, capture_output=True)
+    return (tmp_path / "lines").read_text()
+
+
+def test_power_save_that_reads_back_wrong_makes_the_arm_void(tmp_path: Path) -> None:
+    assert "arm_valid: no" in power_save(tmp_path, reads="off")
+
+
+def test_power_save_that_reads_back_right_passes(tmp_path: Path) -> None:
+    assert power_save(tmp_path, reads="on") == "fork power_save_set on: pass\n"
