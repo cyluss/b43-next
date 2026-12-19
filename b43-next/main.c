@@ -183,6 +183,16 @@ module_param_named(bcm43602_tx_ampdu_single_resend,
 MODULE_PARM_DESC(bcm43602_tx_ampdu_single_resend, "BCM43602 (core rev 49): send a single MPDU with no ACK once more, then a BAR, 1; 0 (default) drops it");
 
 /*
+ * BCM43602 (#233): the highest VHT MCS sent on two streams or more. A higher
+ * one from rate control goes out, and is reported, as this one. MCS 8 and 9
+ * on two streams got an ACK for 5 of 183 frames sent alone.
+ */
+static unsigned int modparam_bcm43602_tx_2ss_mcs_max = 9;
+module_param_named(bcm43602_tx_2ss_mcs_max,
+		   modparam_bcm43602_tx_2ss_mcs_max, uint, 0444);
+MODULE_PARM_DESC(bcm43602_tx_2ss_mcs_max, "BCM43602 (core rev 49): highest VHT MCS sent on two streams or more, 0-9 (default 9, no limit)");
+
+/*
  * BCM43602 (#22): one receive line per second on core rev 49, to show where
  * a download stalls. Off by default.
  */
@@ -7052,6 +7062,8 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 		dev->bcm43602_tx_ampdu_single_ack = n;
 		dev->bcm43602_tx_ampdu_single_resend =
 			modparam_bcm43602_tx_ampdu_single_resend;
+		dev->bcm43602_tx_2ss_mcs_max =
+			min(modparam_bcm43602_tx_2ss_mcs_max, 9U);
 	}
 
 	drain_txstatus_queue(dev);

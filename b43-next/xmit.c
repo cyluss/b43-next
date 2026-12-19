@@ -335,6 +335,9 @@ static bool b43_tx_rate_get(struct b43_wldev *dev,
 		if ((!r->bw && r->nss <= 2 && r->rate == 9) ||
 		    (r->bw == 2 && r->nss == 3 && r->rate == 6))
 			r->rate--;
+		/* BCM43602 (#233), see modparam_bcm43602_tx_2ss_mcs_max. */
+		if (dev->dev->core_rev == 49 && r->nss >= 2)
+			r->rate = min(r->rate, dev->bcm43602_tx_2ss_mcs_max);
 		r->ofdm = b43_mcs_ofdm_rate(r->rate);
 	} else {
 		if (!b43_tx_ht_ok(band, t))

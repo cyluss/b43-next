@@ -1390,6 +1390,8 @@ struct b43_wldev {
 	 * BAR follows a second miss.
 	 */
 	bool bcm43602_tx_ampdu_single_resend;
+	/* #233: highest VHT MCS on two streams or more, 9 for no limit. */
+	u8 bcm43602_tx_2ss_mcs_max;
 	bool dirmap_read;
 };
 
