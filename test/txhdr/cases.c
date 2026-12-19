@@ -1233,6 +1233,60 @@ static void chain_checks(void)
 		      report.status.rates[2].idx < 0);
 }
 
+/* #233: the header of a VHT rate on device @name with the three rate switches */
+static void limit_frame(const char *name, s8 idx, u8 mcs_max, s8 fallback,
+			u8 chain, struct b43_txhdr_ac *h)
+{
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(&skb);
+	unsigned int i;
+
+	setup(dev_find(name));
+	dev.bcm43602_tx_2ss_mcs_max = mcs_max;
+	dev.bcm43602_tx_high_fallback_mcs = fallback;
+	dev.bcm43602_tx_rate_chain = chain;
+	memset(info, 0, sizeof(*info));
+	memset(h, 0, sizeof(*h));
+	info->band = cur->band;
+	info->flags = IEEE80211_TX_CTL_FIRST_FRAGMENT;
+	info->control.vif = &vif;
+	for (i = 0; i < IEEE80211_TX_MAX_RATES; i++)
+		info->control.rates[i].idx = -1;
+	info->control.rates[0].idx = idx;
+	info->control.rates[0].flags = VHT | W80;
+	info->control.rates[0].count = 2;
+	info->control.rates[1].idx = 0x14;
+	info->control.rates[1].flags = VHT | W80;
+	info->control.rates[1].count = 2;
+	report_expect("limit: header made",
+		      !b43_generate_txhdr(&dev, (u8 *)h, &skb, info, 0x4321, NULL));
+}
+
+static void limit_checks(void)
+{
+	struct b43_txhdr_ac a, b;
+
+	limit_frame("ac49", 0x18, 7, -1, 0, &a);
+	limit_frame("ac49", 0x17, 9, -1, 0, &b);
+	report_expect("limit 7: two-stream MCS 8 goes out as MCS 7",
+		      !memcmp(&a.rate[0], &b.rate[0], sizeof(a.rate[0])));
+	limit_frame("ac49", 0x18, 9, -1, 0, &a);
+	report_expect("limit 9: two-stream MCS 8 stays",
+		      memcmp(&a.rate[0], &b.rate[0], sizeof(a.rate[0])));
+	limit_frame("ac49", 0x09, 7, -1, 0, &a);
+	limit_frame("ac49", 0x09, 9, -1, 0, &b);
+	report_expect("limit 7: one-stream MCS 9 stays",
+		      !memcmp(a.rate, b.rate, sizeof(a.rate)));
+
+	/* Another AC chip sends the same with each switch set */
+	limit_frame("ac-5g80", 0x18, 9, -1, 0, &a);
+	limit_frame("ac-5g80", 0x18, 7, -1, 0, &b);
+	report_expect("other chip: no MCS limit", !memcmp(a.rate, b.rate, sizeof(a.rate)));
+	limit_frame("ac-5g80", 0x18, 9, 2, 0, &b);
+	report_expect("other chip: no fallback switch", !memcmp(a.rate, b.rate, sizeof(a.rate)));
+	limit_frame("ac-5g80", 0x18, 9, -1, 2, &b);
+	report_expect("other chip: no rate chain switch", !memcmp(a.rate, b.rate, sizeof(a.rate)));
+}
+
 /* #283: an A-MPDU of which all MPDUs are sent again, the last one too */
 static void resend_report_checks(void)
 {
@@ -1373,6 +1427,7 @@ static void rate_report_checks(void)
 
 	fallback_checks();
 	chain_checks();
+	limit_checks();
 	resend_report_checks();
 	txhdr_value("rate report failed", report_failed);
 }

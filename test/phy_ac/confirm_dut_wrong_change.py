@@ -100,6 +100,27 @@ CHANGES = {
         "(false && !r->bw && r->nss <= 2 && r->rate == 9)",
         frozenset({"txhdr"}),
     ),
+    "mcs_limit_on_other_chips": WrongChange(
+        "wrong rate",
+        XMIT,
+        "if (dev->dev->core_rev == 49 && r->nss >= 2)",
+        "if (r->nss >= 2)",
+        frozenset({"txhdr"}),
+    ),
+    "mcs_limit_on_one_stream": WrongChange(
+        "wrong rate",
+        XMIT,
+        "if (dev->dev->core_rev == 49 && r->nss >= 2)",
+        "if (dev->dev->core_rev == 49)",
+        frozenset({"txhdr"}),
+    ),
+    "fallback_for_one_stream": WrongChange(
+        "wrong rate",
+        XMIT,
+        "t[0].enc == B43_TX_VHT && t[0].nss >= 2 && t[0].rate >= 8)",
+        "t[0].enc == B43_TX_VHT && t[0].rate >= 8)",
+        frozenset({"txhdr"}),
+    ),
     "status_fallback_rate_count": WrongChange(
         "wrong rate in the status",
         XMIT,
