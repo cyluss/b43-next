@@ -2628,6 +2628,7 @@ static void dma_txstatus49_high_log(struct b43_wldev *dev,
 	unsigned int acked = (status->raw[2] >> 8) & 0xff;
 	unsigned int fb_tries = (status->raw[2] >> 16) & 0xff;
 	unsigned int fb_acked = status->raw[2] >> 24;
+	unsigned int more[2] = {};	/* blocks 3 and 4 */
 	unsigned int i;
 	bool fallback = r[0].idx >= 0 && r[1].idx >= 0;
 
@@ -2655,6 +2656,7 @@ static void dma_txstatus49_high_log(struct b43_wldev *dev,
 	for (i = 2; fallback && i < B43_TXH_AC_RATES && r[i].idx >= 0; i++) {
 		u16 w = status->raw[3] >> (16 * (i - 2));
 
+		more[i - 2] = w & 0xff;
 		fb_tries += w & 0xff;
 		fb_acked += w >> 8;
 	}
@@ -2671,10 +2673,11 @@ static void dma_txstatus49_high_log(struct b43_wldev *dev,
 	if (d->tx_high_line_count++ >= 8)
 		return;
 	wiphy_info(dev->wl->hw->wiphy,
-		   "BCM43602 (#233) high t_us=%llu mcs=%u fallback_mcs=%d mpdus=%u ack=%u tries=%u acked=%u fallback_tries=%u fallback_acked=%u\n",
+		   "BCM43602 (#233) high t_us=%llu mcs=%u fallback_mcs=%d mpdus=%u ack=%u tries=%u acked=%u fallback_tries=%u fallback_acked=%u block3_tries=%u block4_tries=%u\n",
 		   now_us, ieee80211_rate_get_vht_mcs(&r[0]),
 		   fallback ? ieee80211_rate_get_vht_mcs(&r[1]) : -1,
-		   status->mpdus, status->acked, tries, acked, fb_tries, fb_acked);
+		   status->mpdus, status->acked, tries, acked, fb_tries, fb_acked,
+		   more[0], more[1]);
 }
 
 /* One frame's status. Returns its ring, NULL when it could not be matched. */
