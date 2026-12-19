@@ -11,12 +11,15 @@ power_save: off, on
 IF [band] = "2g" THEN [channel] = "6";
 IF [band] = "5g" THEN [channel] <> "6";
 IF [band] = "2g" THEN [width] = "20";
+# 149 to 161 is one 80 MHz channel. It is held out below.
+IF [channel] = "149" THEN [width] <> "80";
 
 # The default settings: first, in the middle and last.
 #@default 5g 36 80 9 off
 
-# Held out: for a final check only. No tuning run and no capture uses them.
-# Channel 44 at 80 MHz has the same centre as channel 36, so it is a weak check.
+# Held out: for a final check only. Do not tune on them.
+# Channel 44 at 80 MHz has the same centre as channel 36, so 157 is used there.
+# A macOS capture exists for that 80 MHz channel. The speed was not tuned on it.
 #@holdout 5g 44 20 9 off
 #@holdout 5g 44 40 9 off
-#@holdout 5g 44 80 9 off
+#@holdout 5g 157 80 9 off

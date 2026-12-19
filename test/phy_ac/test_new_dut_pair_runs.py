@@ -41,6 +41,16 @@ class PairRuns(unittest.TestCase):
         kinds = [r[0] for r in self.rows[1:] if r[0] != "holdout"]
         self.assertEqual((kinds[0], kinds[-1], kinds.count("default")), ("default", "default", 3))
 
+    def test_held_out_80_mhz_channel_is_no_pair_run(self):
+        self.assertNotIn(("149", "80"), {r[1:3] for r in self.pairs})
+        self.assertIn(("holdout", "5g", "157", "80", "9", "off"), self.rows)
+
+    def test_grid_line_sets_the_station_and_the_access_point(self):
+        arms = tool.grid_line(self.rows, ["x=1"]).split("/")
+        self.assertEqual(len(arms), len(self.pairs) + 3)
+        self.assertEqual(arms[0], "d1=ap:36-80,ps:off,bcm43602_tx_2ss_mcs_max=9,x=1")
+        self.assertFalse([arm for arm in arms if "ap:44-" in arm or "ap:157-" in arm])
+
     def test_channel_44_is_only_held_out(self):
         self.assertEqual({r[0] for r in self.rows if "44" in r}, {"holdout"})
         with self.assertRaises(ValueError):

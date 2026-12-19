@@ -19,6 +19,11 @@
 #   name=value. The value is not logged. speed.txt gets
 #   "arm_arg <param>: pass|fail"; a fail adds "arm_valid: no".
 #   Example: GRID='a=/b=make:tpc80'.
+#   #267: an item "ap:CHANNEL-WIDTH" (ap:149-40) restarts the test AP on that
+#   channel and width before the arm, with `retune` of AP_TOOL on AP_HOST. The
+#   AP keeps it for the next arms, and goes to AP_RESTORE (36-80) at the end.
+#   The grid stops when the AP does not read back the values. An item "ps:on"
+#   or "ps:off" sets the power save of the station (probe-step3.sh), not of the AP.
 # Each arm writes into $AJOB_OUT/arm-<name>/. grid.txt lists every arm's
 # speed lines. The exit code is 1 when a probe run fails its cleanup, when an
 # arm has no fork speed value, or when the test AP gives no station file (#184;
@@ -43,6 +48,30 @@ RC=0
 . "$HERE/ref-diag.sh"
 REF_UNIT="${REF_UNIT:-bcm43602-daily.service}"
 : > "$OUT/grid.txt"
+AP_HOST="${AP_HOST:-root@z83-arch}"
+AP_TOOL="${AP_TOOL:-/root/set_lab_testap.py}"
+AP_RESTORE="${AP_RESTORE:-36-80}"
+STA_USER="$(stat -c %U "$BCM_REPO")"
+AP_CHANGED=0
+# ap_set CHANNEL-WIDTH: only the readback line is kept, the rest can hold addresses.
+ap_set() {
+  local channel="${1%-*}" width="${1#*-}" out rc=0
+  AP_CHANGED=1
+  out="$(runuser -u "$STA_USER" -- ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$AP_HOST" \
+    python3 "$AP_TOOL" retune --channel "$channel" --width "$width" 2>&1)" || rc=$?
+  if [ "$rc" = 0 ] && grep -q -x -e "up: readback: type=AP channel=$channel width_mhz=$width" <<< "$out"; then
+    echo "ap_set channel=$channel width_mhz=$width: pass"
+    return 0
+  fi
+  echo "ap_set channel=$channel width_mhz=$width: fail (exit $rc)"
+  return 1
+}
+ap_restore() {
+  [ "$AP_CHANGED" = 1 ] || return 0
+  ap_set "$AP_RESTORE" | tee -a "$OUT/grid.txt"
+}
+# Also when the script stops early; the normal end restores before the summary.
+trap 'ap_restore || true' EXIT
 IFS='/' read -r -a ARMS <<< "$GRID"
 for arm in "${ARMS[@]}"; do
   name="${arm%%=*}"
@@ -50,18 +79,22 @@ for arm in "${ARMS[@]}"; do
   # #31: items "ref:NAME=VALUE" go to REF_SET, the rest to the fork.
   args=""
   makers=""
+  ap=""
+  ps=""
   dset="${REF_SET:-}"
   IFS=',' read -r -a items <<< "$rest"
   for it in "${items[@]}"; do
     case "$it" in
       ref:*) dset="${dset:+$dset,}${it#ref:}" ;;
+      ap:*) ap="${it#ap:}" ;;
+      ps:*) ps="${it#ps:}" ;;
       make:*) makers="${makers:+$makers,}${it#make:}" ;;
       *) args="${args:+$args,}$it" ;;
     esac
   done
   dir="$OUT/arm-$name"
   mkdir -p "$dir"
-  echo "== arm $name: ${args:-default} arg_makers: ${makers:-none} ref_set: ${dset:-none}" | tee -a "$OUT/grid.txt"
+  echo "== arm $name: ${args:-default} arg_makers: ${makers:-none} ref_set: ${dset:-none} ap: ${ap:-as it is} power_save: ${ps:-as it is}" | tee -a "$OUT/grid.txt"
   # #217: a broken radio from the arm before can stop the whole computer.
   if ! diag_radio_check "$REF_UNIT" > "$dir/radio-check.txt"; then
     cat "$dir/radio-check.txt" >> "$OUT/grid.txt"
@@ -70,9 +103,14 @@ for arm in "${ARMS[@]}"; do
     break
   fi
   cat "$dir/radio-check.txt" >> "$OUT/grid.txt"
+  if [ -n "$ap" ] && ! ap_set "$ap" >> "$OUT/grid.txt"; then
+    echo "arm $name: the test AP did not take $ap; grid stopped" | tee -a "$OUT/grid.txt"
+    RC=1
+    break
+  fi
   r=0
   AJOB_OUT="$dir" PROBE_SPEED=1 PROBE_READBACK="$READBACK" PROBE_EXTRA_ARGS="${args//,/ }" \
-    PROBE_ARG_MAKERS="$makers" REF_SET="$dset" \
+    PROBE_ARG_MAKERS="$makers" REF_SET="$dset" PROBE_POWER_SAVE="$ps" \
     bash "$HERE/probe-step3.sh" "$KO" > "$dir/probe.log" 2>&1 || r=$?
   echo "probe exit $r" | tee -a "$OUT/grid.txt"
   [ "$r" = 0 ] || RC=1
@@ -94,5 +132,7 @@ for arm in "${ARMS[@]}"; do
     RC=1
   fi
 done
+ap_restore || RC=1
+AP_CHANGED=0
 cat "$OUT/grid.txt"
 exit "$RC"

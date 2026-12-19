@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Writes a short list of runs in which each legal pair of settings occurs (#267).
 
-Usage: python3 new_dut_pair_runs.py [--model FILE] [--seed N]
+Usage: python3 new_dut_pair_runs.py [--model FILE] [--seed N] [--grid [--add ARG]]
+--grid prints the GRID value for run-grid.sh, without the held-out runs. --add puts
+a module argument into each arm.
 
 The model has the PICT format, with the small part that pairs.pict uses:
 "name: value, value" and IF [a] = "x" THEN [b] = "y"; (or <>). Two comment forms
@@ -86,11 +88,30 @@ def table(text, seed):
     return [("kind", *settings), *rows, *(("holdout", *run) for run in holdout)]
 
 
+def grid_line(rows, add):
+    """The arms d1, p1 ... for run-grid.sh."""
+    count, arms = {"default": 0, "pair": 0}, []
+    for kind, *values in rows[1:]:
+        if kind not in count:
+            continue
+        count[kind] += 1
+        at = dict(zip(rows[0][1:], values))
+        items = [f"ap:{at['channel']}-{at['width']}", f"ps:{at['power_save']}",
+                 f"bcm43602_tx_2ss_mcs_max={at['mcs_max']}", *add]
+        arms.append(f"{kind[0]}{count[kind]}={','.join(items)}")
+    return "/".join(arms)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--model", type=pathlib.Path, default=pathlib.Path(__file__).with_name("pairs.pict"))
     p.add_argument("--seed", type=int, default=267)
+    p.add_argument("--grid", action="store_true")
+    p.add_argument("--add", action="append", default=[])
     a = p.parse_args()
+    if a.grid:
+        print(grid_line(table(a.model.read_text(), a.seed), a.add))
+        return 0
     for row in table(a.model.read_text(), a.seed):
         print(*row, sep="\t")
     return 0
