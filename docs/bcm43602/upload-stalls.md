@@ -12,7 +12,7 @@ This page keeps what was tested, so that nobody tests it again. The full record 
 | H8: the microcode does not try again | refuted | Job 16749: most lost frames had 7 attempts or more, all at one rate. |
 | H10: the transmit power is too high | refuted | Job 16753: with less power, MCS 8 stayed at 5 % and the uploads failed. |
 | H12: the stalls are random and the limit has no effect | refuted | Job 16760: the lowest mean with the limit (19.0 MB/s) is above the highest mean without it (18.3 MB/s). |
-| H13: the driver reports wrong results to rate control | refuted | Job 16779, see below. |
+| H13: the report of statuses that name one MPDU starts the stalls | refuted | Job 16779, see below. |
 | H14: rate control uses MCS 8 and 9 as often with another report | agrees | Job 16779: 3.6 and 4.1 % of the attempts by default, 3.3 and 3.8 % with the other report. |
 | H15: a failed frame at MCS 8 or 9 has no lower rate to use | open | Job 16788 tests it, see below. |
 
@@ -27,7 +27,8 @@ This page keeps what was tested, so that nobody tests it again. The full record 
 | other report 2 | 84.5 % | 53.7 % | 13.3 % | 13.2 % | 10 of 30 |
 | default 2 | 82.2 % | 47.3 % | 14.7 % | 15.0 % | 14 of 30 |
 
-- The limit was set before the run: 70 % or more at MCS 6 means that the report is right.
+- The limit was set before the run: 70 % or more at MCS 6 refutes the report fault that the table showed.
+- The report has another fault, #283. At two-stream MCS 8 and 9 `rc_stats` shows 15.7 % in job 16788, and the chip counts 0.2 %.
 - Both groups have 16 stalled seconds of 60. The other report does not help. The run does not show that it harms.
 
 ### What misled us
@@ -47,7 +48,7 @@ This is not a wrong fallback rate. There is none.
 
 - `b43_generate_txhdr_ac()` writes one rate block on core rev 49. It removes the other rates of mac80211.
 - `b43_dma_ampdu_resend()` sends a lost MPDU again with the same rates.
-- Thus the 13 to 15 % at MCS 8 are not successes of a lower rate.
+- Thus the 13 to 15 % at MCS 8 are not successes of a lower rate. They come from the report fault of #283.
 
 Test: `bcm43602_tx_high_fallback_mcs=4` adds a second block at MCS 4 to each two-stream frame at MCS 8 or 9.
 The run is void for H15 when the chip counts no attempt in the second block.
