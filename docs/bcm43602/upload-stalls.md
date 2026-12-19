@@ -1,0 +1,57 @@
+# Upload stalls: hypotheses and dead ends
+
+The upload of the BCM43602 (core rev 49) stops for whole seconds in some driver starts.
+A stalled second has less than 1 MB/s. All runs used channel 36 at 80 MHz.
+This page keeps what was tested, so that nobody tests it again. The full record is issue #233.
+
+## State
+
+| Hypothesis | State | Evidence |
+|---|---|---|
+| H6: two-stream MCS 8 and 9 start the stalls | agrees | Job 16760: 17 stalled seconds in 4 default starts, 0 in 4 starts with MCS 7 as the limit. The limit does not show why. |
+| H8: the microcode does not try again | refuted | Job 16749: most lost frames had 7 attempts or more, all at one rate. |
+| H10: the transmit power is too high | refuted | Job 16753: with less power, MCS 8 stayed at 5 % and the uploads failed. |
+| H12: the stalls are random and the limit has no effect | refuted | Job 16760: the lowest mean with the limit (19.0 MB/s) is above the highest mean without it (18.3 MB/s). |
+| H13: the driver reports wrong results to rate control | refuted | Job 16779, see below. |
+| H14: rate control uses MCS 8 and 9 as often with another report | agrees | Job 16779: 3.6 and 4.1 % of the attempts by default, 3.3 and 3.8 % with the other report. |
+| H15: a failed frame at MCS 8 or 9 has no lower rate to use | open | Job 16788 tests it, see below. |
+
+## Dead end: the report to rate control (H13)
+
+`rc_stats` of mac80211 in job 16779, two streams at 80 MHz. Acknowledged share of the attempts in the speed tests:
+
+| Start | MCS 6 | MCS 7 | MCS 8 | MCS 9 | Stalled seconds |
+|---|---|---|---|---|---|
+| default 1 | 81.9 % | 49.3 % | 13.6 % | 13.0 % | 2 of 30 |
+| other report 1 | 84.0 % | 52.8 % | 13.8 % | 12.1 % | 6 of 30 |
+| other report 2 | 84.5 % | 53.7 % | 13.3 % | 13.2 % | 10 of 30 |
+| default 2 | 82.2 % | 47.3 % | 14.7 % | 15.0 % | 14 of 30 |
+
+- The limit was set before the run: 70 % or more at MCS 6 means that the report is right.
+- Both groups have 16 stalled seconds of 60. The other report does not help. The run does not show that it harms.
+
+### What misled us
+
+An earlier table gave 7 % at MCS 6 and 0 % at MCS 8. It did not come from `rc_stats`.
+
+- It counted only status reports that name one MPDU. The log also keeps 60 of them a second at most.
+- Such reports are rare. In job 16779 the driver counted 1133 and 1328 of them in two starts. Each start had about 900000 attempts.
+- A report that names one MPDU can hold the attempts of a whole A-MPDU. The table counted it as one frame.
+- Most data goes out in longer A-MPDUs. The table did not have them.
+
+Rule: read `rc_stats` first. A log line of one kind of status is not a sample of all frames.
+
+## Open: no lower rate (H15)
+
+This is not a wrong fallback rate. There is none.
+
+- `b43_generate_txhdr_ac()` writes one rate block on core rev 49. It removes the other rates of mac80211.
+- `b43_dma_ampdu_resend()` sends a lost MPDU again with the same rates.
+- Thus the 13 to 15 % at MCS 8 are not successes of a lower rate.
+
+Test: `bcm43602_tx_high_fallback_mcs=4` adds a second block at MCS 4 to each two-stream frame at MCS 8 or 9.
+The run is void for H15 when the chip counts no attempt in the second block.
+
+## Not the cause so far
+
+- 80 MHz power tables: with `bcm43602_lut80=1` the three tables equal macOS in 128 of 128 cells (job 16727). The upload did not go up in both rounds (job 16728). The stalls hide small effects there, so the test needs a repeat without stalls.
