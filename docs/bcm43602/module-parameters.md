@@ -61,16 +61,16 @@ Numbers with `#` are issues of this fork.
 | `bcm43602_r33_macos` | chip 0xaa52, PHY rev 18 | #144 | under test | #144 has the grid on channels 149 to 161. #218 no longer needs the arm. |
 | `bcm43602_clip_macos` | chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz | #145 | under test | #145 has the grid on channels 149 to 161. #218 no longer needs the arm. |
 | `bcm43602_lpf49_macos` | chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz | #195 | test arm, no effect shown | A pull request removes it. #195 keeps the read-back of job 16526. |
-| `bcm43602_afe728_macos` | chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz | #195, #218 | test arm, no effect shown | #218 names the arms that break the radio. A pull request then removes the parameter. |
+| `bcm43602_afe728_macos` | chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz | #195, #218 | equal to macOS, effect not known | #218 names the arms that break the radio. A run that saves the success of each rate then shows no harm. |
 | `bcm43602_radio_init_3c` | chip 0xaa52, PHY rev 18 | #204 | under test | #204 shows why the bit does not stay on the chip, or closes without a grid. |
 | `bcm43602_txpwr_radio_65d` | chip 0xaa52, PHY rev 18, 2.4 GHz | #179 | equal to macOS, effect not known | A run on 2.4 GHz shows that the write arrives and does no harm. |
-| `bcm43602_reset_init_macos` | chip 0xaa52, PHY rev 18 | #207, #218 | test arm, no effect shown | #218 names the arms that break the radio. A pull request then removes the parameter. |
-| `bcm43602_phy0020_macos` | chip 0xaa52, PHY rev 18 | #209, #218 | test arm, no effect shown | #218 names the arms that break the radio. A pull request then removes the parameter. |
+| `bcm43602_reset_init_macos` | chip 0xaa52, PHY rev 18 | #207, #218 | equal to macOS, effect not known | #218 names the arms that break the radio. A run that saves the success of each rate then shows no harm. |
+| `bcm43602_phy0020_macos` | chip 0xaa52, PHY rev 18 | #209, #218 | equal to macOS, effect not known | #218 names the arms that break the radio. A run that saves the success of each rate then shows no harm. |
 | `bcm43602_pwrdet_reset_macos` | chip 0xaa52, PHY rev 18 | #163 | equal to macOS, effect not known | A new grid without stalls shows no upload loss of 5 % or more. With a loss, the arm goes. |
-| `bcm43602_ana_reset_macos` | chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz | #198, #218 | test arm, no effect shown | #218 names the arms that break the radio. A pull request then removes the parameter. |
+| `bcm43602_ana_reset_macos` | chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz | #198, #218 | equal to macOS, effect not known | #218 names the arms that break the radio. A run that saves the success of each rate then shows no harm. |
 | `bcm43602_reg_reset_macos` | chip 0xaa52, PHY rev 18 | #200 | under test | #200 names the write that stops the association, or closes without a name. |
-| `bcm43602_r176_macos` | chip 0xaa52, PHY rev 18 | #200, #218 | test arm, no effect shown | #218 names the arms that break the radio. A pull request then removes the parameter. |
-| `bcm43602_chan_setup_macos` | chip 0xaa52, PHY rev 18 | #202, #218 | test arm, no effect shown | #218 tests group 1 alone and names the arms that break the radio. The parameter then goes. |
+| `bcm43602_r176_macos` | chip 0xaa52, PHY rev 18 | #200, #218 | equal to macOS, effect not known | #218 names the arms that break the radio. A run that saves the success of each rate then shows no harm. |
+| `bcm43602_chan_setup_macos` | chip 0xaa52, PHY rev 18 | #202, #218 | equal to macOS, effect not known | #218 tests group 1 alone and names the arms that break the radio. A run that saves the success of each rate then shows no harm. |
 | `bcm43602_txpwr_idx` | core rev 49 | #2, #142 | diagnostic | #142 closes. The function then moves to the debug build. |
 | `bcm43602_tx_cores` | core rev 49 | #2, #233 | diagnostic | #233 decides H22, the test of single cores. The function then moves to the debug build. |
 | `bcm43602_txant` | core rev 49 | #241, #272 | diagnostic | #241 and #272 close. The function then moves to the debug build. |
@@ -114,12 +114,6 @@ Numbers with `#` are issues of this fork.
 - `bcm43602_rx_lazy_reg_value` and `bcm43602_dma0_irq_mask_stock`: the changed bits were on the chip.
 - The number of interrupts for each frame did not change. This does not depend on the speed.
 - `bcm43602_lpf49_macos`: the written value was on 0 of 3 cores after the association (one probe).
-- The other arms had their macOS values on the chip in each probe of the grids.
-- Jobs 16675 to 16680 compared their mean speed with the default. No arm was 5 % faster.
-- These grids cannot show a smaller effect. Their issues do not list stalls or the success of each rate.
-- `bcm43602_reset_init_macos` and `bcm43602_phy0020_macos` ran on channel 149 only.
-- Group 1 of `bcm43602_chan_setup_macos` has no speed run. Its register already equals macOS with the arm off.
-- All arms together leave the radio broken for the next driver (#217). #218 needs the arms to find the cause.
 
 ### Equal to macOS, effect not known
 
@@ -127,6 +121,13 @@ Numbers with `#` are issues of this fork.
 - `bcm43602_afe728`: job 13982 was at 20 MHz. It cannot show an upload change below about 40 %.
 - `bcm43602_txpwr_radio_65d`: no device run on 2.4 GHz is recorded.
 - `bcm43602_pwrdet_reset_macos`: in job 16402 one of three blocks had 6.7 % less upload with the arm on.
+- `bcm43602_afe728_macos`, `bcm43602_ana_reset_macos`, `bcm43602_r176_macos`, `bcm43602_chan_setup_macos`,
+  `bcm43602_reset_init_macos` and `bcm43602_phy0020_macos` had their macOS values on the chip in each probe of the grids.
+- Jobs 16675 to 16680 compared their mean speed with the default. No arm was 5 % faster.
+- These grids cannot show a smaller effect. Their issues do not list stalls or the success of each rate.
+- `bcm43602_reset_init_macos` and `bcm43602_phy0020_macos` ran on channel 149 only.
+- Group 1 of `bcm43602_chan_setup_macos` has no speed run. Its register already equals macOS with the arm off.
+- All arms together leave the radio broken for the next driver (#217). #218 needs the arms to find the cause.
 
 ### Under test
 
