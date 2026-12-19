@@ -30,6 +30,47 @@
 
 Each row adds up to 227.
 
+## What is not compared
+
+The match rate compares the last written value of PHY registers, radio registers and PHY table cells.
+A rate of 100 % would say nothing about the items below.
+
+| Item | Compared |
+|---|---|
+| Order of the writes | no |
+| Delay between the writes | no |
+| Values that are written and then replaced in the same stage | no, only the last value counts |
+| Results of PHY and radio reads (`read`) | no |
+| PHY tables | yes, the last value of each cell. The header lines (`TBL`) are not used |
+| Core reset and clock control (`WRAP`) | no, used only to find the stages |
+| MAC control and host flags (`MAC`) | no, used only to find the stages |
+| Shared memory (`OBJ`) | no, used only to find the channel |
+| MAC core registers, with DMA and interrupts (`REG`) | no |
+| Template memory (`TPL`), address match (`ADDRM`, `AMT`) | no |
+| GPIO (`GPIO`) | no |
+| PMU and PLL | no |
+| Writes after the first MAC enable | no. `late.tsv` shows a missing register that comes later |
+
+`run_grid.py` prints the number of registers and cells that each stage leaves out. The reasons are:
+
+| Reason | Meaning |
+|---|---|
+| `fork-only` | The fork writes it. macOS does not write it in this stage. The rate does not fall. |
+| `not-in-every-sample` | macOS writes it in some samples only. |
+| `macos-some-bits` | macOS writes only some of its bits. |
+| `value-varies` | macOS writes different values in the samples, for example a calibration result. |
+
+Two more rules change the count:
+
+- `PHY 0x0460` and `PHY 0x0410` have bits that the chip reads back clear. `equiv.py` clears these bits on both sides.
+- `PHY 0x000d`, `PHY 0x000e`, `PHY 0x000f`, `PHY 0x0010` and `PHY 0x0011` are the table port. Their writes count as table cells.
+
+The run stops when a register, a cell or an op family is left out without a reason.
+`test/phy_ac/test_trace_match_exclusions.py` tests this.
+
+`scope.tsv` has a row only for a register that is different or missing in one stage or more.
+So the table above does not show the registers that are equal in all stages.
+
 ## How to repeat
 
 - Run `acoord job run trace-match`. The recipe makes two jobs.

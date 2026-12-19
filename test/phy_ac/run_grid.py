@@ -136,6 +136,7 @@ def main(argv=None):
     results = {'init': grid.score(port, files, full_trace=full)}
     grid.report('init', results['init'])
     grid.report_late(results['init'])
+    grid.report_excluded(results['init'])
 
     for cell, channel, width, chanspec in CELLS:
         ops = phase_file(a.board, cell, 'sta')
@@ -146,6 +147,7 @@ def main(argv=None):
         results[cell] = grid.score(port, [ops], chanspec, full_trace=full)
         grid.report('move', results[cell])
         grid.report_late(results[cell])
+        grid.report_excluded(results[cell])
     grid.report_stable(results)
     write_scope(a.out / 'scope.tsv', results)
     write_late(a.out / 'late.tsv', results)
