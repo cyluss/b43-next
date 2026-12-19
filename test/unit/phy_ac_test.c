@@ -521,6 +521,77 @@ static int b43_phy_ac_pwrdet_reset_selftest(void)
 	return fails;
 }
 
+/*
+ * Self-test of the #294 arm (bcm43602_txcal_rfctl_macos). Off (bit 0 clear),
+ * or not chip 0xaa52 PHY rev 18: every entry of b43_phy_ac_b2j_ops. On: all
+ * but the four writes of 0x?727 and 0x?73c that macOS does not make, and no
+ * other entry writes those bits. Returns the count of failures.
+ */
+static int b43_phy_ac_txcal_rfctl_selftest(void)
+{
+	static const struct {
+		unsigned int param;
+		u16 chip;
+		u8 rev;
+		bool on;
+	} gate[] = {
+		{ 0, 0xaa52, 18, false },
+		{ 0xfffe, 0xaa52, 18, false },
+		{ 1, 0xaa52, 18, true },
+		{ 0xffff, 0xaa52, 18, true },
+		{ 1, 0xaa52, 17, false },
+		{ 1, 0xaa52, 1, false },
+		{ 1, 0x4360, 18, false },
+	};
+	static const struct {
+		u16 reg, mask;
+	} left_out[] = {
+		{ 0x0727, 0x0002 }, { 0x073c, 0x000e },
+		{ 0x0727, 0x0001 }, { 0x073c, 0x0001 },
+	};
+	const unsigned int all = ARRAY_SIZE(b43_phy_ac_b2j_ops);
+	unsigned int n = b43_phy_ac_txcal_rfctl_count(all, true);
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		if (b43_phy_ac_txcal_rfctl_on(gate[i].param, gate[i].chip,
+					      gate[i].rev) != gate[i].on) {
+			fprintf(stderr, "capdiff: txcal_rfctl gate case %u FAIL\n", i);
+			fails++;
+		}
+	}
+	if (b43_phy_ac_txcal_rfctl_count(all, false) != all ||
+	    n + ARRAY_SIZE(left_out) != all) {
+		fprintf(stderr, "capdiff: txcal_rfctl count FAIL\n");
+		return fails + 1;
+	}
+	for (i = 0; i < ARRAY_SIZE(left_out); i++) {
+		if (b43_phy_ac_b2j_ops[n + i].reg_off != left_out[i].reg ||
+		    b43_phy_ac_b2j_ops[n + i].mask_bits != left_out[i].mask) {
+			fprintf(stderr, "capdiff: txcal_rfctl entry %u FAIL\n", i);
+			fails++;
+		}
+	}
+	for (i = 0; i < n; i++) {
+		u16 reg = b43_phy_ac_b2j_ops[i].reg_off;
+		u16 mask = b43_phy_ac_b2j_ops[i].mask_bits;
+
+		if ((reg == 0x0727 && (!mask || mask & 0x0003)) ||
+		    (reg == 0x073c && (!mask || mask & 0x000f))) {
+			fprintf(stderr, "capdiff: txcal_rfctl kept entry %u FAIL\n", i);
+			fails++;
+		}
+	}
+#if B43_TXCAL_RFCTL_MACOS_DEFAULT == 0
+	if (modparam_bcm43602_txcal_rfctl_macos != 0) {
+		fprintf(stderr, "capdiff: txcal_rfctl default not off FAIL\n");
+		fails++;
+	}
+#endif
+	return fails;
+}
+
 /* Reads up to @size words from W1,W2,... in the environment. Returns the count. */
 static unsigned int b43_test_env_words(const char *name, ushort *words,
 				       unsigned int size)
@@ -969,6 +1040,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_lpf49_selftest();
 	fails += b43_phy_ac_afe728_selftest();
 	fails += b43_phy_ac_pwrdet_reset_selftest();
+	fails += b43_phy_ac_txcal_rfctl_selftest();
 	fails += b43_phy_ac_ana_reset_selftest();
 	fails += b43_phy_ac_reg_reset_selftest();
 	fails += b43_phy_ac_chan_setup_selftest();
