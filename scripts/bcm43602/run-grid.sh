@@ -24,6 +24,7 @@
 # arm has no fork speed value, or when the test AP gives no station file (#184;
 # the grid then stops at that arm). It is also 1 when the radio check fails
 # before an arm (#217): the grid stops there and does not touch the card.
+# #239: grid.txt also has the "delivery" lines of measure_dut_frame_delivery.py.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${AJOB_OUT:-$PWD/build-out}"
@@ -76,6 +77,12 @@ for arm in "${ARMS[@]}"; do
   echo "probe exit $r" | tee -a "$OUT/grid.txt"
   [ "$r" = 0 ] || RC=1
   cat "$dir/speed.txt" >> "$OUT/grid.txt" 2>/dev/null || true
+  # #239: stalled seconds and frame delivery for each rate.
+  if ! python3 "$HERE/measure_dut_frame_delivery.py" --arm-dir "$dir" > "$dir/delivery.txt" 2>&1; then
+    echo "arm $name: no delivery summary" | tee -a "$OUT/grid.txt"
+    RC=1
+  fi
+  cat "$dir/delivery.txt" >> "$OUT/grid.txt"
   # #184: without a station file no later arm can join either, so stop here.
   if grep -q -e '^profile  *none$' "$dir/summary.txt" 2>/dev/null; then
     echo "arm $name: no station file from the test AP (is it up?); grid stopped" | tee -a "$OUT/grid.txt"

@@ -27,6 +27,7 @@ case "${!case_var:-good}" in
     echo "profile                      testap" > "$AJOB_OUT/summary.txt" ;;
   good)
     echo "fork down 1 rc=0 55.1 MBytes/sec" > "$AJOB_OUT/speed.txt"
+    echo "[  4]   0.00-1.00   sec  55.1 MBytes  55.1 MBytes/sec" > "$AJOB_OUT/iperf-fork-down-1.txt"
     echo "profile                      testap" > "$AJOB_OUT/summary.txt" ;;
 esac
 """
@@ -47,7 +48,8 @@ def run_grid(tmp_path: Path, *, cases: dict[str, str], fault_arm: int = 0) -> tu
     here.mkdir()
     out.mkdir()
     shutil.copy(SCRIPT, here / "run-grid.sh")
-    shutil.copy(SCRIPT.with_name("ref-diag.sh"), here / "ref-diag.sh")
+    for name in ("ref-diag.sh", "measure_dut_frame_delivery.py"):
+        shutil.copy(SCRIPT.with_name(name), here / name)
     stubs = tmp_path / "bin"
     stubs.mkdir()
     for name, text in (("systemctl", "#!/bin/bash\necho @1700000000\n"), ("journalctl", JOURNAL)):
@@ -70,6 +72,7 @@ def test_grid_with_speed_in_each_arm_passes(tmp_path: Path) -> None:
     code, grid = run_grid(tmp_path, cases={})
     assert code == 0
     assert grid.count("== arm") == 3
+    assert grid.count("delivery fork down tests=1 no_result=0 seconds=1 stalled=0") == 3
 
 
 def test_grid_without_station_file_stops_at_first_arm(tmp_path: Path) -> None:
