@@ -41,6 +41,12 @@ def test_ops_outside_the_rate_are_counted_by_family():
     assert dict(grid.uncompared_ops(trace, [(1, 4)])) == {'read': 2, 'MAC': 1}
 
 
+def test_each_family_of_the_published_traces_has_a_reason():
+    """The families in docs/bcm43602/plans/2026-12-13-89-trace-publish.md, without PHY and RAD."""
+    names = {'REG', 'OBJ', 'CC', 'WRAP', 'PCIE', 'PCICFG', 'MAC', 'SROM', 'CORE', 'EROM'}
+    assert names <= set(grid.NOT_COMPARED)
+
+
 def test_op_family_without_a_reason_fails():
     with pytest.raises(ValueError, match='NEW'):
         grid.uncompared_ops(lines('NEW.WR addr=0x0001 val=0x0001'), [(1, 1)])

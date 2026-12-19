@@ -55,6 +55,11 @@ NOT_COMPARED = {
     'AMT': 'address match table of the MAC',
     'GPIO': 'GPIO registers of the chipcommon core',
     'CC': 'other chipcommon registers, also clock, power and SROM reads',
+    'CORE': 'registers of other cores',
+    'PCIE': 'registers of the PCIe core',
+    'PCICFG': 'PCI configuration space',
+    'SROM': 'reads of the board data',
+    'EROM': 'reads of the core list of the chip',
 }
 LATE_CLASSES = ('late-equal', 'late-equal-written-bits', 'late-different', 'never')
 

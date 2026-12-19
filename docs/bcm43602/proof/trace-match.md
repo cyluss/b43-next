@@ -49,6 +49,9 @@ A rate of 100 % would say nothing about the items below.
 | Template memory (`TPL`), address match (`ADDRM`, `AMT`) | no |
 | GPIO (`GPIO`) | no |
 | Other chipcommon registers: clock, power and SROM reads (`CC`) | no |
+| Registers of other cores (`CORE`) and of the PCIe core (`PCIE`) | no |
+| PCI configuration space (`PCICFG`) | no |
+| Reads of the board data (`SROM`) and of the core list (`EROM`) | no |
 | PMU and PLL | no |
 | Writes after the first MAC enable | no. `late.tsv` shows a missing register that comes later |
 
