@@ -295,6 +295,20 @@ ping_sizes() {
     echo "$who ping size $s transmitted: ${tx:-0}, received: ${rx:-0}" | tee -a "$SPEED_LINES"
   done
 }
+# #267: PROBE_POWER_SAVE=on|off sets the power save of the station interface,
+# for both drivers. A value that does not read back makes the arm void.
+power_save_set() {
+  local dev="$1" who="$2" want="${PROBE_POWER_SAVE:-}" got
+  [ -n "$want" ] || return 0
+  iw dev "$dev" set power_save "$want" 2>&1 || true
+  got="$(iw dev "$dev" get power_save 2>&1 | head -n 1)"
+  if [ "$got" = "Power save: $want" ]; then
+    echo "$who power_save_set $want: pass" | tee -a "$SPEED_LINES"
+  else
+    echo "$who power_save_set $want: fail" | tee -a "$SPEED_LINES"
+    echo "arm_valid: no ($who power save is not $want)" | tee -a "$SPEED_LINES"
+  fi
+}
 # The ping of the AP address on the station interface.
 PING_TX=0
 PING_RX=0
@@ -340,6 +354,7 @@ if [ "${PROBE_SPEED:-0}" = 1 ]; then
     ping_ap "$REF_IFACE"
     echo "ref ping transmitted: $PING_TX, received: $PING_RX" | tee -a "$SPEED_LINES"
     diag_ref_line "$REF_IFACE" ping "$REF_UNIT" "$STA_ADDR" | tee -a "$SPEED_LINES"
+    power_save_set "$REF_IFACE" ref
     ping_sizes "$REF_IFACE" ref
     speed_run "$REF_IFACE" ref
     route_check "$REF_IFACE" ref
@@ -466,6 +481,7 @@ if [ -n "$IFACE" ]; then
 
     # 8b. PROBE_SPEED=1 (#1546): the same download test on the fork.
     if [ "${PROBE_SPEED:-0}" = 1 ] && [ "$ASSOC" = yes ]; then
+      power_save_set "$IFACE" fork
       # #1547: power save before and after (a missed wake stops RX too).
       echo "power_save before: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
       ping_sizes "$IFACE" fork
