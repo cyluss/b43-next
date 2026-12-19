@@ -8,7 +8,7 @@
 PROBE_DOWN_S="${PROBE_DOWN_S:-20}"
 PROBE_UP_S="${PROBE_UP_S:-10}"
 speed_run() {
-  local dev="$1" who="$2" dir i rc f spid dpid len npid
+  local dev="$1" who="$2" dir i rc f spid dpid len npid tpid
   # #43: the capture selects frames by these addresses (not printed).
   SNIFF_DUT="$(cat "/sys/class/net/$dev/address" 2>/dev/null || true)"
   SNIFF_AP="$(sniff_link_ap "$dev")"
@@ -20,6 +20,7 @@ speed_run() {
       spid=""
       npid=""
       dpid=""
+      tpid=""
       if [ "$dir" = down ]; then len="$PROBE_DOWN_S"; else len="$PROBE_UP_S"; fi
       # #37, #43: monitor capture of the phase on the capture host, for the
       # fork and the reference driver.
@@ -30,6 +31,11 @@ speed_run() {
         # #35: and the test device's own view, on this host.
         dut_station_sample "dut-$who-$dir-$i" $((len + 2)) "$dev" "$DUT_STATION_OUT" &
         dpid=$!
+        # #233: the TCP state of both ends, in the uploads.
+        if [ "$dir" = up ]; then
+          tcp_sample "$who-$dir-$i" $((len + 1)) "$IPERF_PORT" "$OUT/tcp.txt" &
+          tpid=$!
+        fi
       fi
       if [ "$dir" = down ]; then
         timeout $((PROBE_DOWN_S + 20)) iperf3 -c "$AP_ADDR" -p "$IPERF_PORT" -B "${STA_ADDR%/*}" -R -t "$PROBE_DOWN_S" -f M > "$f" 2>&1 || rc=$?
@@ -42,6 +48,7 @@ speed_run() {
         wait "$spid" || true
         ap_station_summary "$who-$dir-$i" "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
       fi
+      if [ -n "$tpid" ]; then wait "$tpid" || true; fi
       sniff_phase_wait
       sniff_phase_line "$who-$dir-$i" | tee -a "$SPEED_LINES"
       if [ -n "$dpid" ]; then
