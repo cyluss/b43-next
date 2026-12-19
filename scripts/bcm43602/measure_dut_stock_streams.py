@@ -166,6 +166,18 @@ def report(uploads: list[dict], *, marks: dict[str, float]) -> tuple[list[str], 
     return lines, all(len(us) >= 2 for us in parts.values())
 
 
+def ap_is_ready(text: str) -> bool:
+    """Whether `iw dev` of the access point shows an AP interface on channel 36 at 80 MHz."""
+    return any(re.search(r"type AP\b", part) and re.search(r"channel 36 \(.*width: 80 MHz", part)
+               for part in text.split("Interface ")[1:])
+
+
+def read_ap(host: str, *, user: str) -> str:
+    """`iw dev` of the access point. It can hold addresses, so it is never printed."""
+    return subprocess.run(["runuser", "-u", user, "--", "ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+                           host, "iw", "dev"], capture_output=True, text=True, check=False).stdout
+
+
 def sample_ap(host: str, *, user: str, out: list[dict], log, stop: threading.Event) -> None:
     """Keep the samples of the access point until STOP. The connection starts again when it ends early."""
     while not stop.is_set():
@@ -234,8 +246,13 @@ def main(argv: list[str] | None = None) -> int:
     out = pathlib.Path(os.environ.get("AJOB_OUT_DIR") or os.environ.get("AJOB_OUT") or "build-out").resolve()
     out.mkdir(parents=True, exist_ok=True)
     user = BCM_REPO.owner()
+    if not ap_is_ready(read_ap(args.ap_host, user=user)):
+        print("the access point is not on channel 36 at 80 MHz; nothing was started")
+        return 2
+    # Linux keeps channel 36 closed after KR/0 of the driver load, so a join finds no access point there (job 16804).
+    # US opens it. The firmware then gets KR/8, which allows 80 MHz.
     stock = ["python3", str(STOCK_TOOL), "--ap-host", args.ap_host, "--ap-addr", args.ap_addr, "--sta-addr", args.sta_addr,
-             "--country", "KR", "--station-countries", "none", "--firmware-countries", "KR/8", "--seconds", "15",
+             "--country", "US", "--station-countries", "none", "--firmware-countries", "KR/8", "--seconds", "15",
              "--repeat-count", "3"]
     ap: list[dict] = []
     dut: list[dict] = []

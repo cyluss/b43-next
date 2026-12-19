@@ -27,6 +27,15 @@ def test_rate_with_and_without_streams() -> None:
     assert M.parse_rate("702.0 MBit/s") == {"mbps": 702.0, "mcs": None, "nss": None, "width": None}
 
 
+def test_ap_must_be_on_channel_36_at_80_mhz() -> None:
+    text = ("phy#0\n\tInterface wlan1\n\t\ttype managed\n\t\tchannel 36 (5180 MHz), width: 80 MHz\n"
+            "\tInterface ap0\n\t\ttype AP\n\t\tchannel {} (5180 MHz), width: {} MHz, center1: 5210 MHz\n")
+    assert M.ap_is_ready(text.format(36, 80))
+    assert not M.ap_is_ready(text.format(36, 20))
+    assert not M.ap_is_ready(text.format(149, 80))
+    assert not M.ap_is_ready("")
+
+
 def test_driver_names() -> None:
     assert M.name_driver("brcmfmac", fork_loaded=False) == "brcmfmac"
     assert M.name_driver("bcma-pci-bridge", fork_loaded=True) == "b43-next"
