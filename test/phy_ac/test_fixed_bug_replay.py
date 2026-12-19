@@ -47,8 +47,8 @@ REPLAYS = {
     ),
     35: Replay(
         file="b43-next/xmit.c",
-        fixed="if (get_unaligned_le32(plcp) || get_unaligned_le16(plcp + 4)) {",
-        broken="if (true) {",
+        fixed="if (get_unaligned_le32(plcp) || get_unaligned_le16(plcp + 4)) {\n\t\tmemcpy(dev->rx_ac_sig,",
+        broken="if (true) {\n\t\tmemcpy(dev->rx_ac_sig,",
         run=("make", "check", *KERNEL),
         build=("test/txhdr", ("txhdr", *KERNEL)),
     ),
