@@ -157,3 +157,37 @@ def test_late_file_has_one_row_for_each_missing_register(tmp_path):
     run_grid.write_late(tmp_path / 'l.tsv', results)
     assert (tmp_path / 'l.tsv').read_text().splitlines() == [
         'kind\taddr\tinit\tx', 'PHY\t0x0001\tnever\tlate-equal', 'RAD\t0x0002\t-\tnever']
+
+
+def two_stages():
+    """PHY 2 and cell (7, 1) change between the samples of stage a only. Stage b has one sample."""
+    a1 = ({('PHY', 1): (1, FF), ('PHY', 2): (2, FF)}, {(7, 0): (1,), (7, 1): (2,)})
+    a2 = ({('PHY', 1): (1, FF), ('PHY', 2): (9, FF)}, {(7, 0): (1,), (7, 1): (9,)})
+    b = ({('PHY', 1): (1, FF), ('PHY', 2): (5, FF), ('PHY', 3): (3, FF)}, {(7, 0): (1,), (7, 1): (5,)})
+    port = ({('PHY', 1): (1, FF), ('PHY', 2): (7, FF)}, {(7, 0): (1,), (7, 1): (7,)})
+    late = ({('PHY', 3): (3, FF)}, {})
+    return {'a': grid.compare([a1, a2], port, late), 'b': grid.compare([b], port, late)}
+
+
+def test_value_that_changes_in_one_stage_is_left_out_of_every_stage():
+    results = two_stages()
+    assert results['b']['invariant'] == 3
+    rates = grid.stable_rates(results)
+    assert rates['b']['by_reg'] == (1, 2, 2)
+    assert rates['b']['by_reg_dropped'] == 1
+    assert rates['b']['by_cell'] == (1, 1, 1)
+    assert rates['a']['by_reg'] == (1, 1, 1)
+
+
+def test_value_that_differs_between_stages_only_still_counts():
+    port = ({('PHY', 1): (1, FF)}, {})
+    results = {'a': grid.compare([({('PHY', 1): (1, FF)}, {})], port), 'b': grid.compare([({('PHY', 1): (2, FF)}, {})], port)}
+    rates = grid.stable_rates(results)
+    assert (rates['a']['by_reg'], rates['b']['by_reg']) == ((1, 1, 1), (0, 0, 1))
+
+
+def test_stage_with_one_sample_is_reference_only(capsys):
+    grid.report_stable(two_stages())
+    lines = capsys.readouterr().out.splitlines()
+    assert '  a: samples 2' in lines
+    assert '  b: samples 1, reference only' in lines

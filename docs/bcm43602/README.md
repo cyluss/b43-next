@@ -57,7 +57,9 @@ Source: [trace-match.md](proof/trace-match.md). See [trace-method.md](trace-meth
 
 ### Match rate and measured speed
 
-The match rates use every register and table cell that has the same value in every macOS sample of the stage.
+The match rates leave out time-dependent values.
+A value is time-dependent when it changes between macOS samples of one stage. It is then left out of every stage.
+A calibration result that is the same in all samples stays in the rate.
 
 - Register match rate, in time: (equal + equal in written bits) / those registers.
   It counts only the writes before the first MAC enable.
@@ -69,13 +71,13 @@ The 80 MHz speed was measured with primary channel 40, in the same 36-48 block a
 
 | Stage | Register match rate, in time | Register match rate, with late | Table match rate | Download MB/s | Upload MB/s |
 |---|---|---|---|---|---|
-| init | 362/508 = 71.3% | 378/508 = 74.4% | 1006/1183 = 85.0% | - | - |
-| 2.4 GHz ch6, 20 MHz | 373/504 = 74.0% | 395/504 = 78.4% | 1062/1594 = 66.6% | not measured | not measured |
-| 5 GHz ch36, 40 MHz | 335/529 = 63.3% | 357/529 = 67.5% | 1259/1666 = 75.6% | not measured | not measured |
-| 5 GHz ch36, 80 MHz | 340/486 = 70.0% | 359/486 = 73.9% | 1263/1660 = 76.1% | 6.6 | 9.5 |
-| 5 GHz ch149, 80 MHz | 336/482 = 69.7% | 355/482 = 73.7% | 1256/1660 = 75.7% | not measured | not measured |
+| init | 324/445 = 72.8% | 340/445 = 76.4% | 997/1174 = 84.9% | - | - |
+| 2.4 GHz ch6, 20 MHz | 342/453 = 75.5% | 361/453 = 79.7% | 1050/1582 = 66.4% | not measured | not measured |
+| 5 GHz ch36, 40 MHz (one sample, reference only) | 299/453 = 66.0% | 318/453 = 70.2% | 1178/1582 = 74.5% | not measured | not measured |
+| 5 GHz ch36, 80 MHz | 329/453 = 72.6% | 348/453 = 76.8% | 1191/1585 = 75.1% | 6.6 | 9.5 |
+| 5 GHz ch149, 80 MHz | 329/453 = 72.6% | 348/453 = 76.8% | 1187/1585 = 74.9% | not measured | not measured |
 | 5 GHz ch40, 20 MHz (no trace stage) | - | - | - | 2.9 | 7.5 |
 
 The table match rate is the same with and without late writes.
 
-Sources: trace match jobs 16213 (fork commit `66b402f`) and 16486 (late registers, same in-time rates), [5ghz-80mhz.md](proof/5ghz-80mhz.md) arm Db, [5ghz-20mhz.md](proof/5ghz-20mhz.md) run A arm Da.
+Sources: trace match job 16692 (fork commit `77b4052`), [5ghz-80mhz.md](proof/5ghz-80mhz.md) arm Db, [5ghz-20mhz.md](proof/5ghz-20mhz.md) run A arm Da.

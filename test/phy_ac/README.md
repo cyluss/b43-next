@@ -135,6 +135,26 @@ The late part starts at our first MAC enable. It stops where `ac_trace` takes th
 - The rate with late adds only late-equal and late-equal-written-bits.
 - `late.tsv` has one row for each missing register. `scope.tsv` and the classes in time do not change.
 
+### Time-dependent values (#220)
+
+Some values change from run to run, for example a calibration result. The run prints a second set of rates without them.
+
+- A register or cell is time-dependent when it changes between macOS samples of one stage.
+- It is then left out of every stage, also where it did not change.
+- A stage with one sample is printed as `reference only`.
+
+Job 16692:
+
+| Stage | Samples | Registers left out | Register rate, in time | Before | Cells left out | Cell rate | Before |
+|---|---|---|---|---|---|---|---|
+| init | 58 | 63 | 324/445 = 72.8% | 71.7% | 9 | 997/1174 = 84.9% | 85.0% |
+| ch6, 20 MHz | 4 | 51 | 342/453 = 75.5% | 74.4% | 12 | 1050/1582 = 66.4% | 66.6% |
+| ch36, 40 MHz | 1 | 76 | 299/453 = 66.0% | 63.7% | 84 | 1178/1582 = 74.5% | 75.6% |
+| ch36, 80 MHz | 5 | 33 | 329/453 = 72.6% | 70.4% | 75 | 1191/1585 = 75.1% | 76.1% |
+| ch149, 80 MHz | 10 | 29 | 329/453 = 72.6% | 70.1% | 75 | 1187/1585 = 74.9% | 75.7% |
+
+A calibration result that is the same in all samples stays in the rate. The captures cannot show it.
+
 Limits:
 
 - The 40 MHz stage has one sample. Every register counts as invariant there, also one that changes from run to run. So its 100 different registers are an upper bound, and the 28 registers of "ch40 only" are not proven differences.

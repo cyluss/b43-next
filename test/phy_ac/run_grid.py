@@ -146,6 +146,7 @@ def main(argv=None):
         results[cell] = grid.score(port, [ops], chanspec, full_trace=full)
         grid.report('move', results[cell])
         grid.report_late(results[cell])
+    grid.report_stable(results)
     write_scope(a.out / 'scope.tsv', results)
     write_late(a.out / 'late.tsv', results)
     return 1 if failed else 0
