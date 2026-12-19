@@ -207,6 +207,16 @@ Example: `GRID='a=/b=make:tpc80'`.
 - `speed.txt` also gets `chip_clear phy_0460` and `chip_clear phy_0410` at the same two times (#146). `pass` means that no bit of the register is set. `fail` means that a bit is set.
 - The `chip_clear` lines do not depend on the arms. A `fail` is a finding about the register and does not make the run invalid. `note (no read)` means that the tool did not get a value.
 
+## Registers with a read side effect (`probe_read_effect.py`, #227)
+
+With `PROBE_READ_EFFECT=1`, `probe-step3.sh` runs this tool after association and before any test traffic. It needs the debugfs build.
+
+- The registers are those that macOS reads in the idle phase of the four captures.
+- It reads each register in 50 pairs with no wait and 50 pairs with a wait of 10 ms.
+- The classes are `clears` (a read takes the value), `moves` (the chip changes it), `stable` and `undecided`.
+- It never reads the TX status queue (REG 0x0170 to 0x017c), because a read takes an entry that the driver needs.
+- `read-effect.tsv` has one row for each register, with the class and the counts. It has no value.
+
 ## Bits that read back clear (`READS_BACK_CLEAR` in `equiv.py`, #146)
 
 The port trace has the mask operation of a masked write, not the word that the chip gets.
