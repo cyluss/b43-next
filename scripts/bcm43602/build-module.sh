@@ -11,6 +11,8 @@ echo "commit $(git rev-parse HEAD 2>&1 || echo unknown)"
 # #49: B43_NEXT_DEBUG=y in the environment (run-grid.sh) adds debugfs.
 dbg=()
 if [ "${B43_NEXT_DEBUG:-}" = y ]; then dbg=(B43_NEXT_DEBUG=y); fi
+# #242: and B43_NEXT_CALSTAT=y the record of the calibration results. It needs the debug build.
+if [ "${B43_NEXT_CALSTAT:-}" = y ]; then dbg+=(B43_NEXT_CALSTAT=y); fi
 echo "debug build: ${B43_NEXT_DEBUG:-n}"
 make KVER="$kver" B43_NEXT_PHYS=ac "${dbg[@]}" 2>&1 | tee "$out/build.log"
 ko="$(find . -name b43-next.ko -newer Makefile -print -quit)"

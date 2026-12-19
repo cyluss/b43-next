@@ -121,6 +121,23 @@ rate_stats() {
   echo "rc_stats $label: $n station(s)" | tee -a "$SPEED_LINES"
 }
 
+# #242: PROBE_CAL=1 (run-grid.sh) records the calibration results of the driver. "start" turns
+# the record on, another label saves it. The values stay in $OUT/cal-*.txt, the lines have states only.
+cal_state() {
+  [ "${PROBE_CAL:-0}" = 1 ] || return 0
+  local ifc="$1" label="$2" phy rc=0 args
+  mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>&1 || true
+  phy="$(cat "/sys/class/net/$ifc/phy80211/name" 2>&1 || echo none)"
+  if [ "$label" = start ]; then
+    args=(--start)
+  else
+    args=(--label "$label" --out-dir "$OUT" --before "$OUT/cal-assoc.txt")
+  fi
+  python3 "$HERE/get_dut_calibration_state.py" --dfs-dir "${READBACK_DFS_ROOT:-/sys/kernel/debug/b43_next}/$phy" \
+    "${args[@]}" 2>&1 | tee -a "$SPEED_LINES" || rc=$?
+  echo "calibration record $label exit $rc" | tee -a "$SPEED_LINES"
+}
+
 # Run nmcli, drop its output, return its exit code.
 nm_quiet() {
   local out rc=0
@@ -466,6 +483,7 @@ if [ -n "$IFACE" ]; then
   NM_RC=0
   nm_quiet device set "$IFACE" managed no || NM_RC=$?
   [ "$NM_RC" = 0 ] || echo "nmcli unmanage $IFACE exit: $NM_RC"
+  cal_state "$IFACE" start
   ip link set "$IFACE" up 2>&1 || echo "ip link up failed"
   sleep 2
   if ip link show dev "$IFACE" 2>&1 | grep -q '<[^>]*UP[^>]*>'; then IS_UP=yes; fi
@@ -487,6 +505,7 @@ if [ -n "$IFACE" ]; then
     unset LINK
     echo "associated: $ASSOC, freq: $FREQ"
     if [ "$ASSOC" = yes ]; then phy_readback "$IFACE" assoc; fi
+    if [ "$ASSOC" = yes ]; then cal_state "$IFACE" assoc; fi
     if [ "$ASSOC" = yes ]; then read_effect "$IFACE"; fi
 
     # 8. Ping the test AP's address.
@@ -510,6 +529,7 @@ if [ -n "$IFACE" ]; then
       dut_station_summary dut-fork-after "$DUT_STATION_OUT" | tee -a "$SPEED_LINES"
       route_check "$IFACE" fork
       phy_readback "$IFACE" after-speed
+      cal_state "$IFACE" after-speed
       echo "power_save after: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
     fi
 
