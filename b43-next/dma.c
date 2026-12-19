@@ -2584,6 +2584,33 @@ static void dma_txstatus49_single(struct b43_wldev *dev,
 			   w[6], w[7]);
 }
 
+/*
+ * #233: the rate and the attempts of a frame sent alone, before rate control
+ * changes them. At most 60 lines a second. No address is printed.
+ */
+static void dma_txstatus49_single_log(struct b43_wldev *dev,
+				      const struct b43_txstatus *status,
+				      const struct sk_buff *skb)
+{
+	const struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+	const struct ieee80211_tx_rate *r = &info->status.rates[0];
+	struct b43_rxdiag49 *d = &dev->rxdiag49;
+
+	if (!d->tx_single_log_count ||
+	    time_after(jiffies, d->tx_single_log_start_jiffies + HZ)) {
+		d->tx_single_log_start_jiffies = jiffies;
+		d->tx_single_log_count = 0;
+	}
+	if (d->tx_single_log_count++ >= 60)
+		return;
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#233) single acked=%u mpdus=%u tries=%u rate0_idx=%d rate0_flags=0x%x len=%u supp=%u phy_stat=0x%x w=%08x %08x %08x %08x\n",
+		   status->acked, status->mpdus, status->frame_count, r->idx,
+		   r->flags, skb->len, status->supp_reason, status->phy_stat,
+		   status->raw[0], status->raw[1], status->raw[2],
+		   status->raw[3]);
+}
+
 /* One frame's status. Returns its ring, NULL when it could not be matched. */
 static struct b43_dmaring *
 dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
@@ -2740,6 +2767,9 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 				}
 				single = b43_txstatus_ampdu_single(status,
 								   single_ack);
+				if (single && dev->dev->core_rev == 49)
+					dma_txstatus49_single_log(dev, status,
+								  meta->skb);
 				if (single && (mpdu.acked ||
 					       !dev->bcm43602_tx_ampdu_single_resend)) {
 					/*

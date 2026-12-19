@@ -1054,6 +1054,9 @@ struct b43_rxdiag49 {
 	/* #233: of them, the ones queued again and the ones lost with a BAR */
 	unsigned long tx_ampdu_single_resend_count;
 	unsigned long tx_ampdu_single_lost_count;
+	/* #233: limit of the per-status log, lines in this second */
+	unsigned long tx_single_log_start_jiffies;
+	unsigned int tx_single_log_count;
 	/* The last frame b43_rx() saw: length and status words, no address */
 	u16 last_len;
 	u16 last_phystat0;
