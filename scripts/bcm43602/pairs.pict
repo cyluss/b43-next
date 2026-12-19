@@ -5,7 +5,8 @@ band:       2g, 5g
 channel:    6, 36, 149
 width:      20, 40, 80
 mcs_max:    9, 7
-power_save: off, on
+# No power save here: the driver offers it on N-PHY chips only (main.c), so
+# `iw set power_save on` ends with "Operation not supported" (job 16802).
 
 # The test access point has no 40 MHz on 2.4 GHz.
 IF [band] = "2g" THEN [channel] = "6";
@@ -15,11 +16,11 @@ IF [band] = "2g" THEN [width] = "20";
 IF [channel] = "149" THEN [width] <> "80";
 
 # The default settings: first, in the middle and last.
-#@default 5g 36 80 9 off
+#@default 5g 36 80 9
 
 # Held out: for a final check only. Do not tune on them.
 # Channel 44 at 80 MHz has the same centre as channel 36, so 157 is used there.
 # A macOS capture exists for that 80 MHz channel. The speed was not tuned on it.
-#@holdout 5g 44 20 9 off
-#@holdout 5g 44 40 9 off
-#@holdout 5g 157 80 9 off
+#@holdout 5g 44 20 9
+#@holdout 5g 44 40 9
+#@holdout 5g 157 80 9

@@ -33,7 +33,7 @@ class PairRuns(unittest.TestCase):
         self.assertTrue(any(missing(self.pairs[:i] + self.pairs[i + 1:]) for i in range(len(self.pairs))))
 
     def test_no_illegal_run(self):
-        for band, channel, width, _, _ in self.pairs:
+        for band, channel, width, _ in self.pairs:
             self.assertEqual(band == "2g", channel == "6")
             self.assertFalse(band == "2g" and width != "20")
 
@@ -43,12 +43,12 @@ class PairRuns(unittest.TestCase):
 
     def test_held_out_80_mhz_channel_is_no_pair_run(self):
         self.assertNotIn(("149", "80"), {r[1:3] for r in self.pairs})
-        self.assertIn(("holdout", "5g", "157", "80", "9", "off"), self.rows)
+        self.assertIn(("holdout", "5g", "157", "80", "9"), self.rows)
 
     def test_grid_line_sets_the_station_and_the_access_point(self):
         arms = tool.grid_line(self.rows, ["x=1"]).split("/")
         self.assertEqual(len(arms), len(self.pairs) + 3)
-        self.assertEqual(arms[0], "d1=ap:36-80,ps:off,bcm43602_tx_2ss_mcs_max=9,x=1")
+        self.assertEqual(arms[0], "d1=ap:36-80,bcm43602_tx_2ss_mcs_max=9,x=1")
         self.assertFalse([arm for arm in arms if "ap:44-" in arm or "ap:157-" in arm])
 
     def test_channel_44_is_only_held_out(self):

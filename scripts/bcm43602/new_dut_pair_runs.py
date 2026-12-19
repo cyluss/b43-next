@@ -96,8 +96,7 @@ def grid_line(rows, add):
             continue
         count[kind] += 1
         at = dict(zip(rows[0][1:], values))
-        items = [f"ap:{at['channel']}-{at['width']}", f"ps:{at['power_save']}",
-                 f"bcm43602_tx_2ss_mcs_max={at['mcs_max']}", *add]
+        items = [f"ap:{at['channel']}-{at['width']}", f"bcm43602_tx_2ss_mcs_max={at['mcs_max']}", *add]
         arms.append(f"{kind[0]}{count[kind]}={','.join(items)}")
     return "/".join(arms)
 
