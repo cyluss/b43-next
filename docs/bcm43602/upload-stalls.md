@@ -14,7 +14,7 @@ This page keeps what was tested, so that nobody tests it again. The full record 
 | H12: the stalls are random and the limit has no effect | refuted | Job 16760: the lowest mean with the limit (19.0 MB/s) is above the highest mean without it (18.3 MB/s). |
 | H13: the report of statuses that name one MPDU starts the stalls | refuted | Job 16779, see below. |
 | H14: rate control uses MCS 8 and 9 as often with another report | agrees | Job 16779: 3.6 and 4.1 % of the attempts by default, 3.3 and 3.8 % with the other report. |
-| H15: a failed frame at MCS 8 or 9 has no lower rate to use | open | Job 16788 tests it, see below. |
+| H15: a failed frame at MCS 8 or 9 has no lower rate to use | not confirmed, not refuted | Job 16788: 22 stalled seconds of 120 by default, 7 of 120 with a fallback at MCS 4. All 7 are in one upload in which no frame was sent (#284). |
 
 ## Dead end: the report to rate control (H13)
 
