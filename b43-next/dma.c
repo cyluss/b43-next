@@ -2590,7 +2590,7 @@ static void dma_txstatus49_single(struct b43_wldev *dev,
  */
 static void dma_txstatus49_single_log(struct b43_wldev *dev,
 				      const struct b43_txstatus *status,
-				      const struct sk_buff *skb)
+				      struct sk_buff *skb)
 {
 	const struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
 	const struct ieee80211_tx_rate *r = &info->status.rates[0];
