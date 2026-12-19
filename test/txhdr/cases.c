@@ -1187,6 +1187,38 @@ static void rate_report_checks(void)
 	report_fill(&info, &st, 1, 0);
 	report_expect("known fault: 96 lost attempts are 0", r[0].count == 0);
 
+	/* With bcm43602_tx_mpdu_report the counts of the chip go through */
+	st.acked = 1;
+	st.frame_count = 16;
+	st.rate_tries[0] = 16;
+	st.raw[2] = 14 << 8 | 16;
+	report_fill(&info, &st, 1, 0);
+	b43_txstatus_mpdu_report(&info, &st, 16);
+	report_expect("MPDU report: 14 of 16, sent one time",
+		      r[0].count == 1 && info.status.ampdu_len == 16 &&
+		      info.status.ampdu_ack_len == 14 &&
+		      info.flags & IEEE80211_TX_STAT_AMPDU &&
+		      info.flags & IEEE80211_TX_STAT_ACK);
+	st.acked = 0;
+	st.frame_count = 96;
+	st.rate_tries[0] = 96;
+	st.raw[2] = 96;
+	report_fill(&info, &st, 1, 0);
+	b43_txstatus_mpdu_report(&info, &st, 16);
+	report_expect("MPDU report: 0 of 16, sent 6 times",
+		      r[0].count == 6 && info.status.ampdu_len == 16 &&
+		      info.status.ampdu_ack_len == 0 &&
+		      !(info.flags & IEEE80211_TX_STAT_ACK));
+	st.acked = 1;
+	st.frame_count = 1;
+	st.rate_tries[0] = 1;
+	st.raw[2] = 1 << 8 | 1;
+	report_fill(&info, &st, 1, 0);
+	b43_txstatus_mpdu_report(&info, &st, 16);
+	report_expect("MPDU report: 1 of 1, sent one time",
+		      r[0].count == 1 && info.status.ampdu_len == 1 &&
+		      info.status.ampdu_ack_len == 1);
+
 	txhdr_value("rate report failed", report_failed);
 }
 

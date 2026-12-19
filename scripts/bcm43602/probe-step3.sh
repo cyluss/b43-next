@@ -107,6 +107,20 @@ read_effect() {
   echo "read_effect exit $rc" | tee -a "$SPEED_LINES"
 }
 
+# #233: the rate control table of mac80211 for the AP, before and after the fork
+# speed tests. Its path has the AP address, so the path is never printed.
+rate_stats() {
+  local ifc="$1" label="$2" phy f n=0
+  mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>&1 || true
+  phy="$(cat "/sys/class/net/$ifc/phy80211/name" 2>&1 || echo none)"
+  for f in /sys/kernel/debug/ieee80211/"$phy"/netdev:"$ifc"/stations/*/rc_stats; do
+    [ -r "$f" ] || continue
+    cat "$f" > "$OUT/rc-stats-$label.txt"
+    n=$((n + 1))
+  done
+  echo "rc_stats $label: $n station(s)" | tee -a "$SPEED_LINES"
+}
+
 # Run nmcli, drop its output, return its exit code.
 nm_quiet() {
   local out rc=0
@@ -471,7 +485,9 @@ if [ -n "$IFACE" ]; then
       ping_sizes "$IFACE" fork
       # #33: the AP selects the station by this address. It is not printed.
       AP_STATION_DUT="$(cat "/sys/class/net/$IFACE/address" 2>/dev/null || true)"
+      rate_stats "$IFACE" before
       speed_run "$IFACE" fork
+      rate_stats "$IFACE" after
       ap_station_sample fork-after 1 "$AP_STATION_DUT" "$AP_STATION_OUT"
       ap_station_summary fork-after "$AP_STATION_OUT" | tee -a "$SPEED_LINES"
       dut_station_sample dut-fork-after 1 "$IFACE" "$DUT_STATION_OUT"

@@ -2934,6 +2934,31 @@ bool b43_fill_txstatus_report(struct b43_wldev *dev,
 	return frame_success;
 }
 
+/*
+ * BCM43602 (#233): word 2 of a status that names one MPDU has the MPDU attempts
+ * in bits 7:0 and the acknowledged MPDUs in bits 15:8, also of a whole A-MPDU.
+ * Puts them into @report, after b43_fill_txstatus_report(), as an A-MPDU of
+ * @mpdu_max MPDUs at most. The attempts of a rate have 5 bits in mac80211, so
+ * they count A-MPDUs here and not MPDUs. The ACK flag of the frame stays.
+ */
+void b43_txstatus_mpdu_report(struct ieee80211_tx_info *report,
+			      const struct b43_txstatus *status,
+			      unsigned int mpdu_max)
+{
+	unsigned int tries = status->raw[2] & 0xff;
+	unsigned int acked = (status->raw[2] >> 8) & 0xff;
+	unsigned int sent;
+
+	if (!tries || !mpdu_max)
+		return;
+	sent = min(DIV_ROUND_UP(tries, mpdu_max),
+		   (unsigned int)IEEE80211_MAX_TX_RETRY);
+	report->status.rates[0].count = sent;
+	report->status.ampdu_len = DIV_ROUND_UP(tries, sent);
+	report->status.ampdu_ack_len = min(acked, tries);
+	report->flags |= IEEE80211_TX_STAT_AMPDU;
+}
+
 /* Stop any TX operation on the device (suspend the hardware queues) */
 void b43_tx_suspend(struct b43_wldev *dev)
 {

@@ -2625,7 +2625,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 	struct b43_ampdu_bar *bar;
 	u16 seq = 0;
 	int slot, firstused;
-	bool frame_succeed;
+	bool frame_succeed, mpdu_report;
 	int skip;
 	static u8 err_out1;
 
@@ -2733,6 +2733,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 			 * an A-MPDU is acknowledged by its block ack bit.
 			 */
 			bar = NULL;
+			mpdu_report = false;
 			if (info->flags & IEEE80211_TX_CTL_AMPDU) {
 				b43_dma_ampdu_sta(a, info, meta->skb);
 				if (a->bsta)
@@ -2767,6 +2768,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 				}
 				single = b43_txstatus_ampdu_single(status,
 								   single_ack);
+				mpdu_report = single && status->frame_count &&
+					      dev->bcm43602_tx_mpdu_report;
 				if (single && dev->dev->core_rev == 49)
 					dma_txstatus49_single_log(dev, status,
 								  meta->skb);
@@ -2818,6 +2821,11 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 
 			frame_succeed = b43_fill_txstatus_report(dev, info,
 								 txstat);
+			if (mpdu_report) {	/* #233 */
+				b43_txstatus_mpdu_report(info, status,
+					b43_bcm43602_ampdu_mpdu_count(dev));
+				dev->rxdiag49.tx_mpdu_report_count++;
+			}
 #ifdef CONFIG_B43_NEXT_DEBUG
 			if (frame_succeed)
 				ring->nr_succeed_tx_packets++;

@@ -183,6 +183,16 @@ module_param_named(bcm43602_tx_ampdu_single_resend,
 MODULE_PARM_DESC(bcm43602_tx_ampdu_single_resend, "BCM43602 (core rev 49): send a single MPDU with no ACK once more, then a BAR, 1; 0 (default) drops it");
 
 /*
+ * BCM43602 (#233): a TX status that names one MPDU can have the counts of a
+ * whole A-MPDU. 0 (default): rate control gets one frame with all attempts and
+ * one success at most. 1: it gets the attempted and the acknowledged MPDUs.
+ */
+static bool modparam_bcm43602_tx_mpdu_report;
+module_param_named(bcm43602_tx_mpdu_report,
+		   modparam_bcm43602_tx_mpdu_report, bool, 0444);
+MODULE_PARM_DESC(bcm43602_tx_mpdu_report, "BCM43602 (core rev 49): report attempted and acknowledged MPDUs of a TX status to rate control, 1; 0 (default) reports one frame");
+
+/*
  * BCM43602 (#233): the highest VHT MCS sent on two streams or more. A higher
  * one from rate control goes out, and is reported, as this one. MCS 8 and 9
  * on two streams got an ACK for 5 of 183 frames sent alone.
@@ -4258,9 +4268,10 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   d->tx_ampdu_single_mpdus0_count,
 		   d->tx_ampdu_single_mpdus1_count);
 	wiphy_info(dev->wl->hw->wiphy,
-		   "BCM43602 (#233) tx single at=%s bcm43602_tx_ampdu_single_resend=%u tx_ampdu_single_resend_count=%lu tx_ampdu_single_lost_count=%lu\n",
+		   "BCM43602 (#233) tx single at=%s bcm43602_tx_ampdu_single_resend=%u tx_ampdu_single_resend_count=%lu tx_ampdu_single_lost_count=%lu bcm43602_tx_mpdu_report=%u tx_mpdu_report_count=%lu\n",
 		   at, dev->bcm43602_tx_ampdu_single_resend,
-		   d->tx_ampdu_single_resend_count, d->tx_ampdu_single_lost_count);
+		   d->tx_ampdu_single_resend_count, d->tx_ampdu_single_lost_count,
+		   dev->bcm43602_tx_mpdu_report, d->tx_mpdu_report_count);
 	b43_txring49_state(dev, at);
 	wiphy_info(dev->wl->hw->wiphy,
 		   "BCM43602 (#1542) rx to_me at=%s mgmt=%lu mgmt_retry=%lu data=%lu data_retry=%lu\n",
@@ -7062,6 +7073,7 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 		dev->bcm43602_tx_ampdu_single_ack = n;
 		dev->bcm43602_tx_ampdu_single_resend =
 			modparam_bcm43602_tx_ampdu_single_resend;
+		dev->bcm43602_tx_mpdu_report = modparam_bcm43602_tx_mpdu_report;
 		dev->bcm43602_tx_2ss_mcs_max =
 			min(modparam_bcm43602_tx_2ss_mcs_max, 9U);
 	}

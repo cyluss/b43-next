@@ -1054,6 +1054,8 @@ struct b43_rxdiag49 {
 	/* #233: of them, the ones queued again and the ones lost with a BAR */
 	unsigned long tx_ampdu_single_resend_count;
 	unsigned long tx_ampdu_single_lost_count;
+	/* #233: statuses reported to rate control with their MPDU counts */
+	unsigned long tx_mpdu_report_count;
 	/* #233: limit of the per-status log, lines in this second */
 	unsigned long tx_single_log_start_jiffies;
 	unsigned int tx_single_log_count;
@@ -1390,6 +1392,12 @@ struct b43_wldev {
 	 * BAR follows a second miss.
 	 */
 	bool bcm43602_tx_ampdu_single_resend;
+	/*
+	 * BCM43602 (#233): the module parameter of the same name, taken at the
+	 * interface start: rate control gets the MPDU counts of such a status
+	 * (b43_txstatus_mpdu_report()).
+	 */
+	bool bcm43602_tx_mpdu_report;
 	/* #233: highest VHT MCS on two streams or more, 9 for no limit. */
 	u8 bcm43602_tx_2ss_mcs_max;
 	bool dirmap_read;
