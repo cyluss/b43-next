@@ -250,10 +250,11 @@ def main(argv: list[str] | None = None) -> int:
         print("the access point is not on channel 36 at 80 MHz; nothing was started")
         return 2
     # Linux keeps channel 36 closed after KR/0 of the driver load, so a join finds no access point there (job 16804).
-    # US opens it. The firmware then gets KR/8, which allows 80 MHz.
+    # US opens it. The firmware then gets KR/8, which allows 80 MHz. The access point announces KR, and a change from
+    # US to KR after the join sends KR/0 again. So it announces no country while brcmfmac runs (as in job 16666).
     stock = ["python3", str(STOCK_TOOL), "--ap-host", args.ap_host, "--ap-addr", args.ap_addr, "--sta-addr", args.sta_addr,
              "--country", "US", "--station-countries", "none", "--firmware-countries", "KR/8", "--seconds", "15",
-             "--repeat-count", "3"]
+             "--repeat-count", "3", "--ap-country-off"]
     ap: list[dict] = []
     dut: list[dict] = []
     marks: dict[str, float] = {}
