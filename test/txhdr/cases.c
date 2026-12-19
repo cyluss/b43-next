@@ -138,6 +138,7 @@ static void setup(const struct dev_spec *d)
 	dev.rxchain = d->rxchain;
 	dev.fw.layout.hdr = d->hdr;
 	dev.bcm43602_tx_ampdu_mpdu_count = d->ampdu49;
+	dev.bcm43602_tx_2ss_mcs_max = 9;	/* the default: no limit */
 	dev.fw.layout.new_kidx_api = d->hdr == &b43_ac_hdr_784;
 	dev.fw.layout.sec_algo_d11 = d->hdr == &b43_ac_hdr_784;
 
