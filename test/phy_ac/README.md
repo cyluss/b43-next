@@ -217,6 +217,26 @@ With `PROBE_READ_EFFECT=1`, `probe-step3.sh` runs this tool after association an
 - It never reads the TX status queue (REG 0x0170 to 0x017c), because a read takes an entry that the driver needs.
 - `read-effect.tsv` has one row for each register, with the class and the counts. It has no value.
 
+Result on the device (2026-12-19, job 16723, channel 36, 80 MHz, 281 registers):
+
+| Class | Registers |
+|---|---|
+| clears | 0 |
+| moves | 14: REG 0x0180 and 0x0230, PHY 0x0520, and 11 shared memory cells |
+| stable | 88 |
+| undecided (all reads zero) | 179 |
+
+- No register on the list has a read side effect. The known one is the TX status queue, which was not read here.
+- In the macOS idle captures, REG 0x0170 and 0x0178 of that queue go to zero at the next read. They have 9 and 6 reads.
+- Only the clock, REG 0x0180, changes between two reads with no wait.
+- The shared memory moves: 0x010c, 0x010e, 0x0110, 0x012a, 0x012e, 0x015c, 0x0308, 0x030c, 0x0310, 0x076c, 0x0778.
+
+Limits:
+
+- A register that is zero in all reads is not decided. A side effect shows only when there is something to clear.
+- The time for one register is about 0.5 s. A slower change looks stable.
+- Our driver loads another microcode than macOS, so a shared memory cell can have another meaning.
+
 ## Bits that read back clear (`READS_BACK_CLEAR` in `equiv.py`, #146)
 
 The port trace has the mask operation of a masked write, not the word that the chip gets.
