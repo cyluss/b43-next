@@ -12,7 +12,8 @@
 # LINUX_CACHE: a directory for such a tree, used when K is unset. The step
 # "linux" runs scripts/bcm43602/prepare-linux.sh on it (clone v6.18 and
 # prepare it once; later runs reuse it) and, on PASS, sets K and KG to it.
-# K and LINUX_CACHE both unset: the kernel-source steps SKIP.
+# K and LINUX_CACHE both unset: txhdr takes the kernel headers in KSRC, because
+# it has the replay of #35 (#256). The other kernel-source steps SKIP.
 set -uo pipefail
 # Make LINUX_CACHE absolute before the cd below.
 if [ -n "${LINUX_CACHE:-}" ] && [ "${LINUX_CACHE#/}" = "$LINUX_CACHE" ]; then
@@ -107,7 +108,7 @@ if [ -n "${K:-}" ]; then
   export K KG="${KG:-$K}"
   step txhdr make $J -C test/txhdr check
 else
-  results+=("SKIP txhdr: K is not set (a prepared Linux tree)")
+  step txhdr make $J -C test/txhdr check K="$KSRC" KG="$KSRC"
 fi
 # phy_* and integration build kernel sources (lib/math/cordic.c) from K too.
 for part in phy_ht phy_n phy_lcn; do
