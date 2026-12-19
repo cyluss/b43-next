@@ -94,6 +94,19 @@ phy_readback() {
   fi
 }
 
+# #227: PROBE_READ_EFFECT=1 reads the idle registers of macOS in pairs, before any
+# test traffic. Classes and counts only. The table goes to $OUT/read-effect.tsv.
+read_effect() {
+  [ "${PROBE_READ_EFFECT:-0}" = 1 ] || return 0
+  local ifc="$1" phy rc=0
+  mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>&1 || true
+  phy="$(cat "/sys/class/net/$ifc/phy80211/name" 2>&1 || echo none)"
+  timeout 900 python3 "$HERE/../../test/phy_ac/probe_read_effect.py" --iface "$ifc" \
+    --dfs-dir "${READBACK_DFS_ROOT:-/sys/kernel/debug/b43_next}/$phy" \
+    --out "$OUT/read-effect.tsv" 2>&1 | tee -a "$SPEED_LINES" || rc=$?
+  echo "read_effect exit $rc" | tee -a "$SPEED_LINES"
+}
+
 # Run nmcli, drop its output, return its exit code.
 nm_quiet() {
   local out rc=0
@@ -445,6 +458,7 @@ if [ -n "$IFACE" ]; then
     unset LINK
     echo "associated: $ASSOC, freq: $FREQ"
     if [ "$ASSOC" = yes ]; then phy_readback "$IFACE" assoc; fi
+    if [ "$ASSOC" = yes ]; then read_effect "$IFACE"; fi
 
     # 8. Ping the test AP's address.
     ping_ap "$IFACE"

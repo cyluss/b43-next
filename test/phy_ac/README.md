@@ -207,6 +207,36 @@ Example: `GRID='a=/b=make:tpc80'`.
 - `speed.txt` also gets `chip_clear phy_0460` and `chip_clear phy_0410` at the same two times (#146). `pass` means that no bit of the register is set. `fail` means that a bit is set.
 - The `chip_clear` lines do not depend on the arms. A `fail` is a finding about the register and does not make the run invalid. `note (no read)` means that the tool did not get a value.
 
+## Registers with a read side effect (`probe_read_effect.py`, #227)
+
+With `PROBE_READ_EFFECT=1`, `probe-step3.sh` runs this tool after association and before any test traffic. It needs the debugfs build.
+
+- The registers are those that macOS reads in the idle phase of the four captures.
+- It reads each register in 50 pairs with no wait and 50 pairs with a wait of 10 ms.
+- The classes are `clears` (a read takes the value), `moves` (the chip changes it), `stable` and `undecided`.
+- It never reads the TX status queue (REG 0x0170 to 0x017c), because a read takes an entry that the driver needs.
+- `read-effect.tsv` has one row for each register, with the class and the counts. It has no value.
+
+Result on the device (2026-12-19, job 16723, channel 36, 80 MHz, 281 registers):
+
+| Class | Registers |
+|---|---|
+| clears | 0 |
+| moves | 14: REG 0x0180 and 0x0230, PHY 0x0520, and 11 shared memory cells |
+| stable | 88 |
+| undecided (all reads zero) | 179 |
+
+- No register on the list has a read side effect. The known one is the TX status queue, which was not read here.
+- In the macOS idle captures, REG 0x0170 and 0x0178 of that queue go to zero at the next read. They have 9 and 6 reads.
+- Only the clock, REG 0x0180, changes between two reads with no wait.
+- The shared memory moves: 0x010c, 0x010e, 0x0110, 0x012a, 0x012e, 0x015c, 0x0308, 0x030c, 0x0310, 0x076c, 0x0778.
+
+Limits:
+
+- A register that is zero in all reads is not decided. A side effect shows only when there is something to clear.
+- The time for one register is about 0.5 s. A slower change looks stable.
+- Our driver loads another microcode than macOS, so a shared memory cell can have another meaning.
+
 ## Bits that read back clear (`READS_BACK_CLEAR` in `equiv.py`, #146)
 
 The port trace has the mask operation of a masked write, not the word that the chip gets.
