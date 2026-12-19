@@ -2192,6 +2192,7 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 	unsigned int type = FIELD_GET(B43_RX_MAC_AGGTYPE, macstat);
 	const u32 err = B43_RX_MAC_FCSERR | B43_RX_MAC_DECERR;
 	struct sk_buff *head = dev->rx_amsdu;
+	struct b43_rxhdr_fw4 last;
 	int need;
 
 	BUILD_BUG_ON(sizeof(*first) > sizeof(dev->rx_amsdu_hdr));
@@ -2250,6 +2251,8 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 		return NULL;
 	}
 	skb_put_data(head, skb->data, skb->len);
+	/* *rxhdr can point into skb */
+	memcpy(&last, *rxhdr, sizeof(last));
 	dev_kfree_skb_any(skb);
 	if (type != B43_RX_AGG_LAST)
 		return NULL;
@@ -2261,7 +2264,7 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 
 		if (head->len != b43_rx_amsdu_len(head, first))
 			goto drop_head;
-		memcpy(first, *rxhdr, sizeof(*first));
+		memcpy(first, &last, sizeof(*first));
 		macstat &= ~(B43_RX_MAC_AMSDU | B43_RX_MAC_AGGTYPE |
 			     B43_RX_MAC_PADDING);
 		first->format_598.mac_status = cpu_to_le32(macstat | padding);

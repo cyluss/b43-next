@@ -30,6 +30,7 @@ Reason: a write that the chip does not keep gives a false result.
 
 A commit is "not build-checked" until a module build passes.
 `test/txhdr` and `test/unit` do not compile `main.c`, `dma.c` and `ampdu.c`.
+The length tests of section 13 compile some functions of `main.c` and `dma.c`, not the files.
 For a commit that changes these files, the first hardware run is its build check.
 Do not build modules on a host while a hardware job runs on that host.
 
@@ -142,3 +143,18 @@ It shows which test step fails. Nothing is loaded on a device.
 - A change that no step sees has the issue of its gap in the list.
 - The pull request that closes a gap moves its changes from `gap_issue` to `failed`.
 - Trace "differs" with no failed step means that only a comparison with a capture can see the fault.
+
+## 13. Lengths and indexes from the chip
+
+`make -C test/unit check-lengths` tests each check of a length, an offset or an index that the driver reads from the chip.
+It needs no hardware and no kernel headers. The address sanitizer is on.
+
+- `test/unit/dma_length_test.c`: the frame length in a receive header, the ring index, the frame ID and the MPDU count of a TX status.
+- `test/unit/rx_length_test.c`: the frame, the pieces of an A-MSDU, the key index, the rate index and the block ack bitmap.
+- `test/unit/fw_length_test.c`: the header and the initial values of a firmware file.
+
+A test whose name starts with `present_` records a fault that is still in the driver.
+The pull request that fixes the fault changes the test.
+
+`test/phy_ac/test_chip_length_checks.py` takes out each check and shows that the named test then fails.
+A pull request that adds a check adds its test and its row there.
