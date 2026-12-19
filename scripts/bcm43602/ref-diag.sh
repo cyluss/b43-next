@@ -128,6 +128,26 @@ diag_ref_set_check() {
   return 1
 }
 
+# The radio check before an arm (#217). Reads the kernel log from the last start
+# of the ref unit $1. Prints one line. Exit 1 when the log has a calibration
+# "busy timeout" (the radio is left broken) or when the log cannot be read.
+# It reads the log only and does not touch the card.
+diag_radio_check() {
+  local since log n
+  since="$(systemctl show --timestamp=unix -P InactiveExitTimestamp "$1" 2>/dev/null || true)"
+  if [[ ! "$since" =~ ^@[0-9]+$ ]]; then
+    echo "ref radio check: no start time of the ref unit"
+    return 1
+  fi
+  if ! log="$(journalctl -k --since "$since" --no-pager 2>/dev/null)"; then
+    echo "ref radio check: kernel log not readable"
+    return 1
+  fi
+  n="$(printf '%s\n' "$log" | grep -c -e 'AC-PHY: .*busy timeout' || true)"
+  echo "ref radio check: busy_timeout_count=$n"
+  [ "$n" = 0 ]
+}
+
 # One diagnostic line for interface $1 after step $2, ref unit $3, station
 # address $4. Format: ref diag after=STEP addr present: yes/no neigh=...
 # authorized=... rx_packets=N tx_packets=N iwd=STATE unit=STATE

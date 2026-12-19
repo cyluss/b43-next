@@ -78,5 +78,25 @@ r=0; out="$(diag_ref_set_check 'nope=1' "$pdir/missing")" || r=$?
 eq "set check missing" "$out" "ref set nope=1 readback=- mismatch
 ref set arm_valid: no"
 eq "set check missing rc" "$r" 1
+
+# #217 the radio check, with stubs for the unit start time and the kernel log
+STUB_SINCE='@1700000000'
+STUB_LOG=''
+STUB_RC=0
+systemctl() { printf '%s\n' "$STUB_SINCE"; }
+journalctl() { printf '%s\n' "$STUB_LOG"; return "$STUB_RC"; }
+radio() { local r=0 o; o="$(diag_radio_check unit)" || r=$?; echo "$o rc=$r"; }
+STUB_LOG='host kernel: wlan0: associated'
+eq "radio good"        "$(radio)" "ref radio check: busy_timeout_count=0 rc=0"
+STUB_LOG='host kernel: b43c: AC-PHY: RX AFE cal busy timeout (stuck)
+host kernel: b43c: AC-PHY: RX-IQ meas busy timeout (stuck)'
+eq "radio broken"      "$(radio)" "ref radio check: busy_timeout_count=2 rc=1"
+STUB_LOG=''
+STUB_RC=1
+eq "radio no log"      "$(radio)" "ref radio check: kernel log not readable rc=1"
+STUB_RC=0
+STUB_SINCE=''
+eq "radio no start"    "$(radio)" "ref radio check: no start time of the ref unit rc=1"
+unset -f systemctl journalctl
 rm -rf "$pdir"
 exit "$fail"

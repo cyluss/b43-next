@@ -1,5 +1,7 @@
 """run-grid.sh exit code (#184): a grid without a speed value must not pass.
 
+A grid must also stop before an arm when the radio is left broken (#217).
+
 The script runs from a copy, beside a build script and a probe script that only
 write the files that the real ones write.
 """
@@ -30,15 +32,35 @@ esac
 """
 
 
-def run_grid(tmp_path: Path, *, cases: dict[str, str]) -> tuple[int, str]:
+# The kernel log stub: the load before arm number FAULT_ARM has the fault.
+JOURNAL = """#!/bin/bash
+echo x >> "$CHECK_COUNT_FILE"
+if [ "$(wc -l < "$CHECK_COUNT_FILE")" = "${FAULT_ARM:-0}" ]; then
+  echo "kernel: b43c: AC-PHY: RX AFE cal busy timeout (stuck)"
+fi
+"""
+
+
+def run_grid(tmp_path: Path, *, cases: dict[str, str], fault_arm: int = 0) -> tuple[int, str]:
     here = tmp_path / "scripts"
     out = tmp_path / "out"
     here.mkdir()
     out.mkdir()
     shutil.copy(SCRIPT, here / "run-grid.sh")
+    shutil.copy(SCRIPT.with_name("ref-diag.sh"), here / "ref-diag.sh")
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    for name, text in (("systemctl", "#!/bin/bash\necho @1700000000\n"), ("journalctl", JOURNAL)):
+        (stubs / name).write_text(text)
+        (stubs / name).chmod(0o755)
     (here / "build-module.sh").write_text(BUILD)
     (here / "probe-step3.sh").write_text(PROBE)
     env = dict(os.environ, AJOB_OUT=str(out), GRID="a=/b=x=1/c=")
+    env.update(
+        PATH=f"{stubs}:{os.environ['PATH']}",
+        CHECK_COUNT_FILE=str(tmp_path / "checks"),
+        FAULT_ARM=str(fault_arm),
+    )
     env.update({f"PROBE_CASE_{arm}": case for arm, case in cases.items()})
     done = subprocess.run(["bash", str(here / "run-grid.sh")], env=env, capture_output=True, text=True, check=False)
     return done.returncode, (out / "grid.txt").read_text()
@@ -62,3 +84,18 @@ def test_arm_without_fork_speed_fails_but_grid_goes_on(tmp_path: Path) -> None:
     assert code != 0
     assert grid.count("== arm") == 3
     assert "arm b: no fork speed value" in grid
+
+
+def test_grid_stops_before_first_arm_when_radio_is_broken(tmp_path: Path) -> None:
+    code, grid = run_grid(tmp_path, cases={}, fault_arm=1)
+    assert code != 0
+    assert grid.count("== arm") == 1
+    assert "probe exit" not in grid
+    assert "the radio check failed" in grid
+
+
+def test_grid_stops_before_arm_after_the_one_that_broke_the_radio(tmp_path: Path) -> None:
+    code, grid = run_grid(tmp_path, cases={}, fault_arm=2)
+    assert code != 0
+    assert grid.count("== arm") == 2
+    assert grid.count("probe exit 0") == 1

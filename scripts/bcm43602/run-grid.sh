@@ -22,7 +22,8 @@
 # Each arm writes into $AJOB_OUT/arm-<name>/. grid.txt lists every arm's
 # speed lines. The exit code is 1 when a probe run fails its cleanup, when an
 # arm has no fork speed value, or when the test AP gives no station file (#184;
-# the grid then stops at that arm).
+# the grid then stops at that arm). It is also 1 when the radio check fails
+# before an arm (#217): the grid stops there and does not touch the card.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${AJOB_OUT:-$PWD/build-out}"
@@ -37,6 +38,9 @@ else
 fi
 KO="$OUT/b43-next.ko"
 RC=0
+# shellcheck source=ref-diag.sh
+. "$HERE/ref-diag.sh"
+REF_UNIT="${REF_UNIT:-bcm43602-daily.service}"
 : > "$OUT/grid.txt"
 IFS='/' read -r -a ARMS <<< "$GRID"
 for arm in "${ARMS[@]}"; do
@@ -57,6 +61,14 @@ for arm in "${ARMS[@]}"; do
   dir="$OUT/arm-$name"
   mkdir -p "$dir"
   echo "== arm $name: ${args:-default} arg_makers: ${makers:-none} ref_set: ${dset:-none}" | tee -a "$OUT/grid.txt"
+  # #217: a broken radio from the arm before can stop the whole computer.
+  if ! diag_radio_check "$REF_UNIT" > "$dir/radio-check.txt"; then
+    cat "$dir/radio-check.txt" >> "$OUT/grid.txt"
+    echo "arm $name: the radio check failed; grid stopped" | tee -a "$OUT/grid.txt"
+    RC=1
+    break
+  fi
+  cat "$dir/radio-check.txt" >> "$OUT/grid.txt"
   r=0
   AJOB_OUT="$dir" PROBE_SPEED=1 PROBE_READBACK="$READBACK" PROBE_EXTRA_ARGS="${args//,/ }" \
     PROBE_ARG_MAKERS="$makers" REF_SET="$dset" \
