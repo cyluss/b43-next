@@ -16,6 +16,7 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "bcm43602" / "run-gri
 BUILD = 'touch "$AJOB_OUT/b43-next.ko"\n'
 # The arm name is the last part of AJOB_OUT. PROBE_CASE_<arm> selects the result.
 PROBE = """
+echo "$PROBE_POWER_SAVE" > "$AJOB_OUT/power-save"
 arm="${AJOB_OUT##*/arm-}"
 case_var="PROBE_CASE_$arm"
 case "${!case_var:-good}" in
@@ -28,6 +29,10 @@ case "${!case_var:-good}" in
   good)
     echo "fork down 1 rc=0 55.1 MBytes/sec" > "$AJOB_OUT/speed.txt"
     echo "[  4]   0.00-1.00   sec  55.1 MBytes  55.1 MBytes/sec" > "$AJOB_OUT/iperf-fork-down-1.txt"
+    echo "profile                      testap" > "$AJOB_OUT/summary.txt" ;;
+  void)
+    echo "fork down 1 rc=0 55.1 MBytes/sec" > "$AJOB_OUT/speed.txt"
+    echo "arm_valid: no (fork power save is not on)" >> "$AJOB_OUT/speed.txt"
     echo "profile                      testap" > "$AJOB_OUT/summary.txt" ;;
 esac
 """
@@ -42,7 +47,25 @@ fi
 """
 
 
-def run_grid(tmp_path: Path, *, cases: dict[str, str], fault_arm: int = 0) -> tuple[int, str]:
+# The test AP: it writes down each call and refuses the channel AP_REFUSES.
+RUNUSER = """#!/bin/bash
+if [ "${*: -2}" = "iw dev" ]; then
+  read -r channel width < "$AP_CALLS.now"
+  printf 'phy#0\\n\\tInterface mon0\\n\\t\\ttype monitor\\n\\t\\tchannel 1 (2412 MHz), width: 20 MHz\\n'
+  printf '\\tInterface ap0\\n\\t\\ttype AP\\n\\t\\tchannel %s (5000 MHz), width: %s MHz, center1: 5000 MHz\\n' "$channel" "$width"
+  exit 0
+fi
+while [ "$1" != retune ]; do shift; done
+echo "$3-$5" >> "$AP_CALLS"
+echo "a line that must not be in the report"
+[ "$3" != "${AP_REFUSES:-none}" ] || exit 1
+# A radio that keeps its old width: the tool reports no error.
+echo "$3 ${AP_KEEPS_WIDTH:-$5}" > "$AP_CALLS.now"
+"""
+
+
+def run_grid(tmp_path: Path, *, cases: dict[str, str], fault_arm: int = 0, grid: str = "a=/b=x=1/c=",
+             ap_refuses: str = "none") -> tuple[int, str]:
     here = tmp_path / "scripts"
     out = tmp_path / "out"
     here.mkdir()
@@ -52,12 +75,13 @@ def run_grid(tmp_path: Path, *, cases: dict[str, str], fault_arm: int = 0) -> tu
         shutil.copy(SCRIPT.with_name(name), here / name)
     stubs = tmp_path / "bin"
     stubs.mkdir()
-    for name, text in (("systemctl", "#!/bin/bash\necho @1700000000\n"), ("journalctl", JOURNAL)):
+    for name, text in (("systemctl", "#!/bin/bash\necho @1700000000\n"), ("journalctl", JOURNAL),
+                       ("runuser", RUNUSER)):
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     (here / "build-module.sh").write_text(BUILD)
     (here / "probe-step3.sh").write_text(PROBE)
-    env = dict(os.environ, AJOB_OUT=str(out), GRID="a=/b=x=1/c=")
+    env = dict(os.environ, AJOB_OUT=str(out), GRID=grid, AP_CALLS=str(tmp_path / "ap-calls"), AP_REFUSES=ap_refuses)
     env.update(
         PATH=f"{stubs}:{os.environ['PATH']}",
         CHECK_COUNT_FILE=str(tmp_path / "checks"),
@@ -102,3 +126,62 @@ def test_grid_stops_before_arm_after_the_one_that_broke_the_radio(tmp_path: Path
     assert code != 0
     assert grid.count("== arm") == 2
     assert grid.count("probe exit 0") == 1
+
+
+def test_access_point_and_power_save_are_set_and_the_channel_goes_back(tmp_path: Path) -> None:
+    code, grid = run_grid(tmp_path, cases={}, grid="a=ap:149-40,ps:on/b=x=1")
+    assert code == 0
+    assert (tmp_path / "ap-calls").read_text().split() == ["149-40", "36-80"]
+    assert (tmp_path / "out/arm-a/power-save").read_text() == "on\n"
+    assert (tmp_path / "out/arm-b/power-save").read_text() == "\n"
+    assert "must not be in the report" not in grid
+
+
+def test_grid_stops_when_the_access_point_refuses_the_channel(tmp_path: Path) -> None:
+    code, grid = run_grid(tmp_path, cases={}, grid="a=/b=ap:149-40/c=", ap_refuses="149")
+    assert code != 0
+    assert grid.count("probe exit 0") == 1
+    assert "did not take 149-40" in grid
+    assert (tmp_path / "ap-calls").read_text().split() == ["149-40", "36-80"]
+
+
+def test_grid_without_access_point_items_does_not_touch_it(tmp_path: Path) -> None:
+    run_grid(tmp_path, cases={})
+    assert not (tmp_path / "ap-calls").exists()
+
+
+def test_grid_fails_and_names_an_arm_whose_value_did_not_arrive(tmp_path: Path) -> None:
+    code, grid = run_grid(tmp_path, cases={"b": "void"})
+    assert code != 0
+    assert grid.count("== arm") == 3
+    assert grid.count(": void, a set value did not arrive") == 1
+    assert "arm b: void" in grid
+
+
+def power_save(tmp_path: Path, *, reads: str) -> str:
+    """Runs power_save_set of probe-step3.sh with an `iw` that always reads back @reads."""
+    text = SCRIPT.with_name("probe-step3.sh").read_text()
+    body = text[text.index("power_save_set() {"):]
+    body = body[:body.index("\n}\n") + 3]
+    (tmp_path / "iw").write_text(f'#!/bin/bash\n[ "$4" = power_save ] && [ "$3" = get ] && echo "Power save: {reads}"\n')
+    (tmp_path / "iw").chmod(0o755)
+    (tmp_path / "run.sh").write_text(f"set -euo pipefail\nSPEED_LINES={tmp_path}/lines\n{body}power_save_set dev0 fork\n")
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", PROBE_POWER_SAVE="on")
+    subprocess.run(["bash", str(tmp_path / "run.sh")], env=env, check=True, capture_output=True)
+    return (tmp_path / "lines").read_text()
+
+
+def test_power_save_that_reads_back_wrong_makes_the_arm_void(tmp_path: Path) -> None:
+    assert "arm_valid: no" in power_save(tmp_path, reads="off")
+
+
+def test_power_save_that_reads_back_right_passes(tmp_path: Path) -> None:
+    assert power_save(tmp_path, reads="on") == "fork power_save_set on: pass\n"
+
+
+def test_grid_stops_when_the_radio_keeps_its_old_width(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("AP_KEEPS_WIDTH", "80")
+    code, grid = run_grid(tmp_path, cases={}, grid="a=ap:149-40")
+    assert code != 0
+    assert "did not take 149-40" in grid
+    assert "ap_set channel=36 width_mhz=80: pass" in grid
