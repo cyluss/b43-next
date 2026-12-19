@@ -38,7 +38,8 @@ GRID="${GRID:?set GRID, e.g. GRID='base=/novht=bcm43602_vht=0'}"
 # (phy-readback.sh). GRID_READBACK=0 builds and runs without it.
 READBACK="${GRID_READBACK:-1}"
 if [ "$READBACK" = 1 ]; then
-  B43_NEXT_DEBUG=y bash "$HERE/build-module.sh"
+  # #242: with the record of the calibration results.
+  B43_NEXT_DEBUG=y B43_NEXT_CALSTAT=y bash "$HERE/build-module.sh"
 else
   bash "$HERE/build-module.sh"
 fi
@@ -121,7 +122,7 @@ for arm in "${ARMS[@]}"; do
   fi
   r=0
   AJOB_OUT="$dir" PROBE_SPEED=1 PROBE_READBACK="$READBACK" PROBE_EXTRA_ARGS="${args//,/ }" \
-    PROBE_ARG_MAKERS="$makers" REF_SET="$dset" PROBE_POWER_SAVE="$ps" \
+    PROBE_ARG_MAKERS="$makers" REF_SET="$dset" PROBE_POWER_SAVE="$ps" PROBE_CAL="$READBACK" \
     bash "$HERE/probe-step3.sh" "$KO" > "$dir/probe.log" 2>&1 || r=$?
   echo "probe exit $r" | tee -a "$OUT/grid.txt"
   [ "$r" = 0 ] || RC=1
