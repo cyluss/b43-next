@@ -172,6 +172,17 @@ module_param_named(bcm43602_tx_ampdu_single_ack,
 MODULE_PARM_DESC(bcm43602_tx_ampdu_single_ack, "BCM43602 (core rev 49): with TX A-MPDU, judge a TX status of one MPDU by its ACK bit, 1 (default); 0 turns this off and uses the block ack bitmap");
 
 /*
+ * BCM43602 (#233): what happens to an AMPDU-marked frame whose TX status
+ * covers one MPDU or none and has no ACK. 0 (default): it is dropped, and the
+ * recipient's reorder buffer waits for its sequence number. 1: it is sent once
+ * more, and a BAR follows a second miss, as for an MPDU of a longer A-MPDU.
+ */
+static bool modparam_bcm43602_tx_ampdu_single_resend;
+module_param_named(bcm43602_tx_ampdu_single_resend,
+		   modparam_bcm43602_tx_ampdu_single_resend, bool, 0444);
+MODULE_PARM_DESC(bcm43602_tx_ampdu_single_resend, "BCM43602 (core rev 49): send a single MPDU with no ACK once more, then a BAR, 1; 0 (default) drops it");
+
+/*
  * BCM43602 (#22): one receive line per second on core rev 49, to show where
  * a download stalls. Off by default.
  */
@@ -4236,6 +4247,10 @@ static void b43_rxdiag49_counts(struct b43_wldev *dev, const char *at)
 		   d->tx_ampdu_single_noack_nopkg2_count,
 		   d->tx_ampdu_single_mpdus0_count,
 		   d->tx_ampdu_single_mpdus1_count);
+	wiphy_info(dev->wl->hw->wiphy,
+		   "BCM43602 (#233) tx single at=%s bcm43602_tx_ampdu_single_resend=%u tx_ampdu_single_resend_count=%lu tx_ampdu_single_lost_count=%lu\n",
+		   at, dev->bcm43602_tx_ampdu_single_resend,
+		   d->tx_ampdu_single_resend_count, d->tx_ampdu_single_lost_count);
 	b43_txring49_state(dev, at);
 	wiphy_info(dev->wl->hw->wiphy,
 		   "BCM43602 (#1542) rx to_me at=%s mgmt=%lu mgmt_retry=%lu data=%lu data_retry=%lu\n",
@@ -7035,6 +7050,8 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 			n = 0;
 		}
 		dev->bcm43602_tx_ampdu_single_ack = n;
+		dev->bcm43602_tx_ampdu_single_resend =
+			modparam_bcm43602_tx_ampdu_single_resend;
 	}
 
 	drain_txstatus_queue(dev);

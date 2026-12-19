@@ -2721,7 +2721,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 				if (dev->dev->core_rev == 49)	/* #16 */
 					dev->rxdiag49.tx_status_skip_frame_count++;
 			} else if (info->flags & IEEE80211_TX_CTL_AMPDU) {
-				bool single_ack = false;
+				bool single_ack = false, single;
 
 				if (b43_bcm43602_ampdu_mpdu_count(dev)) {	/* #16 */
 					dma_txstatus49_single(dev, status);
@@ -2738,8 +2738,10 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 					else
 						dev->rxdiag49.tx_ampdu_mpdu_nacked_count++;
 				}
-				if (b43_txstatus_ampdu_single(status,
-							      single_ack)) {
+				single = b43_txstatus_ampdu_single(status,
+								   single_ack);
+				if (single && (mpdu.acked ||
+					       !dev->bcm43602_tx_ampdu_single_resend)) {
 					/*
 					 * #16: a status of one MPDU or none
 					 * has no block ack to judge. Its ACK
@@ -2753,10 +2755,23 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 				} else if (!mpdu.acked && (!bar ||
 					   bar->npend < B43_AMPDU_RESEND_MAX) &&
 					   b43_dma_ampdu_resend(dev, meta->skb)) {
+					if (single)	/* #233 */
+						dev->rxdiag49.tx_ampdu_single_resend_count++;
 					if (bar)
 						b43_ampdu_bar_pend_add(bar, seq);
 					meta->skb = B43_DMA_PTR_POISON;
 					goto slot_done;
+				} else if (single) {
+					/*
+					 * #233: lost for good. Rate control gets it
+					 * as a single frame, and the BAR releases the
+					 * frames behind it at the recipient.
+					 */
+					dev->rxdiag49.tx_ampdu_single_lost_count++;
+					if (bar)
+						b43_ampdu_bar_lost(bar, seq);
+					info->flags &= ~IEEE80211_TX_CTL_AMPDU;
+					txstat = status;
 				} else {
 					if (!mpdu.acked) {
 						mpdu.mpdus_lost = ++status->mpdus_lost;

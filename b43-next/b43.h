@@ -1051,6 +1051,9 @@ struct b43_rxdiag49 {
 	unsigned long tx_ampdu_single_noack_nopkg2_count;
 	unsigned long tx_ampdu_single_mpdus0_count;
 	unsigned long tx_ampdu_single_mpdus1_count;
+	/* #233: of them, the ones queued again and the ones lost with a BAR */
+	unsigned long tx_ampdu_single_resend_count;
+	unsigned long tx_ampdu_single_lost_count;
 	/* The last frame b43_rx() saw: length and status words, no address */
 	u16 last_len;
 	u16 last_phystat0;
@@ -1378,6 +1381,12 @@ struct b43_wldev {
 	 * frame is judged as a single frame (b43_txstatus_ampdu_single()).
 	 */
 	bool bcm43602_tx_ampdu_single_ack;
+	/*
+	 * BCM43602 (#233): the module parameter of the same name, taken at the
+	 * interface start: such a frame with no ACK is sent once more, and a
+	 * BAR follows a second miss.
+	 */
+	bool bcm43602_tx_ampdu_single_resend;
 	bool dirmap_read;
 };
 
