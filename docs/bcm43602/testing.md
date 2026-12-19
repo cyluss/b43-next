@@ -91,3 +91,20 @@ It stops with an error when one is not set.
 
 Get the values from the test AP tool (bcm43602-driver `tools/set_lab_testap.py`).
 Do not write the values in this repository.
+
+## 10. Reports of speed runs
+
+A report must not select its results. `scripts/bcm43602/confirm_dut_issue_report.py` checks these rules.
+
+- Write the arms, the number of starts and the limits in the issue before the submit.
+- Name every hardware job of the issue, also the failed and the cancelled jobs.
+- Report every planned arm and every recorded second.
+- An arm is void only when the run itself wrote the reason, for example `arm_valid: no`.
+- An arm whose changed value did not arrive needs such a line too. Add the check to the run first.
+- Show the minimum and the spread beside each mean.
+- A test without a result is a fault of the arm. It is not a test without stalls.
+- Apply the limits to each start, not to the best start.
+- Confirm a selected setting with a new run. Do not use the run that selected it.
+
+`scripts/bcm43602/find_dut_report_loophole.py` tries to hide a bad run by selection.
+Run it after a change of these rules. It must find no loophole.
