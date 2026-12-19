@@ -3196,3 +3196,4 @@ ac rx_rate vht mcs 0: 0 enc 2
 ac rx_rate vht mcs 9: 9 enc 2
 ac rx_rate vht mcs 10: -1 enc 0
 ac rx_rate vht mcs 15: -1 enc 0
+rate report failed: 0

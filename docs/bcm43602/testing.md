@@ -30,7 +30,7 @@ Reason: a write that the chip does not keep gives a false result.
 
 A commit is "not build-checked" until a module build passes.
 `test/txhdr` and `test/unit` do not compile `main.c`, `dma.c` and `ampdu.c`.
-The length tests of section 12 compile some functions of `main.c` and `dma.c`, not the files.
+The length tests of section 13 compile some functions of `main.c` and `dma.c`, not the files.
 For a commit that changes these files, the first hardware run is its build check.
 Do not build modules on a host while a hardware job runs on that host.
 
@@ -134,7 +134,17 @@ A row "hardware" needs the test AP. Its replay is not in the test gate.
 | #217 | All macOS switches together break the radio for the next driver | PR #219, the run stops, the cause is open | no hardware | `test/phy_ac/test_run_grid_exit.py`. It tests the stop. Do not replay the fault on the device. |
 | #229 | Fills the 80 MHz power tables from 20 MHz coefficients | PR #232, a switch, default off | no hardware | `test/unit/phy_ac_test.c`, self-test `lut80`. With the default the fault stays. |
 
-## 12. Lengths and indexes from the chip
+## 12. Wrong driver changes
+
+A test that never failed gives no proof. `test/phy_ac/confirm_dut_wrong_change.py` puts small faults into a copy of the driver, one at a time.
+It shows which test step fails. Nothing is loaded on a device.
+
+- Run it on the build host after a change of `test/unit` or `test/txhdr`. It is not in the test gate.
+- A change that no step sees has the issue of its gap in the list.
+- The pull request that closes a gap moves its changes from `gap_issue` to `failed`.
+- Trace "differs" with no failed step means that only a comparison with a capture can see the fault.
+
+## 13. Lengths and indexes from the chip
 
 `make -C test/unit check-lengths` tests each check of a length, an offset or an index that the driver reads from the chip.
 It needs no hardware and no kernel headers. The address sanitizer is on.
