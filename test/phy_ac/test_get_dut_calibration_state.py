@@ -84,6 +84,19 @@ def test_last_calibration_of_a_core_wins() -> None:
     assert tool.results(coef(0, "0001,0002,0003") + coef(0, "0004,0005,0006"))["tx_iq"] == {"0": ("0004", "0005")}
 
 
+def rfctl(core: int, site: str, r727: str, r73c: str) -> str:
+    return f"seq=3 ch=36 run=2 cal=txiqlo entry=rfctl stage=readback core={core} site={site} r727={r727} r73c={r73c}\n"
+
+
+def test_switch_state_comes_from_the_chip() -> None:
+    text = rfctl(0, "0152", "0007", "0015") + rfctl(1, "0152", "0004", "0010") + rfctl(2, "022a", "0007", "0010")
+    assert tool.rfctl_states(text) == [
+        "tx_rf_control core 0, first calibration: set",
+        "tx_rf_control core 1, first calibration: clear",
+        "tx_rf_control core 2, second calibration: mixed",
+    ]
+
+
 def test_empty_record_fails(tmp_path: Path, capsys) -> None:
     assert save(tmp_path, device(tmp_path, coefs=""), "assoc") == 1
     assert "channel none" in capsys.readouterr().out

@@ -9186,6 +9186,15 @@ static void b43_phy_ac_cal_rfctrl_core(struct b43_wldev *dev,
 			b43_phy_maskset(dev, addr,
 					(u16)~op->mask_bits, val);
 	}
+
+	/* #294: what the chip holds when the calibration starts */
+	if (b43_cal_on(dev)) {
+		B43_CAL_PEEK(dev, 1);
+		b43_cal_report(dev, AC_CAL_TXIQLO_RFCTL, core_off / 0x200, site_0736,
+			       b43_phy_read(dev, 0x0727 + core_off),
+			       b43_phy_read(dev, 0x073c + core_off));
+		B43_CAL_PEEK(dev, 0);
+	}
 }
 
 static const u16 b43_phy_ac_chain_range_regs[7] = {
@@ -13361,6 +13370,9 @@ B43_CAL_TABLE(b43_phy_ac_cal_entries) = {
 		      B43_CAL_U(core), B43_CAL_X(idx, 4), B43_CAL_X(r464, 4)),
 	B43_CAL_ENTRY(AC_CAL_RPCAL, RPCAL, "coef", COMPUTED, 1,
 		      B43_CAL_X(rpcal, 4), B43_CAL_XV(coef, 8, 2)),
+	B43_CAL_ENTRY(AC_CAL_TXIQLO_RFCTL, TXIQLO, "rfctl", READBACK, 6,
+		      B43_CAL_U(core), B43_CAL_X(site, 4), B43_CAL_X(r727, 4),
+		      B43_CAL_X(r73c, 4)),
 	B43_CAL_ENTRY(AC_CAL_TXIQLO_GAINCURVE, TXIQLO, "gaincurve", SAMPLED, 3,
 		      B43_CAL_U(core), B43_CAL_X(bbmult, 4),
 		      B43_CAL_XV(coeff, 4, 3)),
