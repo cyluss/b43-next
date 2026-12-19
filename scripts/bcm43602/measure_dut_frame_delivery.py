@@ -6,7 +6,9 @@ Usage: measure_dut_frame_delivery.py --arm-dir DIR
 DIR is an arm folder of run-grid.sh. It is only read. The output has counts and rates, and no address.
 The seconds come from the iperf3 files. A second is stalled below 1 MB/s.
 The rates come from the kernel log lines "single acked=... rate0_idx=...". The driver writes them only for
-frames sent alone, and only 60 in each second. The counts are thus a sample of the frames.
+a status that names one MPDU, and only 60 in each second. The counts are thus a sample.
+Such a status can hold the counts of a whole A-MPDU. Word 2 has the MPDU attempts in bits 7:0 and the
+acknowledged MPDUs in bits 15:8. "mpdu_ok_pct" is their ratio. It shows the resends that the ACK bit hides.
 A value that was not recorded gets "not_measured" or "not_recorded", never 0.
 The exit code is 1 when the folder holds no input file.
 """
@@ -18,10 +20,11 @@ import sys
 from pathlib import Path
 
 STALL_MB_S = 1.0
-FEW_FRAMES_COUNT = 20
+FEW_STATUSES_COUNT = 20
 DRIVERS = {"fork": "kernel.log", "ref": "kernel-ref.log"}
 SECOND = re.compile(r"\]\s+([\d.]+)-\s*([\d.]+)\s+sec\s+[\d.]+ \S+\s+([\d.]+) MBytes/sec")
-FIELD = re.compile(r"\b(acked|tries|rate0_idx|rate0_flags)=(0x[0-9a-f]+|-?\d+)")
+FIELD = re.compile(r"\b(acked|rate0_idx|rate0_flags)=(0x[0-9a-f]+|-?\d+)")
+WORD_2 = re.compile(r"\bw=[0-9a-f]+ [0-9a-f]+ ([0-9a-f]+)")
 # enum mac80211_rate_control_flags
 RC_MCS = 0x8
 RC_VHT = 0x100
@@ -63,27 +66,33 @@ def speed_lines(arm: Path, *, driver: str) -> list[str]:
 def rate_lines(log: Path, *, driver: str) -> list[str]:
     if not log.exists():
         return []
-    rates = collections.defaultdict(lambda: {"acked": 0, "lost": 0, "tries": 0})
+    rates = collections.defaultdict(lambda: {"acked": 0, "lost": 0, "attempts": 0, "mpdu_acked": 0})
     zero_attempt_count = 0
     with log.open(errors="replace") as lines:
         for line in lines:
-            if " single acked=" not in line:
+            word_2 = WORD_2.search(line) if " single acked=" in line else None
+            if not word_2:
                 continue
+            attempt_count = int(word_2[1], 16) & 0xFF
+            mpdu_acked_count = int(word_2[1], 16) >> 8 & 0xFF
             v = {name: int(value, 0) for name, value in FIELD.findall(line)}
-            if v["tries"] == 0:
+            if attempt_count == 0:
                 zero_attempt_count += 1
                 continue
             rate = rates[rate_name(v["rate0_idx"], flags=v["rate0_flags"])]
             rate["acked" if v["acked"] else "lost"] += 1
-            rate["tries"] += v["tries"]
+            rate["attempts"] += attempt_count
+            rate["mpdu_acked"] += mpdu_acked_count
     if not rates and not zero_attempt_count:
         return [f"{driver} rates=not_recorded"]
     out = []
     for name, r in sorted(rates.items()):
         total = r["acked"] + r["lost"]
         out.append(
-            f"{driver} rate={name} acked={r['acked']} lost={r['lost']} tries={r['tries']} "
-            f"acked_pct={100 * r['acked'] / total:.1f} few_frames={'yes' if total < FEW_FRAMES_COUNT else 'no'}"
+            f"{driver} rate={name} status_acked={r['acked']} status_lost={r['lost']} "
+            f"mpdu_attempts={r['attempts']} mpdu_acked={r['mpdu_acked']} "
+            f"mpdu_ok_pct={100 * r['mpdu_acked'] / r['attempts']:.1f} "
+            f"few_statuses={'yes' if total < FEW_STATUSES_COUNT else 'no'}"
         )
     return [*out, f"{driver} zero_attempt_statuses={zero_attempt_count}"]
 

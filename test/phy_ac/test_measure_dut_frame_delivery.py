@@ -25,10 +25,11 @@ DOWN = """\
 NO_RESULT = "Connecting to host\n"
 
 
-def single(*, acked: int, tries: int, idx: int, flags: str) -> str:
+def single(*, acked: int, attempts: int, mpdu_acked: int, idx: int, flags: str) -> str:
     return (
-        f"kernel: ieee80211 phy1: BCM43602 (#233) single acked={acked} mpdus=1 tries={tries} "
-        f"rate0_idx={idx} rate0_flags={flags} len=1500 supp=0 phy_stat=0x0 w=00018103 00000001 00000101 00000000\n"
+        f"kernel: ieee80211 phy1: BCM43602 (#233) single acked={acked} mpdus=1 tries={attempts} "
+        f"rate0_idx={idx} rate0_flags={flags} len=1500 supp=0 phy_stat=0x0 "
+        f"w=00018103 00000001 {mpdu_acked << 8 | attempts:08x} 00000000\n"
     )
 
 
@@ -63,25 +64,33 @@ def test_one_failed_test_is_counted_beside_good_tests(tmp_path: Path) -> None:
 
 def test_delivery_is_split_by_streams_mcs_and_width(tmp_path: Path) -> None:
     log = (
-        single(acked=1, tries=1, idx=24, flags="0x300")
-        + single(acked=0, tries=7, idx=24, flags="0x300")
-        + single(acked=0, tries=7, idx=24, flags="0x120")
-        + single(acked=1, tries=2, idx=8, flags="0x180")
-        + single(acked=1, tries=1, idx=15, flags="0x8")
-        + single(acked=1, tries=1, idx=4, flags="0x0")
+        single(acked=1, attempts=1, mpdu_acked=1, idx=24, flags="0x300")
+        + single(acked=0, attempts=7, mpdu_acked=0, idx=24, flags="0x300")
+        + single(acked=0, attempts=7, mpdu_acked=0, idx=24, flags="0x120")
+        + single(acked=1, attempts=2, mpdu_acked=1, idx=8, flags="0x180")
+        + single(acked=1, attempts=1, mpdu_acked=1, idx=15, flags="0x8")
+        + single(acked=1, attempts=1, mpdu_acked=1, idx=4, flags="0x0")
     )
     _, out = measure(tmp_path / "a", files={"kernel.log": log})
-    assert "fork rate=vht_2ss_mcs8_80mhz acked=1 lost=1 tries=8 acked_pct=50.0 few_frames=yes" in out
-    assert "fork rate=vht_2ss_mcs8_40mhz acked=0 lost=1 tries=7 acked_pct=0.0 few_frames=yes" in out
-    assert "fork rate=vht_1ss_mcs8_20mhz acked=1 lost=0 tries=2 acked_pct=100.0 few_frames=yes" in out
-    assert "fork rate=ht_2ss_mcs7_20mhz acked=1" in out
-    assert "fork rate=legacy_idx4 acked=1" in out
+    assert "rate=vht_2ss_mcs8_80mhz status_acked=1 status_lost=1 mpdu_attempts=8 mpdu_acked=1 mpdu_ok_pct=12.5" in out
+    assert "rate=vht_2ss_mcs8_40mhz status_acked=0 status_lost=1 mpdu_attempts=7 mpdu_acked=0 mpdu_ok_pct=0.0" in out
+    assert "rate=vht_1ss_mcs8_20mhz status_acked=1 status_lost=0 mpdu_attempts=2 mpdu_acked=1 mpdu_ok_pct=50.0" in out
+    assert "rate=ht_2ss_mcs7_20mhz status_acked=1" in out
+    assert "rate=legacy_idx4 status_acked=1" in out
+
+
+def test_resends_of_an_aggregate_show_when_each_status_is_acknowledged(tmp_path: Path) -> None:
+    """hw 16753: statuses with the ACK bit hold 16 attempts and fewer acknowledged MPDUs."""
+    log = single(acked=1, attempts=16, mpdu_acked=8, idx=23, flags="0x300") * 20
+    _, out = measure(tmp_path / "a", files={"kernel.log": log})
+    assert "status_acked=20 status_lost=0 mpdu_attempts=320 mpdu_acked=160 mpdu_ok_pct=50.0 few_statuses=no" in out
 
 
 def test_status_without_attempts_is_not_a_lost_frame(tmp_path: Path) -> None:
-    log = single(acked=0, tries=0, idx=24, flags="0x300") + single(acked=1, tries=1, idx=24, flags="0x300") * 20
+    log = single(acked=0, attempts=0, mpdu_acked=0, idx=24, flags="0x300")
+    log += single(acked=1, attempts=1, mpdu_acked=1, idx=24, flags="0x300")
     _, out = measure(tmp_path / "a", files={"kernel.log": log})
-    assert "fork rate=vht_2ss_mcs8_80mhz acked=20 lost=0 tries=20 acked_pct=100.0 few_frames=no" in out
+    assert "rate=vht_2ss_mcs8_80mhz status_acked=1 status_lost=0 mpdu_attempts=1" in out
     assert "fork zero_attempt_statuses=1" in out
 
 
