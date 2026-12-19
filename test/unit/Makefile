@@ -152,9 +152,16 @@ build/core_reset.inc: $(B43)/main.c | build
 build/core_reset_test: core_reset_test.c build/core_reset.inc
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/core_reset_test
+build/pmu_resources.inc: ../../bcma-next/driver_chipcommon_pmu.c | build
+	sed -n '/^static void bcmn_pmu_resources_init(/,/^}/p' $< > $@
+
+build/pmu_log_test: pmu_log_test.c build/pmu_resources.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/core_reset_test build/pmu_log_test
 	./build/mac_suspend_test
 	./build/core_reset_test
+	./build/pmu_log_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) capdiff d6220 > /dev/null

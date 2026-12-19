@@ -101,4 +101,13 @@ check "bcm43602 PHY 0x00ec-0x00f5" "$(phy_ec_f5 bcm43602)" \
 check "d6220 PHY 0x00ec-0x00f5" "$(phy_ec_f5 d6220)" \
 	"ec=0b54 ed=0290 ee=0004 ef=0a40 f0=0290 f1=0005 f2=0a06 f3=0240 f4=0005 f5=0080 "
 
+# 8. The gain at 5 GHz 80 MHz (#131): the bcm43602 keeps its 20 MHz value.
+gain80() {
+	AC_CHANNEL=36 AC_BW=80 "$BIN" switch_channel "$1" 2>/dev/null |
+		grep -E 'PHY.WR +addr=0x031[c-f] ' |
+		sed 's/.*addr=0x03\(..\) val=0x\(....\)/\1=\2/' | sort -u | tr '\n' ' '
+}
+check "bcm43602 80 MHz gain" "$(gain80 bcm43602)" "1c=00bf 1d=00bf 1e=00bf 1f=00bf "
+check "d6220 80 MHz gain" "$(gain80 d6220)" "1c=0100 1d=0100 1e=0100 1f=0100 "
+
 [ "$fails" -eq 0 ]

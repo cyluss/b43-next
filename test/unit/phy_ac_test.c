@@ -169,6 +169,43 @@ static int b43_phy_ac_lut80_selftest(void)
 }
 
 /*
+ * Replay of #14: on SROM revision 12 the 5 GHz est_pwr table comes from the
+ * rev 12 coefficients, on revision 11 it does not. The coefficients here are
+ * made-up test patterns. Returns the count of failures.
+ */
+static int b43_phy_ac_est_pwr_r12_selftest(void)
+{
+	static struct ssbn_sprom sprom = {
+		.revision = 12,
+		.subband5gver = 5,
+		.core_pwr_info[0].pa5ga_r12 = { 0x2000, 0x1800, 0x0100, 0x0040 },
+	};
+	struct b43_bus_dev bus = { .bus_sprom = &sprom };
+	struct b43_phy_ac ac = { .cal_width = NL80211_CHAN_WIDTH_20 };
+	struct b43_wldev dev = { .dev = &bus };
+	const u16 *w = sprom.core_pwr_info[0].pa5ga_r12;
+	u16 want[128], got[128];
+	int fails = 0;
+
+	dev.phy.ac = &ac;
+	b43_phy_ac_est_pwr_lut_r12((s16)w[0], (s16)w[1], (s16)w[2], (s16)w[3],
+				   b43_phy_ac_est_pwr_fit_r12(0), want);
+	if (!b43_phy_ac_est_pwr_lut(&dev, 0, 0, 5180, got) ||
+	    memcmp(got, want, sizeof(want))) {
+		fprintf(stderr, "capdiff: est_pwr rev 12 FAIL\n");
+		fails++;
+	}
+	sprom.revision = 11;
+	if (b43_phy_ac_est_pwr_lut(&dev, 0, 0, 5180, got) ||
+	    !memcmp(got, want, sizeof(want))) {
+		fprintf(stderr, "capdiff: est_pwr rev 11 FAIL\n");
+		fails++;
+	}
+	sprom.revision = 12;
+	return fails;
+}
+
+/*
  * Self-test of the #142 arm (bcm43602_tpc80_macos). The parameter here is a
  * made-up test pattern, not a captured value. Off, or not core rev 49, or
  * not 80 MHz: the fields keep the driver's values. On: 0x0071 bits 7:0 and
@@ -925,6 +962,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	}
 	fails += b43_phy_ac_tpc80_selftest();
 	fails += b43_phy_ac_lut80_selftest();
+	fails += b43_phy_ac_est_pwr_r12_selftest();
 	fails += b43_phy_ac_r08ec_selftest();
 	fails += b43_phy_ac_r33_selftest();
 	fails += b43_phy_ac_clip_selftest();
