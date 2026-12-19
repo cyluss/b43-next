@@ -42,9 +42,9 @@ An earlier table gave 7 % at MCS 6 and 0 % at MCS 8. It did not come from `rc_st
 
 Rule: read `rc_stats` first. A log line of one kind of status is not a sample of all frames.
 
-## Open: no lower rate (H15)
+## Not decided: no lower rate (H15)
 
-This is not a wrong fallback rate. There is none.
+By default there is no fallback rate.
 
 - `b43_generate_txhdr_ac()` writes one rate block on core rev 49. It removes the other rates of mac80211.
 - `b43_dma_ampdu_resend()` sends a lost MPDU again with the same rates.
@@ -52,6 +52,19 @@ This is not a wrong fallback rate. There is none.
 
 Test: `bcm43602_tx_high_fallback_mcs=4` adds a second block at MCS 4 to each two-stream frame at MCS 8 or 9.
 The run is void for H15 when the chip counts no attempt in the second block.
+
+Result of job 16788, four starts of each kind in the order b f f b f b b f:
+
+| | Default | Fallback MCS 4 |
+|---|---|---|
+| Mean upload of each start (MB/s) | 11.3, 13.0, 13.8, 11.7 | 26.7, 26.3, 19.0, 26.4 |
+| Stalled seconds of 30 | 4, 9, 1, 8 | 0, 0, 7, 0 |
+| Attempts in the second block | 0 | 13352 to 14737 in each start |
+
+- The limits were set before the run: 0 stalled seconds agree with H15, 11 or more refute it. The result is 7.
+- All 7 are in one upload in which the driver got no frame (#284). This was found after the run and does not change the result.
+- In the 0.5 s before a stall, 9.8 % of the attempts were failed ones at MCS 8 and 9. Elsewhere in the same default starts it was 9.4 %. So more failures do not start a stall.
+- That comparison has 6 stall starts only. When the 0.5 s windows move by less than 1 s, it gives 9.0 and 9.9 %.
 
 ## Not the cause so far
 
