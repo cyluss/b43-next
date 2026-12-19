@@ -2125,14 +2125,12 @@ static void b43_ssb_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 int b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 {
 	u32 macctl;
-	int err;
+	int err = 0;
 
 	switch (dev->dev->bus_type) {
 #ifdef CONFIG_B43_NEXT_BCMA
 	case B43_BUS_BCMA:
 		err = b43_bcma_wireless_core_reset(dev, gmode);
-		if (err)
-			return err;
 		break;
 #endif
 #ifdef CONFIG_B43_NEXT_SSB
@@ -2141,6 +2139,8 @@ int b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 		break;
 #endif
 	}
+	if (err)
+		return err;
 
 	/* Turn Analog ON, but only if we already know the PHY-type.
 	 * This protects against very early setup where we don't know the
