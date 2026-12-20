@@ -479,6 +479,44 @@ static int b43_phy_ac_pwrdet_reset_selftest(void)
 }
 
 /*
+ * Self-test of the #309 arm (bcm43602_avvmid_macos). Off (bit 0 clear), or not
+ * chip 0xaa52 PHY rev 18: the reset value 0x0c02. On: the macOS value 0x03c2.
+ * Returns the count of failures.
+ */
+static int b43_phy_ac_avvmid_macos_selftest(void)
+{
+	static const struct {
+		unsigned int param;
+		u16 chip;
+		u8 rev;
+		u16 want;
+	} c[] = {
+		{ 0, 0xaa52, 18, 0x0c02 },
+		{ 0xfffe, 0xaa52, 18, 0x0c02 },
+		{ 1, 0xaa52, 18, 0x03c2 },
+		{ 0xffff, 0xaa52, 18, 0x03c2 },
+		{ 1, 0xaa52, 17, 0x0c02 },
+		{ 1, 0x4360, 18, 0x0c02 },
+	};
+	unsigned int i;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(c); i++) {
+		if (b43_phy_ac_avvmid_none(c[i].param, c[i].chip, c[i].rev) !=
+		    c[i].want) {
+			fprintf(stderr, "capdiff: avvmid_macos case %u FAIL\n",
+				i);
+			fails++;
+		}
+	}
+	if (modparam_bcm43602_avvmid_macos != 0) {
+		fprintf(stderr, "capdiff: avvmid_macos default not off FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
+/*
  * Self-test of the #300 arm (bcm43602_idle_tssi_macos). Off (bit 0 clear), or
  * not chip 0xaa52 PHY rev 18 on 5 GHz: the measured index of every core. On:
  * the macOS index of cores 0 to 2, and the measured one for any other core.
@@ -1008,6 +1046,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_lpf49_selftest();
 	fails += b43_phy_ac_afe728_selftest();
 	fails += b43_phy_ac_pwrdet_reset_selftest();
+	fails += b43_phy_ac_avvmid_macos_selftest();
 	fails += b43_phy_ac_idle_tssi_macos_selftest();
 	fails += b43_phy_ac_ana_reset_selftest();
 	fails += b43_phy_ac_reg_reset_selftest();
