@@ -2241,6 +2241,11 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 		if (skb->len < 2)
 			goto drop;
 		skb_trim(skb, skb->len - 2);
+		/* #279: no join is longer than the longest MPDU */
+		if (head->len + skb->len > IEEE80211_MAX_MPDU_LEN_VHT_7991) {
+			b43_rxdiag49_drop(dev, B43_RXD49_AMSDU_LONG);
+			goto drop;
+		}
 	}
 	dev->rx_amsdu_err |= macstat & err;
 	need = skb->len - skb_tailroom(head);
