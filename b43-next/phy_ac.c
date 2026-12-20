@@ -5618,6 +5618,34 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
  */
 #define B43_BFL3_AVVIM	0x40000000
 
+/*
+ * Test arm of #309 (chip 0xaa52, PHY rev 18). Off by default.
+ *
+ * bcm43602_avvmid_macos = 1 writes 0x03c2 instead of the reset value 0x0c02
+ * when the board gives no AvVmid and its pdgain has no default set. macOS
+ * writes 0x03c2 to the three chains at 2.4 and 5 GHz in the four captures of
+ * bcm43602-rev1/macbook-pro-2015 (one board, one set of captures).
+ */
+static unsigned int modparam_bcm43602_avvmid_macos;
+module_param_named(bcm43602_avvmid_macos, modparam_bcm43602_avvmid_macos, uint,
+		   0444);
+MODULE_PARM_DESC(
+	bcm43602_avvmid_macos,
+	"BCM43602 (#309) test arm: write the AvVmid of macOS (0x03c2) in place of the reset value when the board gives none; N bit 0 = enable; 0 = off (default)");
+
+#define B43_AVVMID_MACOS_ENABLE 0x0001
+#define B43_AVVMID_RESET 0x0c02
+#define B43_AVVMID_MACOS 0x03c2
+
+/* The AvVmid cell for a board with no value: the reset one, or macOS's. */
+static u16 b43_phy_ac_avvmid_none(unsigned int param, u16 chip_id, u8 phy_rev)
+{
+	if ((param & B43_AVVMID_MACOS_ENABLE) && chip_id == 0xaa52 &&
+	    phy_rev == 18)
+		return B43_AVVMID_MACOS;
+	return B43_AVVMID_RESET;
+}
+
 static const u8 b43_phy_ac_avvmid_set[24][5][2][3] = {
 	/*  0 */ {
 		{ { 2, 1, 2 }, { 107, 150, 110 } },
@@ -5808,7 +5836,8 @@ static u16 b43_phy_ac_avvmid_cell(struct b43_wldev *dev, unsigned int core,
 		b43warn(dev->wl,
 			"AC-PHY: pdgain%s=%u has no AvVmid default set and the board gives none; chain %u left at reset\n",
 			band2g ? "2g" : "5g", pdgain, core);
-		return 0x0c02;
+		return b43_phy_ac_avvmid_none(modparam_bcm43602_avvmid_macos,
+					      dev->dev->chip_id, dev->phy.rev);
 	}
 	return (u16)((vmid << 3) | (av & 0x7));
 }
@@ -6137,6 +6166,17 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 
 			b43_actab_read_log(dev, B43_ACTAB_RFSEQ, off, 1);
 			b43_actab_write_bulk(dev, B43_ACTAB_RFSEQ, off, 16, 1, &val);
+			if (b43_cal_on(dev) ||
+			    (modparam_bcm43602_avvmid_macos &
+			     B43_AVVMID_MACOS_ENABLE)) {
+				u16 got = 0;
+
+				b43_actab_read_bulk(dev, B43_ACTAB_RFSEQ, off,
+						    16, 1, &got);
+				b43info(dev->wl,
+					"phy-ac: avvmid c%u wrote 0x%04x readback 0x%04x\n",
+					c, val, got);
+			}
 		}
 	}
 
