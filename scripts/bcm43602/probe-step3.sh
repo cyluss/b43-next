@@ -342,17 +342,37 @@ power_save_set() {
 }
 # #307: PROBE_RATE_MASK is the words of `iw dev DEV set bitrates`, for the fork
 # station only. A command that fails makes the arm void. The arrival is read
-# from rc_stats of the start.
+# from rc_stats of the start. #313: after a failure the error text of iw and
+# the answer to a short list of other masks are written, then no mask is left
+# set.
 rate_set() {
-  local dev="$1" who="$2" want="${PROBE_RATE_MASK:-}"
+  local dev="$1" who="$2" want="${PROBE_RATE_MASK:-}" err m
   [ -n "$want" ] || return 0
   # shellcheck disable=SC2086
-  if iw dev "$dev" set bitrates $want > /dev/null 2>&1; then
+  if err="$(iw dev "$dev" set bitrates $want 2>&1)"; then
     echo "$who rate_set $want: pass" | tee -a "$SPEED_LINES"
-  else
-    echo "$who rate_set $want: fail" | tee -a "$SPEED_LINES"
-    echo "arm_valid: no ($who bit rates did not take $want)" | tee -a "$SPEED_LINES"
+    return 0
   fi
+  echo "$who rate_set $want: fail" | tee -a "$SPEED_LINES"
+  echo "$who rate_set error: $err" | tee -a "$SPEED_LINES"
+  echo "arm_valid: no ($who bit rates did not take $want)" |
+    tee -a "$SPEED_LINES"
+  while IFS= read -r m; do
+    # shellcheck disable=SC2086
+    if iw dev "$dev" set bitrates $m > /dev/null 2>&1; then
+      echo "$who rate_try $m: pass" | tee -a "$SPEED_LINES"
+    else
+      echo "$who rate_try $m: fail" | tee -a "$SPEED_LINES"
+    fi
+  done <<'EOF'
+vht-mcs-5 2:8
+legacy-5 ht-mcs-5 vht-mcs-5 2:0-9
+legacy-5 ht-mcs-5 vht-mcs-5 1:0-9 2:8
+ht-mcs-5 vht-mcs-5 2:8
+vht-mcs-5 1:0-9 2:0-9 3:0-9
+legacy-5 ht-mcs-5 vht-mcs-5 3:8
+EOF
+  iw dev "$dev" set bitrates > /dev/null 2>&1 || true
 }
 # The ping of the AP address on the station interface.
 PING_TX=0
