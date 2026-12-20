@@ -132,7 +132,6 @@ A row "hardware" needs the test AP. Its replay is not in the test gate.
 | #131 | Writes another 80 MHz gain than macOS | PR #132 | no hardware | `test/unit/bcm43602_check.sh`, check 8 |
 | #215 | Uses the 802.11 core while it stays in reset | PR #216 | no hardware | `test/unit/core_reset_test.c`. Do not replay it on the device, it can stop the computer. |
 | #217 | All macOS switches together break the radio for the next driver | PR #219, the run stops, the cause is open | no hardware | `test/phy_ac/test_run_grid_exit.py`. It tests the stop. Do not replay the fault on the device. |
-| #229 | Fills the 80 MHz power tables from 20 MHz coefficients | PR #232, a switch, default off | no hardware | `test/unit/phy_ac_test.c`, self-test `lut80`. With the default the fault stays. |
 
 ## 12. Wrong driver changes
 

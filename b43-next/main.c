@@ -57,8 +57,6 @@
 #include "beacon.h"
 #include "lo.h"
 #include "sdio.h"
-#include "rx_lazy49.h"
-#include "dma0_stock49.h"
 #include "tx_amsdu49.h"
 #include <linux/mmc/sdio_func.h>
 
@@ -286,15 +284,6 @@ MODULE_PARM_DESC(pio, "Use PIO accesses by default: 0=DMA, 1=PIO");
 static unsigned int modparam_rx_lazy = 300;
 module_param_named(rx_lazy, modparam_rx_lazy, uint, 0444);
 MODULE_PARM_DESC(rx_lazy, "Delay the RX interrupt by up to this many us, to receive frames in batches (default 300, 0 = off)");
-
-/* #22: port of bcm43602-driver rx_lazy_reg_value (e5101859, b4dfd69b). */
-static unsigned int modparam_bcm43602_rx_lazy_reg_value;
-module_param_named(bcm43602_rx_lazy_reg_value, modparam_bcm43602_rx_lazy_reg_value, uint, 0444);
-/* #22: port of bcm43602-driver dma0_irq_mask_stock with dma0_ack_stock. */
-static bool modparam_bcm43602_dma0_irq_mask_stock;
-module_param_named(bcm43602_dma0_irq_mask_stock, modparam_bcm43602_dma0_irq_mask_stock, bool, 0444);
-MODULE_PARM_DESC(bcm43602_dma0_irq_mask_stock, "BCM43602 (core rev 49): DMA0 IRQ mask 0x0001DC00 (stock, no RDESC_UFLOW) and ack only RX_DONE in DMA0 reason (default off: mask 0x0001FC00, ack all)");
-MODULE_PARM_DESC(bcm43602_rx_lazy_reg_value,"BCM43602 (core rev 49): raw RX lazy word (0x100) written at core init; 0 = no write (default), stock 0x20000064");
 
 /*
  * #22: TCP ACK packing into TX A-MSDUs. 0 and 5 let small MSDUs such as TCP
@@ -3153,10 +3142,7 @@ static irqreturn_t b43_do_interrupt(struct b43_wldev *dev)
 
 	/* ACK the interrupt. */
 	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON, reason);
-	b43_write32(dev, B43_MMIO_DMA0_REASON,
-		    b43_bcm43602_dma0_ack(dev->dev->core_rev,
-					  modparam_bcm43602_dma0_irq_mask_stock,
-					  dev->dma_reason[0]));
+	b43_write32(dev, B43_MMIO_DMA0_REASON, dev->dma_reason[0]);
 	b43_write32(dev, B43_MMIO_DMA1_REASON, dev->dma_reason[1]);
 	b43_write32(dev, B43_MMIO_DMA2_REASON, dev->dma_reason[2]);
 	b43_write32(dev, B43_MMIO_DMA3_REASON, dev->dma_reason[3]);
@@ -4590,19 +4576,7 @@ static void b43_chip_init_mac(struct b43_wldev *dev)
 		b43_write32(dev, 0x018C, 0x02000000);
 	}
 	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON, 0x00004000);
-	{
-		u32 dma0_mask = b43_bcm43602_dma0_irq_mask(dev->dev->core_rev,
-					modparam_bcm43602_dma0_irq_mask_stock);
-
-		b43_write32(dev, B43_MMIO_DMA0_IRQ_MASK, dma0_mask);
-		if (modparam_bcm43602_rx_stats && dev->dev->core_rev == 49 &&
-		    !dev->bcm43602_dma0_mask_logged) {		/* #22 */
-			dev->bcm43602_dma0_mask_logged = true;
-			b43info(dev->wl, "BCM43602 (#22) dma0 irq mask=0x%08x readback=0x%08x\n",
-				dma0_mask,
-				b43_read32(dev, B43_MMIO_DMA0_IRQ_MASK));
-		}
-	}
+	b43_write32(dev, B43_MMIO_DMA0_IRQ_MASK, 0x0001FC00);
 	b43_write32(dev, B43_MMIO_DMA1_IRQ_MASK, 0x0000DC00);
 	b43_write32(dev, B43_MMIO_DMA2_IRQ_MASK, 0x0000DC00);
 	b43_write32(dev, B43_MMIO_DMA3_IRQ_MASK, 0x0001DC00);
@@ -7818,22 +7792,7 @@ static void b43_rx_lazy_init(struct b43_wldev *dev)
 {
 	u32 timeout = min(modparam_rx_lazy, 10000U);
 	u32 frames = timeout ? 32 : 1;
-	u32 word49 = b43_bcm43602_rx_lazy_word(dev->dev->core_rev,
-					       modparam_bcm43602_rx_lazy_reg_value);
 
-	/*
-	 * #22: core rev 49 gets the raw word at every core init, so after
-	 * every reset (bcm43602-driver d11_chip_init.c coreinit).
-	 */
-	if (word49 && !b43_using_pio_transfers(dev)) {
-		b43_write32(dev, B43_MMIO_RX_LAZY, word49);
-		if (modparam_bcm43602_rx_stats && !dev->bcm43602_rx_lazy_logged) {
-			dev->bcm43602_rx_lazy_logged = true;
-			b43info(dev->wl, "BCM43602 (#22) rx lazy reg=0x%08x readback=0x%08x\n",
-				word49, b43_read32(dev, B43_MMIO_RX_LAZY));
-		}
-		return;
-	}
 	if (b43_using_pio_transfers(dev) || dev->dev->core_rev < 16 ||
 	    dev->dev->core_rev > 30)
 		return;

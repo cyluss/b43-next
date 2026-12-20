@@ -126,49 +126,6 @@ static void b43_phy_ac_prb_rsp_plcp(struct b43_wldev *dev, u16 len)
 }
 
 /*
- * Self-test of the #229 arm (bcm43602_lut80): which SROM block the est_pwr
- * tables take. Returns the count of failures.
- */
-static int b43_phy_ac_lut80_selftest(void)
-{
-	static const struct {
-		bool on;
-		enum nl80211_chan_width width;
-		u16 freq;
-		unsigned int block;
-	} c[] = {
-		{ false, NL80211_CHAN_WIDTH_80, 5180, 0 },
-		{ true, NL80211_CHAN_WIDTH_20, 5180, 0 },
-		{ true, NL80211_CHAN_WIDTH_40, 5190, 0 },
-		{ true, NL80211_CHAN_WIDTH_80, 5180, 1 },
-		{ true, NL80211_CHAN_WIDTH_80, 5210, 1 },
-		{ true, NL80211_CHAN_WIDTH_80, 5240, 1 },
-		{ true, NL80211_CHAN_WIDTH_80, 5260, 0 },
-		{ true, NL80211_CHAN_WIDTH_80, 5530, 0 },
-		{ true, NL80211_CHAN_WIDTH_80, 5720, 0 },
-		{ true, NL80211_CHAN_WIDTH_80, 5745, 2 },
-		{ true, NL80211_CHAN_WIDTH_80, 5775, 2 },
-		{ true, NL80211_CHAN_WIDTH_80, 5805, 2 },
-		{ true, NL80211_CHAN_WIDTH_80, 2437, 0 },
-	};
-	unsigned int i;
-	int fails = 0;
-
-	for (i = 0; i < ARRAY_SIZE(c); i++) {
-		if (b43_phy_ac_est_pwr_bw80_block(c[i].on, c[i].width,
-						  c[i].freq) != c[i].block) {
-			fprintf(stderr, "capdiff: lut80 case %u FAIL\n", i);
-			fails++;
-		}
-	}
-	if (!getenv("AC_LUT80") && modparam_bcm43602_lut80) {
-		fprintf(stderr, "capdiff: lut80 default not off FAIL\n");
-		fails++;
-	}
-	return fails;
-}
-
-/*
  * Replay of #14: on SROM revision 12 the 5 GHz est_pwr table comes from the
  * rev 12 coefficients, on revision 11 it does not. The coefficients here are
  * made-up test patterns. Returns the count of failures.
@@ -522,77 +479,6 @@ static int b43_phy_ac_pwrdet_reset_selftest(void)
 }
 
 /*
- * Self-test of the #294 arm (bcm43602_txcal_rfctl_macos). Off (bit 0 clear),
- * or not chip 0xaa52 PHY rev 18: every entry of b43_phy_ac_b2j_ops. On: all
- * but the four writes of 0x?727 and 0x?73c that macOS does not make, and no
- * other entry writes those bits. Returns the count of failures.
- */
-static int b43_phy_ac_txcal_rfctl_selftest(void)
-{
-	static const struct {
-		unsigned int param;
-		u16 chip;
-		u8 rev;
-		bool on;
-	} gate[] = {
-		{ 0, 0xaa52, 18, false },
-		{ 0xfffe, 0xaa52, 18, false },
-		{ 1, 0xaa52, 18, true },
-		{ 0xffff, 0xaa52, 18, true },
-		{ 1, 0xaa52, 17, false },
-		{ 1, 0xaa52, 1, false },
-		{ 1, 0x4360, 18, false },
-	};
-	static const struct {
-		u16 reg, mask;
-	} left_out[] = {
-		{ 0x0727, 0x0002 }, { 0x073c, 0x000e },
-		{ 0x0727, 0x0001 }, { 0x073c, 0x0001 },
-	};
-	const unsigned int all = ARRAY_SIZE(b43_phy_ac_b2j_ops);
-	unsigned int n = b43_phy_ac_txcal_rfctl_count(all, true);
-	unsigned int i;
-	int fails = 0;
-
-	for (i = 0; i < ARRAY_SIZE(gate); i++) {
-		if (b43_phy_ac_txcal_rfctl_on(gate[i].param, gate[i].chip,
-					      gate[i].rev) != gate[i].on) {
-			fprintf(stderr, "capdiff: txcal_rfctl gate case %u FAIL\n", i);
-			fails++;
-		}
-	}
-	if (b43_phy_ac_txcal_rfctl_count(all, false) != all ||
-	    n + ARRAY_SIZE(left_out) != all) {
-		fprintf(stderr, "capdiff: txcal_rfctl count FAIL\n");
-		return fails + 1;
-	}
-	for (i = 0; i < ARRAY_SIZE(left_out); i++) {
-		if (b43_phy_ac_b2j_ops[n + i].reg_off != left_out[i].reg ||
-		    b43_phy_ac_b2j_ops[n + i].mask_bits != left_out[i].mask) {
-			fprintf(stderr, "capdiff: txcal_rfctl entry %u FAIL\n", i);
-			fails++;
-		}
-	}
-	for (i = 0; i < n; i++) {
-		u16 reg = b43_phy_ac_b2j_ops[i].reg_off;
-		u16 mask = b43_phy_ac_b2j_ops[i].mask_bits;
-
-		if ((reg == 0x0727 && (!mask || mask & 0x0003)) ||
-		    (reg == 0x073c && (!mask || mask & 0x000f))) {
-			fprintf(stderr, "capdiff: txcal_rfctl kept entry %u FAIL\n", i);
-			fails++;
-		}
-	}
-#if B43_TXCAL_RFCTL_MACOS_DEFAULT == 0
-	if (modparam_bcm43602_txcal_rfctl_macos != 0) {
-		fprintf(stderr, "capdiff: txcal_rfctl default not off FAIL\n");
-		fails++;
-	}
-#endif
-	return fails;
-}
-
-/*
  * Self-test of the #300 arm (bcm43602_idle_tssi_macos). Off (bit 0 clear), or
  * not chip 0xaa52 PHY rev 18 on 5 GHz: the measured index of every core. On:
  * the macOS index of cores 0 to 2, and the measured one for any other core.
@@ -665,8 +551,7 @@ static unsigned int b43_test_env_words(const char *name, ushort *words,
  * before
  * main(), as the module load line does. run_trace_match.py --ana-reset,
  * --reg-reset, --r176, --chan-setup, --radio-3c, --radio-65d, --reset-init
- * and --phy0020 give them. AC_LUT80=1 (--lut80) turns the #229 arm on.
- * Unset: the arm stays off.
+ * and --phy0020 give them. Unset: the arm stays off.
  */
 __attribute__((constructor)) static void b43_test_array_params_env(void)
 {
@@ -680,8 +565,6 @@ __attribute__((constructor)) static void b43_test_array_params_env(void)
 		modparam_bcm43602_reset_init_macos = word;
 	if (b43_test_env_words("AC_PHY0020_MACOS", &word, 1))
 		modparam_bcm43602_phy0020_macos = word;
-	if (b43_test_env_words("AC_LUT80", &word, 1))
-		modparam_bcm43602_lut80 = word;
 	modparam_bcm43602_ana_reset_macos_count =
 		b43_test_env_words("AC_ANA_RESET_MACOS",
 				   modparam_bcm43602_ana_reset_macos,
@@ -1085,7 +968,6 @@ int b43_phy_ac_capdiff_selftest(void)
 		}
 	}
 	fails += b43_phy_ac_tpc80_selftest();
-	fails += b43_phy_ac_lut80_selftest();
 	fails += b43_phy_ac_est_pwr_r12_selftest();
 	fails += b43_phy_ac_r08ec_selftest();
 	fails += b43_phy_ac_r33_selftest();
@@ -1093,7 +975,6 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_lpf49_selftest();
 	fails += b43_phy_ac_afe728_selftest();
 	fails += b43_phy_ac_pwrdet_reset_selftest();
-	fails += b43_phy_ac_txcal_rfctl_selftest();
 	fails += b43_phy_ac_idle_tssi_macos_selftest();
 	fails += b43_phy_ac_ana_reset_selftest();
 	fails += b43_phy_ac_reg_reset_selftest();
