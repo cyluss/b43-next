@@ -70,7 +70,7 @@ def states(*, now: str, before: str | None) -> list[str]:
 
 
 def rfctl_states(text: str) -> list[str]:
-    """#294: the fields of bcm43602_txcal_rfctl_macos on the chip. 0x?727 has bits 1:0 and 0x?73c has bits 3:0."""
+    """#294: the RF control fields of the TX calibrations on the chip. 0x?727 has bits 1:0 and 0x?73c has bits 3:0."""
     lines = []
     for line in text.splitlines():
         field = dict(PAIR.findall(line))

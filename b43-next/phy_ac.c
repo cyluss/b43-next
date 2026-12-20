@@ -151,35 +151,6 @@ static bool b43_phy_ac_tpc80_dev_on(struct b43_wldev *dev)
 }
 
 /*
- * Test arm of #229 (SROM revision 12, 80 MHz only). Off by default.
- *
- * bcm43602_lut80=1 builds the est_pwr tables at 80 MHz from the 80 MHz
- * coefficients of the SROM (pa5ga_r12_bw80). Off, they come from the 20 MHz
- * group, and are then equal to the macOS tables at 20 MHz.
- */
-static bool modparam_bcm43602_lut80;
-module_param_named(bcm43602_lut80, modparam_bcm43602_lut80, bool, 0444);
-MODULE_PARM_DESC(bcm43602_lut80, "BCM43602 (#229) test arm: at 80 MHz, build the est_pwr tables from the 80 MHz SROM coefficients (default 0 = 20 MHz coefficients)");
-
-/*
- * The pa5ga_r12_bw80 block, counted from 1, or 0 for the 20 MHz group. @freq
- * is the primary or the centre of the channel: both are inside the block. The
- * macOS captures show the block for 36-48 and for 149-161 only.
- */
-static unsigned int b43_phy_ac_est_pwr_bw80_block(bool on,
-						  enum nl80211_chan_width width,
-						  u16 freq)
-{
-	if (!on || width != NL80211_CHAN_WIDTH_80)
-		return 0;
-	if (freq >= 5180 && freq <= 5240)
-		return 1;
-	if (freq >= 5745 && freq <= 5805)
-		return 2;
-	return 0;
-}
-
-/*
  * Test arm of #148 (chip 0xaa52, PHY rev 18). Off by default.
  *
  * bcm43602_r08ec_macos = N with bit 3 set adds the two radio 0x08ec
@@ -462,37 +433,6 @@ static bool b43_phy_ac_pwrdet_reset_dev(struct b43_wldev *dev)
 {
 	return b43_phy_ac_pwrdet_reset_on(modparam_bcm43602_pwrdet_reset_macos,
 					  dev->dev->chip_id, dev->phy.rev);
-}
-
-/*
- * Test arm of #294 (chip 0xaa52, PHY rev 18). Off by default.
- *
- * bcm43602_txcal_rfctl_macos = 1 leaves out the last four writes of
- * b43_phy_ac_b2j_ops (0x?727 bits 1:0, 0x?73c bits 3:0) in the RF control
- * setup of the TX calibrations. macOS does not make them there (#233, H24).
- * The save and the restore of both registers stay. 0 = driver as now.
- * B43_TXCAL_RFCTL_MACOS_DEFAULT sets the start value for a trace harness build.
- */
-#ifndef B43_TXCAL_RFCTL_MACOS_DEFAULT
-#define B43_TXCAL_RFCTL_MACOS_DEFAULT 0
-#endif
-static unsigned int modparam_bcm43602_txcal_rfctl_macos = B43_TXCAL_RFCTL_MACOS_DEFAULT;
-module_param_named(bcm43602_txcal_rfctl_macos, modparam_bcm43602_txcal_rfctl_macos, uint, 0444);
-MODULE_PARM_DESC(bcm43602_txcal_rfctl_macos, "BCM43602 (#294) test arm: leave out four RF control writes (0x?727, 0x?73c) before the TX calibrations, as macOS; N bit 0 = enable; 0 = off (default)");
-
-#define B43_TXCAL_RFCTL_ENABLE	0x0001
-#define B43_TXCAL_RFCTL_SKIP	4
-
-/* True when the #294 arm applies: enable bit set, chip 0xaa52, PHY rev 18. */
-static bool b43_phy_ac_txcal_rfctl_on(unsigned int param, u16 chip_id, u8 phy_rev)
-{
-	return (param & B43_TXCAL_RFCTL_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
-}
-
-/* How many of the @count entries of b43_phy_ac_b2j_ops to write. */
-static unsigned int b43_phy_ac_txcal_rfctl_count(unsigned int count, bool on)
-{
-	return on ? count - B43_TXCAL_RFCTL_SKIP : count;
 }
 
 /*
@@ -3950,12 +3890,8 @@ static bool b43_phy_ac_est_pwr_lut(struct b43_wldev *dev, unsigned int core,
 
 	if (sprom->revision >= 12 && modparam_bcm43602_est_pwr_r12 && !g &&
 	    sprom->subband5gver == 5 && freq) {
-		/* The 80 MHz block (#229), else the 20 MHz group of the slot. */
-		unsigned int bw80 =
-			b43_phy_ac_est_pwr_bw80_block(modparam_bcm43602_lut80,
-						      dev->phy.ac->cal_width,
-						      freq);
-		const u16 *w = bw80 ? pw->pa5ga_r12_bw80[bw80 - 1] :
+		/* The 20 MHz group of the slot, also at 80 MHz. */
+		const u16 *w =
 			&pw->pa5ga_r12[(b43_phy_ac_r12_slot(freq) - 1) * 4];
 
 		if (w[0]) {
@@ -9155,7 +9091,6 @@ static const struct b43_ac_b2j_op b43_phy_ac_b2j_ops[] = {
 	{ 0x0735, 0x4000, 0x0000 },
 	{ 0x0723, 0x0002, 0x0002 },
 	{ 0x0735, 0x001e, 0x0008 },
-	/* The #294 arm leaves out these last B43_TXCAL_RFCTL_SKIP entries. */
 	{ 0x0727, 0x0002, 0x0002 },
 	{ 0x073c, 0x000e, 0x0004 },
 	{ 0x0727, 0x0001, 0x0001 },
@@ -9189,10 +9124,6 @@ static void b43_phy_ac_cal_rfctrl_core(struct b43_wldev *dev,
 	};
 	const struct b43_phy_ac_rxgain_bw *g = b43_phy_ac_rxgain_bw(dev);
 	u16 *saved = dev->phy.ac->rfctrl_saved[core_off / 0x200];
-	unsigned int n_ops = b43_phy_ac_txcal_rfctl_count(
-		ARRAY_SIZE(b43_phy_ac_b2j_ops),
-		b43_phy_ac_txcal_rfctl_on(modparam_bcm43602_txcal_rfctl_macos,
-					  dev->dev->chip_id, dev->phy.rev));
 	unsigned int i;
 
 	/* B2h: 0x073e config: clear bits 4-7, set bits 10/12 */
@@ -9211,7 +9142,7 @@ static void b43_phy_ac_cal_rfctrl_core(struct b43_wldev *dev,
 			b43_phy_read_log(dev, b2i_regs[i] + core_off);
 
 	/* B2j: write-back from the table */
-	for (i = 0; i < n_ops; i++) {
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_b2j_ops); i++) {
 		const struct b43_ac_b2j_op *op = &b43_phy_ac_b2j_ops[i];
 		u16 addr = op->reg_off + core_off;
 		u16 val = op->val;

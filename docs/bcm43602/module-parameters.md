@@ -52,8 +52,6 @@ Numbers with `#` are issues of this fork.
 | `bcm43602_tx_high_fallback_mcs` | core rev 49 | #233 | under test | Two-stream MCS 8 and 9 work at 80 MHz, or #233 makes a fallback rate the default. The switch then goes. |
 | `bcm43602_tx_rate_chain` | core rev 49 | #233 | under test | A run of #233 compares the three values. The best one becomes fixed, and the switch goes. |
 | `bcm43602_rx_stats` | core rev 49 for each log line, each chip for the TX A-MSDU counters | #22 | diagnostic | The counters move to debugfs, for core rev 49 only. |
-| `bcm43602_rx_lazy_reg_value` | core rev 49 with DMA | #22 | test arm, no effect shown | A pull request removes it. #22 keeps the results of jobs 13251 and 13316. |
-| `bcm43602_dma0_irq_mask_stock` | core rev 49 | #22 | test arm, no effect shown | A pull request removes it. #22 keeps the result of job 13316. |
 | `bcm43602_tx_amsdu_min_bytes` | each chip that sends A-MSDUs, no chip limit | #22 | under test | A run builds TX A-MSDUs and compares 0 with 1000. Other chips keep the constant 1000. |
 | `bcm43602_tx_amsdu_max_count` | each chip that sends A-MSDUs, no chip limit | #22 | under test | A run builds TX A-MSDUs and compares 0 with 5. Other chips keep no limit. |
 | `bcm43602_est_pwr_r12` | each chip with SROM revision 12 or higher and 5 GHz sub-band version 5, on 5 GHz | #14, #287 | fix, confirmed | #287 limits the fix to chip 0xaa52. It then removes the parameter and names jobs 13126 and 13131. |
@@ -62,7 +60,6 @@ Numbers with `#` are issues of this fork.
 | `bcm43602_agc_sprom` | chip 0xaa52 on 5 GHz | #82 | under test | A comparison with the macOS captures of #221 at 5 GHz selects the SROM words or the present words. |
 | `bcm43602_afe728` | chip 0xaa52 | #82 | equal to macOS, effect not known | A run at 80 MHz shows no harm against the old value. The default already has the macOS value. |
 | `bcm43602_tpc80_macos` | core rev 49 at 80 MHz | #142, #233 | under test | The repeat of the four arms of #229 has a result without stalls. #218 no longer needs the arm. |
-| `bcm43602_lut80` | as `bcm43602_est_pwr_r12` and only with it on, at 80 MHz | #229, #233 | test arm, no effect shown | A pull request removes it. #233 keeps the result of job 16810: no change of the signal and of two-stream MCS 8. |
 | `bcm43602_r08ec_macos` | chip 0xaa52, PHY rev 18 | #148 | under test | #148 has the grid on channels 149 to 161. #218 no longer needs the arm. |
 | `bcm43602_r33_macos` | chip 0xaa52, PHY rev 18 | #144 | under test | #144 has the grid on channels 149 to 161. #218 no longer needs the arm. |
 | `bcm43602_clip_macos` | chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz | #145 | under test | #145 has the grid on channels 149 to 161. #218 no longer needs the arm. |
@@ -73,7 +70,6 @@ Numbers with `#` are issues of this fork.
 | `bcm43602_reset_init_macos` | chip 0xaa52, PHY rev 18 | #207, #218 | equal to macOS, effect not known | #218 names the arms that break the radio. A run that saves the success of each rate then shows no harm. |
 | `bcm43602_phy0020_macos` | chip 0xaa52, PHY rev 18 | #209, #218 | equal to macOS, effect not known | #218 names the arms that break the radio. A run that saves the success of each rate then shows no harm. |
 | `bcm43602_pwrdet_reset_macos` | chip 0xaa52, PHY rev 18 | #163 | equal to macOS, effect not known | A new grid without stalls shows no upload loss of 5 % or more. With a loss, the arm goes. |
-| `bcm43602_txcal_rfctl_macos` | chip 0xaa52, PHY rev 18 | #294, #233 | under test | #233 decides H24 with 200 attempts at two-stream MCS 8 in each start. Without an effect, the switch goes. |
 | `bcm43602_idle_tssi_macos` | chip 0xaa52, PHY rev 18, 5 GHz | #300, #233 | under test | #233 decides it with the signal at the access point and two-stream MCS 8 at 80 MHz, 200 attempts in each start. Without an effect, the switch goes. |
 | `bcm43602_ana_reset_macos` | chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz | #198, #218 | equal to macOS, effect not known | #218 names the arms that break the radio. A run that saves the success of each rate then shows no harm. |
 | `bcm43602_reg_reset_macos` | chip 0xaa52, PHY rev 18 | #200 | under test | #200 names the write that stops the association, or closes without a name. |
@@ -92,7 +88,6 @@ Numbers with `#` are issues of this fork.
 ## Parameters that can change another chip
 
 - `bcm43602_est_pwr_r12` is on by default and has no chip limit. Another board with such an SROM gets the new tables.
-- `bcm43602_lut80` has the same condition. It is off by default.
 - `bcm43602_tx_amsdu_min_bytes` and `bcm43602_tx_amsdu_max_count` have no chip condition.
 - Their defaults give the old behavior on each chip: 1000 bytes and no limit of the count.
 - `bcm43602_rx_stats` counts TX A-MSDUs on each chip. It writes no register there and prints no line.
@@ -119,11 +114,7 @@ Numbers with `#` are issues of this fork.
 
 ### Test arm, no effect shown
 
-- `bcm43602_rx_lazy_reg_value` and `bcm43602_dma0_irq_mask_stock`: the changed bits were on the chip.
-- The number of interrupts for each frame did not change. This does not depend on the speed.
 - `bcm43602_lpf49_macos`: the written value was on 0 of 3 cores after the association (one probe).
-- `bcm43602_lut80`: the tables on the chip changed (job 16810). The access point received -55 dBm in all three starts.
-- Two-stream MCS 8 had 18.0 % with the switch on, and 19.4 and 18.3 % with it off, with 9252 attempts or more.
 
 ### Equal to macOS, effect not known
 

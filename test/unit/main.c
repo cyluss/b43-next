@@ -39,8 +39,6 @@ extern enum nl80211_band b43_test_band;
 #include "../sha256_impl.h"
 #include "srom_image.h"
 #include "leds.h"
-#include "../../b43-next/rx_lazy49.h"
-#include "../../b43-next/dma0_stock49.h"
 #include "../../b43-next/tx_amsdu49.h"
 #include "../../b43-next/rx_rate49.h"
 
@@ -2178,32 +2176,6 @@ int main(int argc, char **argv)
 
 	fprintf(stderr, "test: board=%s flow=%s\n", p->name, flow);
 	mount_board(p);
-	if (!strcmp(flow, "rx_lazy")) {
-		/* #22: the RX lazy word written on core rev 49, 0 = no write. */
-		int bad = 0;
-
-		bad |= b43_bcm43602_rx_lazy_word(49, 0) != 0;
-		bad |= b43_bcm43602_rx_lazy_word(49, 0x20000064) != 0x20000064;
-		bad |= b43_bcm43602_rx_lazy_word(49, 0x01000000) != 0x01000000;
-		bad |= b43_bcm43602_rx_lazy_word(42, 0x20000064) != 0;
-		bad |= b43_bcm43602_rx_lazy_word(30, 0x20000064) != 0;
-		printf("rx_lazy %s\n", bad ? "FAIL" : "ok");
-		return bad;
-	}
-	if (!strcmp(flow, "dma0_stock")) {
-		/* #22: DMA0 mask and ack, stock only on core rev 49. */
-		int bad = 0;
-
-		bad |= b43_bcm43602_dma0_irq_mask(49, false) != 0x0001FC00;
-		bad |= b43_bcm43602_dma0_irq_mask(49, true) != 0x0001DC00;
-		bad |= b43_bcm43602_dma0_irq_mask(42, true) != 0x0001FC00;
-		bad |= b43_bcm43602_dma0_ack(49, false, 0x00012000) != 0x00012000;
-		bad |= b43_bcm43602_dma0_ack(49, true, 0x00012000) != 0x00010000;
-		bad |= b43_bcm43602_dma0_ack(49, true, 0x00002000) != 0;
-		bad |= b43_bcm43602_dma0_ack(30, true, 0x00012000) != 0x00012000;
-		printf("dma0_stock %s\n", bad ? "FAIL" : "ok");
-		return bad;
-	}
 	if (!strcmp(flow, "rx_rate")) {
 		/* #22: the per-second RX rate counts. */
 		struct b43_rx_rate49 r;

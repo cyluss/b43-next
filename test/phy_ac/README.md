@@ -203,7 +203,6 @@ Example: `GRID='a=/b=make:tpc80'`.
 - The #179 arm has no maker. Use `bcm43602_txpwr_radio_65d=1` in the grid and `run_trace_match.py --radio-65d`. It sets radio 0x065d bits 13:12 on 2.4 GHz only, as macOS does, so it has no effect at 80 MHz.
 - The #166 arm has no maker. Use `bcm43602_reset_init_macos=1` in the grid and `run_trace_match.py --reset-init`. It runs the PHY rev 1 write of 0x0026.
 - The #167 arm has no maker. Use `bcm43602_phy0020_macos=1` in the grid and `run_trace_match.py --phy0020`. It writes PHY 0x0020 in the reset register block.
-- The #229 arm has no maker. Use `bcm43602_lut80=1` in the grid and `run_trace_match.py --lut80`. At 80 MHz it builds the tables 0x40, 0x60 and 0x80 from the 80 MHz coefficients of the SROM.
 
 - `speed.txt` also gets `chip_clear phy_0460` and `chip_clear phy_0410` at the same two times (#146). `pass` means that no bit of the register is set. `fail` means that a bit is set.
 - The `chip_clear` lines do not depend on the arms. A `fail` is a finding about the register and does not make the run invalid. `note (no read)` means that the tool did not get a value.

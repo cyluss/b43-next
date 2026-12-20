@@ -1382,9 +1382,6 @@ struct b43_wldev {
 	 * module parameter of the same name, taken at the interface start.
 	 */
 	u8 bcm43602_tx_ampdu_mpdu_count;
-	/* BCM43602 (#22): the rx lazy log line was printed once. */
-	bool bcm43602_rx_lazy_logged;
-	bool bcm43602_dma0_mask_logged;	/* #22 */
 	/* BCM43602 (#22): the tx amsdu log line was printed once. */
 	bool bcm43602_tx_amsdu_logged;
 	/* BCM43602 (#22): TX A-MSDUs and their MSDUs since the last tick. */
