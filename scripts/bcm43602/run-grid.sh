@@ -102,7 +102,7 @@ for arm in "${ARMS[@]}"; do
       ap:*) ap="${it#ap:}" ;;
       ps:*) ps="${it#ps:}" ;;
       # #307: fixes the VHT rate of the fork station (two-stream MCS 8).
-      rate:vht2s8) rate_mask="legacy-5 ht-mcs-5 vht-mcs-5 2:8 lgi-5" ;;
+      rate:vht2s8) rate_mask="ht-mcs-5 vht-mcs-5 2:8" ;;
       rate:*)
         echo "arm $name: unknown item $it; grid stopped" | tee -a "$OUT/grid.txt"
         RC=1
