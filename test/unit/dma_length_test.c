@@ -3,7 +3,6 @@
  * length of an RX header, the RX ring index, and the frame ID and MPDU count of
  * a TX status. The receive tests run on the two kinds of RX buffer.
  */
-#include <setjmp.h>
 
 #include "chip_length.h"
 
@@ -25,13 +24,8 @@ static u32 rx_status;			/* its register, for the real reader */
 /* What b43_rx() got */
 static unsigned int rx_frames, rx_len;
 
-static unsigned int delays, delays_max;
-static jmp_buf endless;
-
 static void udelay(unsigned long us)
 {
-	if (delays_max && ++delays > delays_max)
-		longjmp(endless, 1);
 }
 
 #define dma_rmb()	do { } while (0)
@@ -183,7 +177,7 @@ static void rx_begin(int first)
 	int i;
 
 	dev_init(49);
-	rx_frames = rx_len = delays = delays_max = 0;
+	rx_frames = rx_len = 0;
 	warns = warn_ons = 0;
 	ring = ring_new(SLOTS);
 	ring->frameoffset = FO;
@@ -416,27 +410,26 @@ static void rx_ring_index(void)
 	free(ring);
 }
 
-/* PRESENT BEHAVIOUR, a fault: the index field counts 512 descriptors, the ring
- * has 256. b43_dma_rx() only warns about an index outside the
- * ring, and then never reaches it: the loop goes round the ring until something
- * stops it (here udelay()). No access leaves the ring. The fix changes this
- * test: expect one run without an endless loop. */
+/* The index field counts 512 descriptors, the ring has 256 (#280).
+ * b43_dma_rx() ignores an index outside the ring and counts it: no slot is
+ * handled, no frame goes up, the ring does not move.
+ */
 static void index_outside(void)
 {
+	int before;
+
 	rx_begin(0);
+	before = ring->current_slot;
 	rx_index = SLOTS;
-	delays_max = 100 * SLOTS;
-	if (!setjmp(endless)) {
-		b43_dma_rx(ring);
-		assert(!"the loop ended: the fault is fixed, change this test");
-	}
-	assert(warn_ons == 1 && !rx_frames);
-	assert(wldev.rxdiag49.drop[B43_RXD49_DMA_LEN0] > 2 * SLOTS);
-	delays_max = 0;
+	b43_dma_rx(ring);
+	assert(!warn_ons && !rx_frames);
+	assert(wldev.rxdiag49.drop[B43_RXD49_RING_INDEX] == 1);
+	assert(!wldev.rxdiag49.drop[B43_RXD49_DMA_LEN0]);
+	assert(ring->current_slot == before);
 	rx_end();
 }
 
-static void present_rx_index_outside_ring(void)
+static void rx_index_outside_ring(void)
 {
 	rx_status = 0xffffffff;
 	dev_init(49);
@@ -718,7 +711,7 @@ static const struct chip_length_test tests[] = {
 	TEST(rx_len_longer_than_ring),
 	TEST(rx_len_not_complete),
 	TEST(rx_ring_index),
-	TEST(present_rx_index_outside_ring),
+	TEST(rx_index_outside_ring),
 	TEST(tx_cookie49_fifo),
 	TEST(tx_cookie49_counter),
 	TEST(tx_cookie_ring),
