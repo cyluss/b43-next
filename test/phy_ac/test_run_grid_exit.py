@@ -117,9 +117,9 @@ def test_arm_without_fork_speed_fails_but_grid_goes_on(tmp_path: Path) -> None:
 def test_rate_item_reaches_the_probe_and_an_unknown_one_stops_the_grid(tmp_path: Path) -> None:
     code, grid = run_grid(tmp_path, cases={}, grid="a=rate:vht2s8/b=x=1")
     assert code == 0
-    assert (tmp_path / "out/arm-a/rate-mask").read_text().strip() == "legacy-5 ht-mcs-5 vht-mcs-5 2:8 lgi-5"
+    assert (tmp_path / "out/arm-a/rate-mask").read_text().strip() == "ht-mcs-5 vht-mcs-5 2:8"
     assert (tmp_path / "out/arm-b/rate-mask").read_text().strip() == ""
-    assert "rate: legacy-5 ht-mcs-5 vht-mcs-5 2:8 lgi-5" in grid
+    assert "rate: ht-mcs-5 vht-mcs-5 2:8" in grid
 
     (tmp_path / "second").mkdir()
     code, grid = run_grid(tmp_path / "second", cases={}, grid="a=rate:vht1s9/b=x=1")
