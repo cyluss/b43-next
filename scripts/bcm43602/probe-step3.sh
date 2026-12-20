@@ -481,8 +481,27 @@ if [ -n "${PROBE_ARG_MAKERS:-}" ]; then
   read -r -a ARM_WORDS <<< "$arm_line"
   unset arm_line
 fi
+# #332: the directory of the firmware that the module was told to load, read
+# back from the module, and the first 12 digits of the sha-256 of its files.
+# An arm that sets fwpostfix (fw:stock) is read by these lines.
+fw_arrival() {
+  local params="${B43_PARAMS:-/sys/module/b43_next/parameters}"
+  local root="${FW_ROOT:-/lib/firmware}" post f h
+  [ -r "$params/fwpostfix" ] || return 0
+  post="$(cat "$params/fwpostfix")"
+  echo "fw_dir b43$post"
+  for f in ucode49 ac9initvals49 ac9bsinitvals49; do
+    if [ -r "$root/b43$post/$f.fw" ]; then
+      h="$(sha256sum "$root/b43$post/$f.fw")"
+      echo "fw_file $f ${h:0:12}"
+    else
+      echo "fw_file $f missing"
+    fi
+  done
+}
 echo "${MODARGS[*]} arg_makers=${PROBE_ARG_MAKERS:-none}" > "$OUT/module_args.txt"
 insmod "$KO" "${MODARGS[@]}" "${ARM_WORDS[@]}"
+fw_arrival | tee -a "$OUT/module_args.txt" "$SPEED_LINES"
 ARM_WORDS=()
 if [ -n "${PROBE_ARG_MAKERS:-}" ]; then
   if ! python3 "$ARGTOOL" --mode check --makers "$PROBE_ARG_MAKERS" \

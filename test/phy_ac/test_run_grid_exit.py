@@ -226,6 +226,42 @@ def test_rate_set_that_is_accepted_tries_nothing_else(tmp_path: Path) -> None:
     assert len(calls) == 1 and calls[0].endswith("lgi-5")
 
 
+def fw_arrival(tmp_path: Path, *, postfix: str | None, files: tuple[str, ...]) -> str:
+    """Runs fw_arrival of probe-step3.sh against a fake module parameter folder and a fake firmware folder."""
+    text = SCRIPT.with_name("probe-step3.sh").read_text()
+    body = text[text.index("fw_arrival() {"):]
+    body = body[:body.index("\n}\n") + 3]
+    params = tmp_path / "params"
+    params.mkdir()
+    if postfix is not None:
+        (params / "fwpostfix").write_text(postfix)
+    fw = tmp_path / "fw" / f"b43{postfix or ''}"
+    fw.mkdir(parents=True)
+    for name in files:
+        (fw / f"{name}.fw").write_bytes(name.encode())
+    (tmp_path / "run.sh").write_text(f"set -euo pipefail\n{body}fw_arrival\n")
+    env = dict(os.environ, B43_PARAMS=str(params), FW_ROOT=str(tmp_path / "fw"))
+    done = subprocess.run(["bash", str(tmp_path / "run.sh")], env=env, check=True, capture_output=True, text=True)
+    return done.stdout
+
+
+def test_fw_arrival_names_the_directory_and_hashes_of_the_files(tmp_path: Path) -> None:
+    out = fw_arrival(tmp_path, postfix="-stock49", files=("ucode49", "ac9initvals49", "ac9bsinitvals49"))
+    lines = out.splitlines()
+    assert lines[0] == "fw_dir b43-stock49"
+    assert lines[1].startswith("fw_file ucode49 ") and len(lines[1].split()[2]) == 12
+    assert len({ln.split()[2] for ln in lines[1:]}) == 3
+
+
+def test_fw_arrival_says_missing_for_a_file_that_is_not_there(tmp_path: Path) -> None:
+    out = fw_arrival(tmp_path, postfix="-1539", files=("ucode49",))
+    assert "fw_file ac9initvals49 missing" in out and "fw_file ac9bsinitvals49 missing" in out
+
+
+def test_fw_arrival_prints_nothing_without_the_parameter(tmp_path: Path) -> None:
+    assert fw_arrival(tmp_path, postfix=None, files=()) == ""
+
+
 def test_grid_stops_when_the_radio_keeps_its_old_width(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("AP_KEEPS_WIDTH", "80")
     code, grid = run_grid(tmp_path, cases={}, grid="a=ap:149-40")
