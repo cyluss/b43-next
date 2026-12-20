@@ -17,6 +17,7 @@ BUILD = 'touch "$AJOB_OUT/b43-next.ko"\n'
 # The arm name is the last part of AJOB_OUT. PROBE_CASE_<arm> selects the result.
 PROBE = """
 echo "$PROBE_POWER_SAVE" > "$AJOB_OUT/power-save"
+echo "$PROBE_RATE_MASK" > "$AJOB_OUT/rate-mask"
 arm="${AJOB_OUT##*/arm-}"
 case_var="PROBE_CASE_$arm"
 case "${!case_var:-good}" in
@@ -111,6 +112,20 @@ def test_arm_without_fork_speed_fails_but_grid_goes_on(tmp_path: Path) -> None:
     assert code != 0
     assert grid.count("== arm") == 3
     assert "arm b: no fork speed value" in grid
+
+
+def test_rate_item_reaches_the_probe_and_an_unknown_one_stops_the_grid(tmp_path: Path) -> None:
+    code, grid = run_grid(tmp_path, cases={}, grid="a=rate:vht2s8/b=x=1")
+    assert code == 0
+    assert (tmp_path / "out/arm-a/rate-mask").read_text().strip() == "legacy-5 ht-mcs-5 vht-mcs-5 2:8 lgi-5"
+    assert (tmp_path / "out/arm-b/rate-mask").read_text().strip() == ""
+    assert "rate: legacy-5 ht-mcs-5 vht-mcs-5 2:8 lgi-5" in grid
+
+    (tmp_path / "second").mkdir()
+    code, grid = run_grid(tmp_path / "second", cases={}, grid="a=rate:vht1s9/b=x=1")
+    assert code != 0
+    assert grid.count("== arm") == 0
+    assert "arm a: unknown item rate:vht1s9; grid stopped" in grid
 
 
 def test_grid_stops_before_first_arm_when_radio_is_broken(tmp_path: Path) -> None:

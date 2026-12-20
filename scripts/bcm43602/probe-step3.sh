@@ -340,6 +340,20 @@ power_save_set() {
     echo "arm_valid: no ($who power save is not $want)" | tee -a "$SPEED_LINES"
   fi
 }
+# #307: PROBE_RATE_MASK is the words of `iw dev DEV set bitrates`, for the fork
+# station only. A command that fails makes the arm void. The arrival is read
+# from rc_stats of the start.
+rate_set() {
+  local dev="$1" who="$2" want="${PROBE_RATE_MASK:-}"
+  [ -n "$want" ] || return 0
+  # shellcheck disable=SC2086
+  if iw dev "$dev" set bitrates $want > /dev/null 2>&1; then
+    echo "$who rate_set $want: pass" | tee -a "$SPEED_LINES"
+  else
+    echo "$who rate_set $want: fail" | tee -a "$SPEED_LINES"
+    echo "arm_valid: no ($who bit rates did not take $want)" | tee -a "$SPEED_LINES"
+  fi
+}
 # The ping of the AP address on the station interface.
 PING_TX=0
 PING_RX=0
@@ -515,6 +529,7 @@ if [ -n "$IFACE" ]; then
     # 8b. PROBE_SPEED=1 (#1546): the same download test on the fork.
     if [ "${PROBE_SPEED:-0}" = 1 ] && [ "$ASSOC" = yes ]; then
       power_save_set "$IFACE" fork
+      rate_set "$IFACE" fork
       # #1547: power save before and after (a missed wake stops RX too).
       echo "power_save before: $(iw dev "$IFACE" get power_save 2>&1 | head -n 1)" | tee -a "$SPEED_LINES"
       ping_sizes "$IFACE" fork
