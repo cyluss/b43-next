@@ -592,6 +592,59 @@ static int b43_phy_ac_txcal_rfctl_selftest(void)
 	return fails;
 }
 
+/*
+ * Self-test of the #300 arm (bcm43602_idle_tssi_macos). Off (bit 0 clear), or
+ * not chip 0xaa52 PHY rev 18 on 5 GHz: the measured index of every core. On:
+ * the macOS index of cores 0 to 2, and the measured one for any other core.
+ * Returns the count of failures.
+ */
+static int b43_phy_ac_idle_tssi_macos_selftest(void)
+{
+	static const struct {
+		unsigned int param;
+		u16 chip;
+		u8 rev;
+		bool band_5g;
+		bool on;
+	} gate[] = {
+		{ 0, 0xaa52, 18, true, false },
+		{ 0xfffe, 0xaa52, 18, true, false },
+		{ 1, 0xaa52, 18, true, true },
+		{ 0xffff, 0xaa52, 18, true, true },
+		{ 1, 0xaa52, 18, false, false },
+		{ 1, 0xaa52, 17, true, false },
+		{ 1, 0x4360, 18, true, false },
+	};
+	static const u16 macos[] = { 0x0249, 0x0254, 0x024c };
+	const u16 measured = 0x03a0;
+	unsigned int i, core;
+	int fails = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gate); i++) {
+		for (core = 0; core < 4; core++) {
+			u16 got = b43_phy_ac_idle_tssi_macos_index(
+				gate[i].param, gate[i].chip, gate[i].rev,
+				gate[i].band_5g, core, measured);
+			u16 want = gate[i].on && core < ARRAY_SIZE(macos) ?
+					   macos[core] :
+					   measured;
+
+			if (got != want) {
+				fprintf(stderr,
+					"capdiff: idle_tssi_macos case %u core %u FAIL\n",
+					i, core);
+				fails++;
+			}
+		}
+	}
+	if (modparam_bcm43602_idle_tssi_macos != 0) {
+		fprintf(stderr,
+			"capdiff: idle_tssi_macos default not off FAIL\n");
+		fails++;
+	}
+	return fails;
+}
+
 /* Reads up to @size words from W1,W2,... in the environment. Returns the count. */
 static unsigned int b43_test_env_words(const char *name, ushort *words,
 				       unsigned int size)
@@ -1041,6 +1094,7 @@ int b43_phy_ac_capdiff_selftest(void)
 	fails += b43_phy_ac_afe728_selftest();
 	fails += b43_phy_ac_pwrdet_reset_selftest();
 	fails += b43_phy_ac_txcal_rfctl_selftest();
+	fails += b43_phy_ac_idle_tssi_macos_selftest();
 	fails += b43_phy_ac_ana_reset_selftest();
 	fails += b43_phy_ac_reg_reset_selftest();
 	fails += b43_phy_ac_chan_setup_selftest();
