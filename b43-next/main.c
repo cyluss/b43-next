@@ -4171,6 +4171,7 @@ static const char * const b43_rxdiag49_names[B43_RXD49_NR] = {
 	[B43_RXD49_NO_HT_PLCP]		= "no_ht_plcp",
 	[B43_RXD49_BAD_RATE]		= "bad_rate",
 	[B43_RXD49_BAD_PHYTYPE]		= "bad_phytype",
+	[B43_RXD49_RING_INDEX]		= "ring_index",
 };
 
 /*

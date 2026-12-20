@@ -3395,7 +3395,15 @@ void b43_dma_rx(struct b43_dmaring *ring)
 
 	B43_WARN_ON(ring->tx);
 	current_slot = ops->get_current_rxslot(ring);
-	B43_WARN_ON(!(current_slot >= 0 && current_slot < ring->nr_slots));
+	/*
+	 * The index field of the 64-bit engine counts up to 512 descriptors, a
+	 * ring has 256 (#280). An index outside the ring is not a slot to walk
+	 * to: the loop below would never reach it.
+	 */
+	if (current_slot < 0 || current_slot >= ring->nr_slots) {
+		b43_rxdiag49_drop(ring->dev, B43_RXD49_RING_INDEX);
+		return;
+	}
 
 	slot = ring->current_slot;
 	/* BCM43602 (#1540): the runs and frames of the RX ring */
