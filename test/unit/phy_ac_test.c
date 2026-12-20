@@ -482,7 +482,9 @@ static int b43_phy_ac_pwrdet_reset_selftest(void)
  * Self-test of the #300 arm (bcm43602_idle_tssi_macos). Off (bit 0 clear), or
  * not chip 0xaa52 PHY rev 18 on 5 GHz: the measured index of every core. On:
  * the macOS index of cores 0 to 2, and the measured one for any other core.
- * Returns the count of failures.
+ * With a part P in bits 15:8 (#305): the index P percent of the way from the
+ * measured one to the macOS one, truncated toward zero, for P of 0 (100) to
+ * 100, and 100 above that. Returns the count of failures.
  */
 static int b43_phy_ac_idle_tssi_macos_selftest(void)
 {
@@ -521,6 +523,37 @@ static int b43_phy_ac_idle_tssi_macos_selftest(void)
 					i, core);
 				fails++;
 			}
+		}
+	}
+	static const struct {
+		unsigned int param;
+		unsigned int core;
+		u16 measured;
+		u16 want;
+	} part[] = {
+		{ 0x3201, 0, 0x03a0, 0x02f5 },	/* 50 %, down */
+		{ 0x1901, 0, 0x03a0, 0x034b },	/* 25 % */
+		{ 0x4b01, 0, 0x03a0, 0x029f },	/* 75 % */
+		{ 0x6401, 0, 0x03a0, 0x0249 },	/* 100 % */
+		{ 0x6501, 0, 0x03a0, 0x0249 },	/* 101 %: 100 */
+		{ 0x0001, 0, 0x03a0, 0x0249 },	/* 0: 100 */
+		{ 0x2101, 2, 0x03a0, 0x0330 },	/* 33 %: -112.2 to -112 */
+		{ 0x3201, 1, 0x0200, 0x022a },	/* 50 %, up */
+		{ 0x1901, 1, 0x0200, 0x0215 },	/* 25 %, up */
+		{ 0x3200, 0, 0x03a0, 0x03a0 },	/* enable bit clear */
+		{ 0x3201, 3, 0x03a0, 0x03a0 },	/* core macOS has not */
+	};
+
+	for (i = 0; i < ARRAY_SIZE(part); i++) {
+		u16 got = b43_phy_ac_idle_tssi_macos_index(
+			part[i].param, 0xaa52, 18, true, part[i].core,
+			part[i].measured);
+
+		if (got != part[i].want) {
+			fprintf(stderr,
+				"capdiff: idle_tssi_macos part case %u got 0x%04x FAIL\n",
+				i, got);
+			fails++;
 		}
 	}
 	if (modparam_bcm43602_idle_tssi_macos != 0) {
