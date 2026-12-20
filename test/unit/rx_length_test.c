@@ -430,23 +430,34 @@ static void amsdu49_later_short(void)
 	}
 }
 
-/* PRESENT BEHAVIOUR, (a) of #263, a fault: on core rev 49 nothing limits the
- * length of the joined pieces. 40 middle pieces and no last one hold 157 kB,
- * and the last one sends it up, over 18 times the longest MPDU. The fix changes
- * this test: expect a drop at the longest MPDU. */
-static void present_amsdu49_no_limit(void)
+/* (a) of #263, #279: on core rev 49 no join is longer than the longest MPDU.
+ * The piece that would take the join past it is dropped with the join, and
+ * counted. The pieces after it have no first piece and count as held.
+ */
+static void amsdu49_no_limit(void)
 {
 	const unsigned int piece = IEEE80211_MAX_MPDU_LEN_VHT_3895;
-	unsigned int i;
 
 	dev_init();
 	rx_piece(B43_RX_AGG_FIRST, 4 + 1500 + TRAILER);
-	for (i = 0; i < 40; i++)
-		rx_piece(B43_RX_AGG_MIDDLE, piece + TRAILER);
-	assert(wldev.rx_amsdu->len == 4 + 1500 + 40 * piece);
-	assert(wldev.rx_amsdu->len > 18 * IEEE80211_MAX_MPDU_LEN_VHT_7991);
+	rx_piece(B43_RX_AGG_MIDDLE, piece + TRAILER);
+	assert(wldev.rx_amsdu->len == 4 + 1500 + piece);
+	rx_piece(B43_RX_AGG_MIDDLE, piece + TRAILER);	/* 9.3 kB: past it */
+	assert(!wldev.rx_amsdu && !skbs_live);
+	assert(wldev.rxdiag49.drop[B43_RXD49_AMSDU_LONG] == 1);
+	rx_piece(B43_RX_AGG_MIDDLE, piece + TRAILER);
 	rx_piece(B43_RX_AGG_LAST, 100 + TRAILER);
-	assert(wl.rx_queue.n == 1 && wl.rx_queue.first->len == 1500 + 40 * piece + 100);
+	assert(!wl.rx_queue.n && !wldev.rx_amsdu);
+	assert(wldev.rxdiag49.drop[B43_RXD49_AMSDU_LONG] == 1);
+	dev_end();
+
+	dev_init();				/* exactly the limit stays */
+	rx_piece(B43_RX_AGG_FIRST, 4 + 1500 + TRAILER);
+	rx_piece(B43_RX_AGG_MIDDLE,
+		 IEEE80211_MAX_MPDU_LEN_VHT_7991 - 4 - 1500 - 100 + TRAILER);
+	rx_piece(B43_RX_AGG_LAST, 100 + TRAILER);
+	assert(wl.rx_queue.n == 1);
+	assert(!wldev.rxdiag49.drop[B43_RXD49_AMSDU_LONG]);
 	dev_end();
 }
 
@@ -659,7 +670,7 @@ static const struct chip_length_test tests[] = {
 	TEST(amsdu49_join),
 	TEST(amsdu49_first_short),
 	TEST(amsdu49_later_short),
-	TEST(present_amsdu49_no_limit),
+	TEST(amsdu49_no_limit),
 	TEST(amsdu_psdu_length),
 	TEST(amsdu_psdu_longer),
 	TEST(amsdu_psdu_shorter),

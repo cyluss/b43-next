@@ -61,6 +61,7 @@ TRAILER_LATER = "if (skb->len < 2)\n\t\t\tgoto drop;\n\t\tskb_trim"
 PIECE_PADDING = "if (skb->len < 2)\n\t\t\t\tgoto drop;\n\t\t\tskb_pull"
 KEY_WARN = "if (B43_WARN_ON(keyidx >= ARRAY_SIZE(dev->key) &&\n\t\t\t\t!dev->phy.nphy_ht)) {"
 KEY_TABLE = "if (keyidx >= ARRAY_SIZE(dev->key) ||\n\t\t    dev->key"
+AMSDU_LONG = "if (head->len + skb->len > IEEE80211_MAX_MPDU_LEN_VHT_7991) {"
 
 CHECKS = (
     Check(DMA, LEN0, LEN0.replace("unlikely(len == 0)", "false"), "dma", "rx_len_zero"),
@@ -136,6 +137,7 @@ CHECKS = (
     Check("b43-next/main.c", "if (!dev->ps || len < 0)", "if (!dev->ps)", "rx", "rx_beacon_length"),
     Check(XMIT, TRAILER_FIRST, TRAILER_FIRST.replace("skb->len < 2", "false"), "rx", "amsdu49_first_short"),
     Check(XMIT, TRAILER_LATER, TRAILER_LATER.replace("skb->len < 2", "false"), "rx", "amsdu49_later_short"),
+    Check(XMIT, AMSDU_LONG, "if (false) {", "rx", "amsdu49_no_limit"),
     Check(XMIT, "if (!len || len > IEEE80211_MAX_MPDU_LEN_VHT_7991)", "if (!len)", "rx", "amsdu_psdu_length"),
     Check(XMIT, "if (head->len + skb->len > b43_rx_amsdu_len(head, first))", "if (false)", "rx", "amsdu_psdu_longer"),
     Check(XMIT, "if (head->len != b43_rx_amsdu_len(head, first))", "if (false)", "rx", "amsdu_psdu_shorter"),
