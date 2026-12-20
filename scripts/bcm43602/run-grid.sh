@@ -93,6 +93,7 @@ for arm in "${ARMS[@]}"; do
   makers=""
   ap=""
   ps=""
+  rate_mask=""
   dset="${REF_SET:-}"
   IFS=',' read -r -a items <<< "$rest"
   for it in "${items[@]}"; do
@@ -100,13 +101,20 @@ for arm in "${ARMS[@]}"; do
       ref:*) dset="${dset:+$dset,}${it#ref:}" ;;
       ap:*) ap="${it#ap:}" ;;
       ps:*) ps="${it#ps:}" ;;
+      # #307: fixes the VHT rate of the fork station (two-stream MCS 8).
+      rate:vht2s8) rate_mask="legacy-5 ht-mcs-5 vht-mcs-5 2:8 lgi-5" ;;
+      rate:*)
+        echo "arm $name: unknown item $it; grid stopped" | tee -a "$OUT/grid.txt"
+        RC=1
+        break 2
+        ;;
       make:*) makers="${makers:+$makers,}${it#make:}" ;;
       *) args="${args:+$args,}$it" ;;
     esac
   done
   dir="$OUT/arm-$name"
   mkdir -p "$dir"
-  echo "== arm $name: ${args:-default} arg_makers: ${makers:-none} ref_set: ${dset:-none} ap: ${ap:-as it is} power_save: ${ps:-as it is}" | tee -a "$OUT/grid.txt"
+  echo "== arm $name: ${args:-default} arg_makers: ${makers:-none} ref_set: ${dset:-none} ap: ${ap:-as it is} power_save: ${ps:-as it is} rate: ${rate_mask:-as it is}" | tee -a "$OUT/grid.txt"
   # #217: a broken radio from the arm before can stop the whole computer.
   if ! diag_radio_check "$REF_UNIT" > "$dir/radio-check.txt"; then
     cat "$dir/radio-check.txt" >> "$OUT/grid.txt"
@@ -123,6 +131,7 @@ for arm in "${ARMS[@]}"; do
   r=0
   AJOB_OUT="$dir" PROBE_SPEED=1 PROBE_READBACK="$READBACK" PROBE_EXTRA_ARGS="${args//,/ }" \
     PROBE_ARG_MAKERS="$makers" REF_SET="$dset" PROBE_POWER_SAVE="$ps" PROBE_CAL="$READBACK" \
+    PROBE_RATE_MASK="$rate_mask" \
     bash "$HERE/probe-step3.sh" "$KO" > "$dir/probe.log" 2>&1 || r=$?
   echo "probe exit $r" | tee -a "$OUT/grid.txt"
   [ "$r" = 0 ] || RC=1
