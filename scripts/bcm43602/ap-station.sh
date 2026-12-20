@@ -65,26 +65,38 @@ ap_station_sample() {
 }
 
 # #233: the TCP state of the iperf3 sockets during an upload, on this host
-# (side=sender) and on the AP host (side=receiver). tcp_reduce reads `ss -tinH`
+# (side=sender) and on the AP host (side=receiver). tcp_reduce reads `ss -tinmH`
 # and keeps named fields only, so no address gets into the file.
 tcp_reduce() {
   awk -v t="$1" '/^[ \t]/ {
     s = ""
     for (i = 1; i <= NF; i++) {
       if ($i ~ /^(rto|backoff|rtt|ato|cwnd|unacked|retrans|lastsnd|lastrcv|lastack|rcv_rtt|bytes_sent|bytes_received):[0-9.\/]+$/) s = s " " $i
+      else if ($i ~ /^skmem:\([a-z0-9,]+\)$/) s = s " " $i
       else if ($i == "pacing_rate" && $(i + 1) ~ /^[0-9.]+[KMG]?bps$/) s = s " pacing_rate:" $(i + 1)
     }
     if (s != "") print "t=" t s
   }'
 }
-# $1: seconds. $2: iperf3 port. Five samples a second, and the count of TCP
-# timeouts of the whole host with each.
+# $1: seconds. $2: iperf3 port. Five samples a second, and with each the count
+# of TCP timeouts and of retransmissions skipped because the first copy was
+# still in the host queue (#311), both of the whole host.
 tcp_loop() {
   local i t
   for ((i = 0; i < $1 * 5; i++)); do
     t="$(date +%s.%N)"
-    ss -tinH "( sport = :$2 or dport = :$2 )" 2>/dev/null | tcp_reduce "$t"
-    awk -v t="$t" '$1 == "TcpExt:" { if (!n) { n = split($0, h) } else { for (i = 1; i <= n; i++) if (h[i] == "TCPTimeouts") print "t=" t " tcp_timeouts:" $i } }' /proc/net/netstat
+    ss -tinmH "( sport = :$2 or dport = :$2 )" 2>/dev/null | tcp_reduce "$t"
+    awk -v t="$t" '
+      BEGIN {
+        w["TCPTimeouts"] = "tcp_timeouts"
+        w["TCPSpuriousRtxHostQueues"] = "tcp_host_queue"
+      }
+      $1 != "TcpExt:" { next }
+      !n { n = split($0, h); next }
+      {
+        for (i = 1; i <= n; i++)
+          if (h[i] in w) print "t=" t " " w[h[i]] ":" $i
+      }' /proc/net/netstat
     sleep 0.2
   done
 }
