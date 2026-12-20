@@ -439,10 +439,13 @@ static bool b43_phy_ac_pwrdet_reset_dev(struct b43_wldev *dev)
  * Test arm of #300 (chip 0xaa52, PHY rev 18, 5 GHz). Off by default.
  *
  * bcm43602_idle_tssi_macos = 1 writes the idle TSSI index of macOS to
- * 0x0645, 0x0845 and 0x0a45 in place of the measured one. The measurement
- * runs as before and its sum stays in the calibration record. The values are
- * the writes of macOS in vfio-sta-5g36-80 (bcm43602-rev1/macbook-pro-2015):
- * one capture of one board, not a model of the index at other channels.
+ * 0x0645, 0x0845 and 0x0a45 in place of the measured one. Bits 15:8 (#305)
+ * give a part P in percent: the index written is the measured one plus P
+ * percent of the way to the macOS one. P of 0, or above 100, is 100. The
+ * measurement runs as before and its sum stays in the calibration record.
+ * The values are the writes of macOS in vfio-sta-5g36-80
+ * (bcm43602-rev1/macbook-pro-2015): one capture of one board, not a model of
+ * the index at other channels.
  * In job 16828 the measured index was higher by more than 128 units (#233).
  */
 static unsigned int modparam_bcm43602_idle_tssi_macos;
@@ -450,27 +453,38 @@ module_param_named(bcm43602_idle_tssi_macos, modparam_bcm43602_idle_tssi_macos,
 		   uint, 0444);
 MODULE_PARM_DESC(
 	bcm43602_idle_tssi_macos,
-	"BCM43602 (#300) test arm: write the idle TSSI index of macOS (0x249, 0x254, 0x24c) in place of the measured one; N bit 0 = enable; 0 = off (default)");
+	"BCM43602 (#300) test arm: write the idle TSSI index of macOS (0x249, 0x254, 0x24c) in place of the measured one; N bit 0 = enable, N bits 15:8 = part of the way to macOS in percent (0 = 100); 0 = off (default)");
 
 #define B43_IDLE_TSSI_MACOS_ENABLE 0x0001
+#define B43_IDLE_TSSI_MACOS_PART_MASK 0xff00
+#define B43_IDLE_TSSI_MACOS_PART_SHIFT 8
 
 /* The index of each core in vfio-sta-5g36-80 (#300). */
 static const u16 b43_phy_ac_idle_tssi_macos_idx[] = { 0x0249, 0x0254, 0x024c };
 
 /*
- * The index to write for @core: the macOS one when the #300 arm applies (bit
- * 0 set, chip 0xaa52, PHY rev 18, 5 GHz, a core that macOS has), else
- * @measured.
+ * The index to write for @core: when the #300 arm applies (bit 0 set, chip
+ * 0xaa52, PHY rev 18, 5 GHz, a core that macOS has), @measured plus the part
+ * of bits 15:8 of the way to the macOS one, else @measured. The division
+ * truncates toward zero.
  */
 static u16 b43_phy_ac_idle_tssi_macos_index(unsigned int param, u16 chip_id,
 					    u8 phy_rev, bool band_5g,
 					    unsigned int core, u16 measured)
 {
+	unsigned int part;
+
 	if (!(param & B43_IDLE_TSSI_MACOS_ENABLE) || chip_id != 0xaa52 ||
 	    phy_rev != 18 || !band_5g ||
 	    core >= ARRAY_SIZE(b43_phy_ac_idle_tssi_macos_idx))
 		return measured;
-	return b43_phy_ac_idle_tssi_macos_idx[core];
+	part = (param & B43_IDLE_TSSI_MACOS_PART_MASK) >>
+	       B43_IDLE_TSSI_MACOS_PART_SHIFT;
+	if (!part || part > 100)
+		part = 100;
+	return (u16)((s32)measured +
+		     ((s32)b43_phy_ac_idle_tssi_macos_idx[core] -
+		      (s32)measured) * (s32)part / 100);
 }
 
 /*
@@ -3523,6 +3537,10 @@ static void b43_phy_ac_idle_tssi_meas(struct b43_wldev *dev)
 			b43_current_band(dev->wl) == NL80211_BAND_5GHZ, core,
 			idle_tssi & 0x03ff);
 		b43_phy_maskset(dev, 0x0645 + p, (u16)~0x03ff, base_index);
+		if (base_index != (idle_tssi & 0x03ff))
+			b43info(dev->wl,
+				"phy-ac: idle-tssi c%u measured 0x%03x written 0x%03x\n",
+				core, idle_tssi & 0x03ff, base_index);
 
 		b43dbg(dev->wl,
 		       "phy-ac: idle-tssi c%u meas: 0x013=0x%04x 0x012=0x%04x 0x464=0x%04x radio 0x4e=0x%04x 0x166=0x%04x prog=0x%04x\n",
