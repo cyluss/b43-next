@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# clang-format configuration of the Linux kernel coding style (#301).
+#
+# The code of this repository follows that style by hand: tab indents (73168
+# lines against 35 with spaces), 93 % of the lines within 80 columns. A run
+# over a whole file would change 13 to 26 % of its lines, so do not format
+# whole files. Format the lines of a change only:
+#
+#   git clang-format --extensions c,h --diff BASE    show the change
+#   git clang-format --extensions c,h BASE           apply it
+#
+# BASE is the commit that the change starts from, for example origin/backlog.
+# Lines wrap at 80 columns, as 93 % of the lines here do. Strings cannot wrap
+# and stay beyond 80 columns. The kernel file has PenaltyExcessCharacter 1,
+# which lets code run past 80 columns: this repository uses 100.
+BasedOnStyle: LLVM
+Language: Cpp
+IndentWidth: 8
+TabWidth: 8
+UseTab: Always
+ColumnLimit: 80
+ContinuationIndentWidth: 8
+AccessModifierOffset: -4
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterClass: false
+  AfterControlStatement: Never
+  AfterEnum: false
+  AfterFunction: true
+  AfterNamespace: true
+  AfterStruct: false
+  AfterUnion: false
+  AfterExternBlock: false
+  BeforeElse: false
+  BeforeWhile: false
+  SplitEmptyFunction: true
+  SplitEmptyRecord: true
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AlignAfterOpenBracket: Align
+AlignEscapedNewlines: Left
+AlignOperands: true
+AlignTrailingComments: false
+BinPackArguments: true
+BinPackParameters: true
+BreakBeforeBinaryOperators: None
+BreakBeforeTernaryOperators: false
+BreakStringLiterals: false
+Cpp11BracedListStyle: false
+IndentCaseLabels: false
+IndentGotoLabels: false
+IndentPPDirectives: None
+KeepEmptyLines:
+  AtStartOfBlock: false
+MaxEmptyLinesToKeep: 1
+PenaltyExcessCharacter: 100
+PointerAlignment: Right
+ReflowComments: false
+SortIncludes: Never
+SpaceBeforeParens: ControlStatementsExceptControlMacros
+SpacesBeforeTrailingComments: 1
+ForEachMacros:
+  - 'for_each_set_bit'
+  - 'for_each_clear_bit'
+  - 'list_for_each_entry'
+  - 'list_for_each_entry_safe'
+  - 'list_for_each_safe'
