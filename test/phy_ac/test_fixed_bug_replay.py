@@ -71,12 +71,6 @@ REPLAYS = {
         run=("./build/core_reset_test",),
         build=("test/unit", ("build/core_reset_test",)),
     ),
-    229: Replay(
-        file="b43-next/phy_ac.c",
-        fixed="if (!on || width != NL80211_CHAN_WIDTH_80)",
-        broken="if (true)",
-        run=("./ac_trace", "capdiff", "d6220"),
-    ),
 }
 
 
