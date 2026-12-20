@@ -24,6 +24,7 @@ ENTRIES = (
     "txiqlo/cal",
     "txiqlo/res",
     "txiqlo/gaincurve",
+    "txiqlo/rfctl",
     "rxiq/comp",
     "idle_tssi/sum",
     "idle_tssi/idx",
@@ -68,6 +69,20 @@ def states(*, now: str, before: str | None) -> list[str]:
     return lines
 
 
+def rfctl_states(text: str) -> list[str]:
+    """#294: the fields of bcm43602_txcal_rfctl_macos on the chip. 0x?727 has bits 1:0 and 0x?73c has bits 3:0."""
+    lines = []
+    for line in text.splitlines():
+        field = dict(PAIR.findall(line))
+        if field.get("entry") != "rfctl":
+            continue
+        got = (int(field["r727"], 16) & 0x3, int(field["r73c"], 16) & 0xF)
+        state = {(0x3, 0x5): "set", (0, 0): "clear"}.get(got, "mixed")
+        step = {"0152": "first", "022a": "second"}.get(field["site"], "unknown")
+        lines.append(f"tx_rf_control core {field['core']}, {step} calibration: {state}")
+    return lines
+
+
 def start(dfs: Path) -> int:
     switch = dfs / "cal/enable"
     try:
@@ -93,7 +108,7 @@ def save(*, dfs: Path, label: str, out_dir: Path, before: Path | None) -> int:
     earlier = before.read_text() if before is not None and before.exists() else None
     channels = sorted(set(re.findall(r"\bch=(\d+) .*\bentry=coef\b", text)), key=int)
     print(f"cal {label}: {len(text.splitlines())} records, transmit results of channel {','.join(channels) or 'none'}")
-    for line in states(now=text, before=earlier):
+    for line in states(now=text, before=earlier) + rfctl_states(text):
         print(f"cal {label}: {line}")
     if missing:
         print(f"cal {label}: no file {' '.join(missing)}")

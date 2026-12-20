@@ -62,7 +62,7 @@ Numbers with `#` are issues of this fork.
 | `bcm43602_agc_sprom` | chip 0xaa52 on 5 GHz | #82 | under test | A comparison with the macOS captures of #221 at 5 GHz selects the SROM words or the present words. |
 | `bcm43602_afe728` | chip 0xaa52 | #82 | equal to macOS, effect not known | A run at 80 MHz shows no harm against the old value. The default already has the macOS value. |
 | `bcm43602_tpc80_macos` | core rev 49 at 80 MHz | #142, #233 | under test | The repeat of the four arms of #229 has a result without stalls. #218 no longer needs the arm. |
-| `bcm43602_lut80` | as `bcm43602_est_pwr_r12` and only with it on, at 80 MHz | #229, #233 | under test | H23 is refuted for the signal (job 16810). #233 decides it for two-stream MCS 8, with 200 attempts in each start. A fix is limited to chip 0xaa52. |
+| `bcm43602_lut80` | as `bcm43602_est_pwr_r12` and only with it on, at 80 MHz | #229, #233 | test arm, no effect shown | A pull request removes it. #233 keeps the result of job 16810: no change of the signal and of two-stream MCS 8. |
 | `bcm43602_r08ec_macos` | chip 0xaa52, PHY rev 18 | #148 | under test | #148 has the grid on channels 149 to 161. #218 no longer needs the arm. |
 | `bcm43602_r33_macos` | chip 0xaa52, PHY rev 18 | #144 | under test | #144 has the grid on channels 149 to 161. #218 no longer needs the arm. |
 | `bcm43602_clip_macos` | chip 0xaa52, PHY rev 18, 5 GHz at 80 MHz | #145 | under test | #145 has the grid on channels 149 to 161. #218 no longer needs the arm. |
@@ -121,6 +121,8 @@ Numbers with `#` are issues of this fork.
 - `bcm43602_rx_lazy_reg_value` and `bcm43602_dma0_irq_mask_stock`: the changed bits were on the chip.
 - The number of interrupts for each frame did not change. This does not depend on the speed.
 - `bcm43602_lpf49_macos`: the written value was on 0 of 3 cores after the association (one probe).
+- `bcm43602_lut80`: the tables on the chip changed (job 16810). The access point received -55 dBm in all three starts.
+- Two-stream MCS 8 had 18.0 % with the switch on, and 19.4 and 18.3 % with it off, with 9252 attempts or more.
 
 ### Equal to macOS, effect not known
 
@@ -140,6 +142,5 @@ Numbers with `#` are issues of this fork.
 
 - `bcm43602_tx_amsdu_min_bytes` and `bcm43602_tx_amsdu_max_count`: no run built a TX A-MSDU. See [tx-amsdu.md](proof/tx-amsdu.md).
 - `bcm43602_agc_sprom`: the 2.4 GHz words always come from the SROM.
-- `bcm43602_lut80`: job 16728 compared upload speeds with stalls. It decides nothing about a small effect.
 - `bcm43602_reg_reset_macos`: the station did not associate in 2 of 2 probes.
 - `bcm43602_radio_init_3c`: the bit was on 0 of 3 cores after the association (one probe).

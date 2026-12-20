@@ -69,4 +69,4 @@ Result of job 16788, four starts of each kind in the order b f f b f b b f:
 ## Not the cause so far
 
 - 80 MHz power tables: with `bcm43602_lut80=1` the three tables equal macOS in 128 of 128 cells (job 16727). The upload did not go up in both rounds (job 16728). The stalls hide small effects there, so the test needs a repeat without stalls.
-- The same tables and the signal (H23): in job 16810 the access point received -55 dBm with the switch off, on and off. The tables do not set the power. Two-stream MCS 8 had too few attempts for a decision.
+- The same tables and the signal (H23): in job 16810 the access point received -55 dBm with the switch off, on and off. The tables do not set the power. Two-stream MCS 8 had 19.4, 18.0 and 18.3 % in `rc_stats`, so the tables do not repair it.
