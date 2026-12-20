@@ -194,6 +194,38 @@ def test_power_save_that_reads_back_right_passes(tmp_path: Path) -> None:
     assert power_save(tmp_path, reads="on") == "fork power_save_set on: pass\n"
 
 
+def rate_set(tmp_path: Path, *, refuse: str) -> tuple[str, list[str]]:
+    """Runs rate_set of probe-step3.sh with an `iw` that refuses the mask @refuse (a substring of its words)."""
+    text = SCRIPT.with_name("probe-step3.sh").read_text()
+    body = text[text.index("rate_set() {"):]
+    body = body[:body.index("\n}\n") + 3]
+    (tmp_path / "iw").write_text(
+        "#!/bin/bash\n"
+        f'echo "$*" >> {tmp_path}/iw-calls\n'
+        f'case "$*" in *"{refuse}"*) echo "command failed: Invalid argument (-22)" >&2; exit 234;; esac\n'
+    )
+    (tmp_path / "iw").chmod(0o755)
+    (tmp_path / "run.sh").write_text(f"set -euo pipefail\nSPEED_LINES={tmp_path}/lines\n{body}rate_set dev0 fork\n")
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", PROBE_RATE_MASK="legacy-5 ht-mcs-5 vht-mcs-5 2:8 lgi-5")
+    subprocess.run(["bash", str(tmp_path / "run.sh")], env=env, check=True, capture_output=True)
+    return (tmp_path / "lines").read_text(), (tmp_path / "iw-calls").read_text().splitlines()
+
+
+def test_rate_set_that_is_refused_writes_the_error_and_the_other_masks(tmp_path: Path) -> None:
+    lines, calls = rate_set(tmp_path, refuse="2:8 lgi-5")
+    assert "fork rate_set legacy-5 ht-mcs-5 vht-mcs-5 2:8 lgi-5: fail\n" in lines
+    assert "fork rate_set error: command failed: Invalid argument (-22)\n" in lines
+    assert "arm_valid: no" in lines
+    assert lines.count(": pass\n") == 6 and "fork rate_try vht-mcs-5 2:8: pass\n" in lines
+    assert calls[-1] == "dev dev0 set bitrates"
+
+
+def test_rate_set_that_is_accepted_tries_nothing_else(tmp_path: Path) -> None:
+    lines, calls = rate_set(tmp_path, refuse="no such word")
+    assert lines == "fork rate_set legacy-5 ht-mcs-5 vht-mcs-5 2:8 lgi-5: pass\n"
+    assert len(calls) == 1 and calls[0].endswith("lgi-5")
+
+
 def test_grid_stops_when_the_radio_keeps_its_old_width(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("AP_KEEPS_WIDTH", "80")
     code, grid = run_grid(tmp_path, cases={}, grid="a=ap:149-40")
