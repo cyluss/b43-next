@@ -48,6 +48,7 @@ LEN0 = "if (unlikely(len == 0)) {\n\t\tb43_rxdiag49_drop"
 LEN0_MAPPED = "if (unlikely(len == 0)) {\n\t\t\tb43_rxdiag49_drop"
 COOKIE49 = "if (unlikely(!ring || !c || !ring->txid49_slot[c])) {"
 COOKIE = "if (unlikely(!ring || *slot < 0 || *slot >= ring->nr_slots)) {"
+RX_INDEX = "if (current_slot < 0 || current_slot >= ring->nr_slots) {"
 MPDUS = "if (!ring || mpdu.mpdu_index + 1 >= status->mpdus ||"
 RING_EMPTY = "!ring->used_slots || (dma_txid49(ring) && !ampdu49))"
 CHAIN = "if (dma_txid49(ring) &&\n\t\t    mpdu.cookie !="
@@ -106,6 +107,7 @@ CHECKS = (
     ),
     Check(DMA, CHAIN, CHAIN.replace("dma_txid49(ring)", "false"), "dma", "tx_status49_mpdus"),
     Check(DMA, "if (unlikely(slot != firstused)) {", "if (false) {", "dma", "tx_status_slot_order"),
+    Check(DMA, RX_INDEX, "if (false) {", "dma", "rx_index_outside_ring"),
     Check("b43-next/dma.h", "return d < used_slots ? d : 0;", "return d;", "dma", "tx_status49_slot_ahead"),
     Check(
         DMA,

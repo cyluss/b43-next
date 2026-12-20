@@ -4,6 +4,7 @@
  * a TX status. The receive tests run on the two kinds of RX buffer.
  */
 
+#include <setjmp.h>
 #include "chip_length.h"
 
 #define SLOTS	8
@@ -24,8 +25,13 @@ static u32 rx_status;			/* its register, for the real reader */
 /* What b43_rx() got */
 static unsigned int rx_frames, rx_len;
 
+static unsigned int delays, delays_max;
+static jmp_buf endless;
+
 static void udelay(unsigned long us)
 {
+	if (delays_max && ++delays > delays_max)
+		longjmp(endless, 1);
 }
 
 #define dma_rmb()	do { } while (0)
@@ -177,7 +183,7 @@ static void rx_begin(int first)
 	int i;
 
 	dev_init(49);
-	rx_frames = rx_len = 0;
+	rx_frames = rx_len = delays = delays_max = 0;
 	warns = warn_ons = 0;
 	ring = ring_new(SLOTS);
 	ring->frameoffset = FO;
@@ -421,7 +427,11 @@ static void index_outside(void)
 	rx_begin(0);
 	before = ring->current_slot;
 	rx_index = SLOTS;
+	delays_max = 100 * SLOTS;
+	if (setjmp(endless))
+		assert(!"the loop went round for an index outside the ring");
 	b43_dma_rx(ring);
+	delays_max = 0;
 	assert(!warn_ons && !rx_frames);
 	assert(wldev.rxdiag49.drop[B43_RXD49_RING_INDEX] == 1);
 	assert(!wldev.rxdiag49.drop[B43_RXD49_DMA_LEN0]);
