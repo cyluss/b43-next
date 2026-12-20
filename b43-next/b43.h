@@ -984,6 +984,7 @@ enum b43_rxdiag49_drop {
 	B43_RXD49_BAD_RATE,		/* rate index -1 */
 	B43_RXD49_BAD_PHYTYPE,		/* no band for the PHY type */
 	B43_RXD49_AMSDU_LONG,		/* A-MSDU join past the longest MPDU */
+	B43_RXD49_RING_INDEX,		/* RX ring index past the ring */
 	B43_RXD49_NR,
 };
 
