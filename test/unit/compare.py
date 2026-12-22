@@ -914,11 +914,12 @@ def strip_bits_outside_perimeter(op: str) -> str:
 def unfolded_equal(v: str, t: str) -> bool:
     """Compare an access that the port side unfolded from one op.
 
-    unfold_forced_clock() gives a read without a value
+    unfold_forced_clock() and unfold_chipcommon() give a read without a value
     and a write with the mask of the bits that the harness knows. The capture
     has the whole values. A read binds the register alone, a write the bits of
-    its mask."""
-    if not t.startswith('WRAP.'):
+    its mask. With mask 0, as in the empty GPIO.CTL of b43_gpio_init(), it
+    binds the register alone."""
+    if not t.startswith(('CC.', 'WRAP.')):
         return False
     if 'val=UNDEFINED' in t:
         return VAL_TOK.sub('val=*', v, count=1) == VAL_TOK.sub('val=*', t, count=1)
@@ -1031,6 +1032,45 @@ def unfold_forced_clock(test, vendor):
                 'WRAP.RD off=0x408 val=UNDEFINED']
     return out
 
+# The registers behind the PMU and GPIO ops of the harness: the address and the
+# data port of a PMU control, the one register of a GPIO op.
+CC_PMU_PORTS = {'RC': (0x658, 0x65c), 'PLL': (0x660, 0x664)}
+CC_GPIO_REGS = {'OUT': 0x64, 'OE': 0x68, 'CTL': 0x6c}
+CC_PMU_OP = re.compile(
+    r'^PMU\.(RC|PLL) addr=(0x[0-9a-f]+) val=(0x[0-9a-f]+) mask=(0x[0-9a-f]+)$')
+CC_GPIO_OP = re.compile(
+    r'^GPIO\.(OUT|OE|CTL) val=(0x[0-9a-f]+) mask=(0x[0-9a-f]+)$')
+
+def unfold_chipcommon(test, vendor):
+    """The port's PMU.RC, PMU.PLL and GPIO.* as their register accesses.
+
+    As unfold_forced_clock(): the harness logs the bcma call, as wl's hooks
+    do, and a bus capture has the chipcommon registers. The accesses are those
+    of bcmn_chipco_regctl_maskset(), bcmn_chipco_pll_maskset() and
+    bcmn_cc_write32_masked(). Only against a capture that has CC.WR and none of
+    the hooks. For what a write binds see unfolded_equal()."""
+    if (any(o.startswith(('PMU.', 'GPIO.')) for o in vendor) or
+            not any(o.startswith('CC.WR ') for o in vendor)):
+        return test
+    out = []
+    for o in test:
+        m = CC_PMU_OP.match(o)
+        if m:
+            addr, data = CC_PMU_PORTS[m.group(1)]
+            out += [f'CC.WR off={addr:#x} val={m.group(2)}',
+                    f'CC.RD off={addr:#x} val=UNDEFINED',
+                    f'CC.RD off={data:#x} val=UNDEFINED',
+                    f'CC.WR off={data:#x} val={m.group(3)} mask={m.group(4)}']
+            continue
+        m = CC_GPIO_OP.match(o)
+        if m:
+            reg = CC_GPIO_REGS[m.group(1)]
+            out += [f'CC.RD off={reg:#x} val=UNDEFINED',
+                    f'CC.WR off={reg:#x} val={m.group(2)} mask={m.group(3)}']
+            continue
+        out.append(o)
+    return out
+
 def find_offset(test, target_op):
     """Return the index of `target_op` in test, or -1.
 
@@ -1081,6 +1121,7 @@ def main():
     test = load_test(args.test, profile)
     if args.bus:
         test = unfold_forced_clock(test, vendor)
+        test = unfold_chipcommon(test, vendor)
     if expanded:
         print(f"bulk expanded: {format_expanded(expanded)}")
 
