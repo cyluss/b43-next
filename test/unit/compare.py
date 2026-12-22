@@ -1007,6 +1007,9 @@ def load_test(path, profile=None):
     raws = [m.group(1) for line in open(path) for m in [TEST_LINE.match(line)] if m]
     return resolve_wide_reads(op_forms(raws, profile))
 
+class Unfolded(str):
+    """An access that the port side unfolded from one op."""
+
 FORCED_CLOCK = re.compile(r'^PHY\.FGC val=(0x[0-9a-f]+)$')
 
 def unfold_forced_clock(test, vendor):
@@ -1027,9 +1030,10 @@ def unfold_forced_clock(test, vendor):
             out.append(o)
             continue
         val = 0x2 if int(m.group(1), 16) else 0
-        out += ['WRAP.RD off=0x408 val=UNDEFINED',
-                f'WRAP.WR off=0x408 val={val:#x} mask=0x2',
-                'WRAP.RD off=0x408 val=UNDEFINED']
+        out += map(Unfolded, (
+            'WRAP.RD off=0x408 val=UNDEFINED',
+            f'WRAP.WR off=0x408 val={val:#x} mask=0x2',
+            'WRAP.RD off=0x408 val=UNDEFINED'))
     return out
 
 # The registers behind the PMU and GPIO ops of the harness: the address and the
@@ -1057,16 +1061,18 @@ def unfold_chipcommon(test, vendor):
         m = CC_PMU_OP.match(o)
         if m:
             addr, data = CC_PMU_PORTS[m.group(1)]
-            out += [f'CC.WR off={addr:#x} val={m.group(2)}',
-                    f'CC.RD off={addr:#x} val=UNDEFINED',
-                    f'CC.RD off={data:#x} val=UNDEFINED',
-                    f'CC.WR off={data:#x} val={m.group(3)} mask={m.group(4)}']
+            out += map(Unfolded, (
+                f'CC.WR off={addr:#x} val={m.group(2)}',
+                f'CC.RD off={addr:#x} val=UNDEFINED',
+                f'CC.RD off={data:#x} val=UNDEFINED',
+                f'CC.WR off={data:#x} val={m.group(3)} mask={m.group(4)}'))
             continue
         m = CC_GPIO_OP.match(o)
         if m:
             reg = CC_GPIO_REGS[m.group(1)]
-            out += [f'CC.RD off={reg:#x} val=UNDEFINED',
-                    f'CC.WR off={reg:#x} val={m.group(2)} mask={m.group(3)}']
+            out += map(Unfolded, (
+                f'CC.RD off={reg:#x} val=UNDEFINED',
+                f'CC.WR off={reg:#x} val={m.group(2)} mask={m.group(3)}'))
             continue
         out.append(o)
     return out
@@ -1075,9 +1081,11 @@ def find_offset(test, target_op):
     """Return the index of `target_op` in test, or -1.
 
     Uses ops_equal, not exact equality: if the vendor did not record the
-    value read the anchor must not depend on it."""
+    value read the anchor must not depend on it. An unfolded access is no
+    anchor: it binds only a register or a few bits, so it matches at any
+    forced clock, and the caller drops the port's ops before the anchor."""
     for i, op in enumerate(test):
-        if ops_equal(target_op, op):
+        if not isinstance(op, Unfolded) and ops_equal(target_op, op):
             return i
     return -1
 
