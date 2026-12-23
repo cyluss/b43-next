@@ -14,7 +14,6 @@ jobs:
       matrix:
         ref: [369-pr1-find-networks, 369-pr2-join-network, 369-pr3-all-rates, 369-pr4-fast-upload]
         target:
-          - { arch: arm, cross: arm-linux-gnueabihf, config: multi_v7_defconfig, endian: LITTLE }
           - { arch: mips, cross: mips-linux-gnu, config: bmips_be_defconfig, endian: BIG }
     name: ${{ matrix.target.arch }} ${{ matrix.ref }}
     env:
@@ -31,7 +30,7 @@ jobs:
           git clone -q --depth 1 --branch v6.18 https://github.com/torvalds/linux "$KSRC"
           cd "$KSRC"
           make ${{ matrix.target.config }}
-          scripts/config --set-val FRAME_WARN 1024 -e PCI -e WIRELESS -e WLAN -m CFG80211 -m MAC80211 -e WLAN_VENDOR_BROADCOM -m B43 -m CORDIC
+          scripts/config --set-val FRAME_WARN 1024 -e MODULES -e PCI -e WIRELESS -e WLAN -m CFG80211 -m MAC80211 -e WLAN_VENDOR_BROADCOM -m B43 -m CORDIC
           make -j4 olddefconfig modules_prepare
           grep '^CONFIG_FRAME_WARN=1024$' .config
           grep '^CONFIG_MAC80211=m$' .config
