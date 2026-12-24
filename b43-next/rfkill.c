@@ -25,11 +25,15 @@ bool b43_is_hw_radio_enabled(struct b43_wldev *dev)
 void b43_rfkill_poll(struct ieee80211_hw *hw)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 	bool enabled;
 	bool brought_up = false;
 
 	guard(mutex)(&wl->mutex);
+	/* A failed restart leaves no current device. */
+	dev = wl->current_dev;
+	if (!dev)
+		return;
 	if (unlikely(b43_status(dev) < B43_STAT_INITIALIZED)) {
 		if (b43_bus_powerup(dev, 0))
 			return;
