@@ -1292,7 +1292,14 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
   primaries 40, 44 and 48 at 80 MHz, and `0x0d32` for channel 36 at 40 MHz, are
   taken from these two. All four joined a network and ran TCP. Closed by a
   capture of one of them.
-- **Not written yet.** Channels 52 to 165, 40 MHz on 2.4 GHz, channel 14.
+- **Channels 149 to 165.** The captures have the five channels at 20 MHz and
+  channel 149 at 80 MHz. 40 MHz and the primaries 153, 157 and 161 at 80 MHz
+  follow from channels 36 to 48. All were run on the card but the primaries
+  157 and 161 at 40 MHz. Closed by a capture.
+- **Slow upload at 20 MHz.** On channel 149 b43 gave 59 to 90 Mbit/s up and
+  brcmfmac 141 to 143 on the same card and access point. b43 sent at MCS 4 to
+  7 with two streams, brcmfmac at MCS 8. The cause is not known.
+- **Not written yet.** Channels 52 to 144, 40 MHz on 2.4 GHz, channel 14.
 - **Not tested.** Access point mode, beamforming, a weak signal, and transfers
   longer than one hour.
 

@@ -121,14 +121,17 @@ end of each core reset and its release before the disable
 - `op_init()` accepts only the BCMA bus and chips `0x4352`/`0x4360`
   (`-EOPNOTSUPP` otherwise).
 - The BCM43602 (chip `0xaa52`, core rev 49, AC-PHY rev 18, radio 2069 rev 7)
-  has its own ops in `phy_ac_rev18.c`. It offers 2.4 GHz at
-  20 MHz without channel 14, and channels 36 to 48 at 20, 40 and 80 MHz. A MacBook Pro (Early 2015) with `ucode49.fw` 937 joined a WPA2
-  network and answered pings of 64 to 1472 bytes, with hardware and with
+  has its own ops in `phy_ac_rev18.c`. It offers 2.4 GHz at 20 MHz without
+  channel 14, and channels 36 to 48 and 149 to 165 at 20, 40 and 80 MHz. A
+  MacBook Pro (Early 2015) with `ucode49.fw` 937 joined a WPA2 network and answered pings of 64 to 1472 bytes, with hardware and with
   software encryption. TCP over 10 s with two spatial streams and A-MPDU gave 89
   to 108 Mbit/s down and 86 to 105 Mbit/s up on channels 1, 4, 7, 11 and 13,
   and 88 to 122 down and 62 to 103 up on channels 36, 40, 44 and 48. With VHT on
   the same channels it gave 175 to 203 down and 160 to 183 up at 40 MHz
   (channels 36 and 40), and 281 to 326 down and 256 to 305 up at 80 MHz.
+  Channels 149 to 165 gave 58 to 102 down and 47 to 90 up at 20 MHz, 141 to
+  168 down and 117 to 143 up at 40 MHz, and 246 to 286 down and 197 to 224 up
+  at 80 MHz. brcmfmac gave 141 to 143 up on channel 149 at 20 MHz.
   Beamforming is not tested.
   These speeds are from builds with at most 16 MPDUs in an A-MPDU. The limit is
   64 now.

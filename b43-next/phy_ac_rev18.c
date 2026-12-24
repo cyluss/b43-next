@@ -1110,9 +1110,9 @@ static void b43_phy_ac_rev18_chanspec_tail(struct b43_wldev *dev)
 /*
  * As b43_phy_ac_avvmid_cell(). The MacBook Pro 2015 has pdgain2g and pdgain5g
  * 24, one more than the default sets go. macOS writes Av 2 and Vmid 120 for the
- * three chains on 2.4 GHz and on channels 36 to 48.
+ * three chains on 2.4 GHz and on channels 36 to 48 and 149 to 165.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20,
- *   vfio-sta-5g36-40]
+ *   vfio-sta-5g36-40, vfio-sta-5g149-80]
  */
 static u16 b43_phy_ac_rev18_avvmid_cell(struct b43_wldev *dev,
 					unsigned int core, bool band2g,
@@ -1571,7 +1571,11 @@ static void b43_phy_ac_rev18_txpwrctrl_setup(struct b43_wldev *dev, u16 freq)
 	u32 ppr[24] = { 0 };
 	unsigned int core, i;
 
-	ac->pa5g_grp = (u8)grp;
+	/*
+	 * For the shared code, which has three words for each group in
+	 * pa5ga[]. The fifth group of rev 18 is past its end.
+	 */
+	ac->pa5g_grp = (u8)b43_phy_ac_pa5g_group(dev, freq);
 
 	B43_PHY_AC_REQUIRE(dev,
 			   B43_PHY_AC_STATE_RX_WAITED |
@@ -2442,9 +2446,9 @@ static void b43_phy_ac_rev18_nshp_write(struct b43_wldev *dev, u16 off,
 
 /*
  * As b43_phy_ac_op_switch_channel(), for 2.4 GHz at 20 MHz and channels 36 to
- * 48, which were compared with the BCM43602 captures. macOS never selects
- * table 0x11, although the SROM carries rpcal, so b43_phy_ac_chan_tables() is
- * not called.
+ * 48 and 149 to 165, which were compared with the BCM43602 captures. macOS
+ * never selects table 0x11, although the SROM carries rpcal, so
+ * b43_phy_ac_chan_tables() is not called.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015, all four captures]
  */
 int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_channel)
@@ -2493,9 +2497,9 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 
 	/*
 	 * Compared with the BCM43602 captures on 2.4 GHz at 20 MHz and on
-	 * channels 36 to 48.
+	 * channels 36 to 48 and 149 to 165.
 	 */
-	if (channel->center_freq > 5240 ||
+	if ((channel->center_freq > 5240 && channel->center_freq < 5745) ||
 	    (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
 	     width != NL80211_CHAN_WIDTH_20)) {
 		b43warn(dev->wl,
