@@ -2082,7 +2082,8 @@ static bool b43_txstatus_read_ac(struct b43_wldev *dev,
 	int i;
 
 	w[0] = b43_read32(dev, reg[0]);
-	if (!(w[0] & 0x00000001))
+	/* A device that is gone reads as all ones. */
+	if (w[0] == 0xFFFFFFFF || !(w[0] & 0x00000001))
 		return false;
 	for (i = 1; i < ARRAY_SIZE(reg); i++)
 		w[i] = b43_read32(dev, reg[i]);
@@ -2143,6 +2144,9 @@ void b43_txstatus_poll_fw4(struct b43_wldev *dev)
 
 	while (1) {
 		v0 = b43_read32(dev, B43_MMIO_XMITSTAT_0);
+		/* A device that is gone reads as all ones. */
+		if (v0 == 0xFFFFFFFF)
+			break;
 		if (dev->ampdu_txstat_pending) {
 			/* The Block Ack bitmap follows an acked A-MPDU status
 			 * as a second package. */
@@ -2201,7 +2205,8 @@ void b43_txstatus_drain_fw4(struct b43_wldev *dev)
 
 	while (1) {
 		dummy = b43_read32(dev, B43_MMIO_XMITSTAT_0);
-		if (!(dummy & 0x00000001))
+		/* A device that is gone reads as all ones. */
+		if (dummy == 0xFFFFFFFF || !(dummy & 0x00000001))
 			break;
 		dummy = b43_read32(dev, B43_MMIO_XMITSTAT_1);
 	}
