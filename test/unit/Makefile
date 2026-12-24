@@ -152,10 +152,21 @@ build/beacon_tpl_test: beacon_tpl_test.c build/beacon_tpl_types.inc build/beacon
 	awk '/^#define[[:space:]]+B43_(MMIO_MACCTL|MMIO_RAM_CONTROL|MMIO_RAM_DATA|MACCTL_BE)[[:space:]]/' $(B43)/b43.h > build/beacon_tpl_regs.h
 	$(CC) -Wall -Werror -Ibuild -include build/beacon_tpl_regs.h $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test
+build/txstatus.inc: $(B43)/main.c | build
+	sed -n '/^#define B43_TXST_AC_INTERMEDIATE/,/^static void drain_txstatus_queue(/{ /^static void drain_txstatus_queue(/!p; }' $< > $@
+
+build/txstatus_struct.inc: $(B43)/xmit.h $(B43)/b43.h | build
+	awk '/^#define B43_MMIO_XMITSTAT_[0-3][[:space:]]/' $(B43)/b43.h > $@
+	sed -n '/^struct b43_txstatus {/,/^};/p' $(B43)/xmit.h >> $@
+
+build/txstatus_test: txstatus_test.c build/txstatus.inc build/txstatus_struct.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test build/txstatus_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
 	./build/beacon_tpl_test
+	./build/txstatus_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null
