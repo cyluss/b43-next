@@ -8003,7 +8003,7 @@ static void b43_chip_reset(struct work_struct *work)
 	mutex_lock(&wl->mutex);
 
 	/* A restart can wait behind one that failed. */
-	if (!wl->current_dev) {
+	if (!wl->current_dev || b43_status(dev) < B43_STAT_INITIALIZED) {
 		mutex_unlock(&wl->mutex);
 		return;
 	}
