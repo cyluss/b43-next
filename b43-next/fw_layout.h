@@ -121,6 +121,7 @@ struct b43_fw_layout {
 	bool dfq_valid;		/* B43_MACCMD_DFQ_VALID from init on */
 	bool ampdu;		/* aggregates the frames flagged A-MPDU */
 	u8 ampdu_mpdus;		/* most MPDUs in one, 0 for the default of 32 */
+	bool ampdu_agg;		/* its MPDUs have B43_TXH_AC_MAC_AGG */
 	u16 tx_slots;		/* of a TX ring, 0 for B43_TXRING_SLOTS */
 	bool rx_lazy;		/* coalesce the RX interrupt on this core too */
 	bool txbf;		/* transmit beamforming block */
