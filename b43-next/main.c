@@ -3056,7 +3056,7 @@ static void b43_request_firmware(struct work_struct *work)
 	if (err)
 		return;
 	wl->hw_registered = true;
-	b43_leds_register(wl->current_dev);
+	b43_leds_register(dev);
 
 	/* Register HW RNG driver */
 	b43_rng_init(wl);
@@ -5821,19 +5821,26 @@ static void b43_ac_cac_match_gate(struct b43_wldev *dev, bool open)
 static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
-	struct b43_phy *phy = &dev->phy;
+	struct b43_wldev *dev;
+	struct b43_phy *phy;
 	struct ieee80211_conf *conf = &hw->conf;
-	bool ac = phy->type == B43_PHYTYPE_AC;
-	bool recycles = b43_phy_recycles(dev);
-	bool tracks = recycles || b43_phy_init_tunes(dev);
-	bool cac_was = dev->cac_pending;
+	bool ac, recycles, tracks, cac_was;
 	bool retune = true;
 	bool switched = false;
 	int antenna;
 	int err = 0;
 
 	guard(mutex)(&wl->mutex);
+	/* A failed restart leaves no current device. */
+	dev = wl->current_dev;
+	if (!dev)
+		return -ENODEV;
+	phy = &dev->phy;
+	ac = phy->type == B43_PHYTYPE_AC;
+	recycles = b43_phy_recycles(dev);
+	tracks = recycles || b43_phy_init_tunes(dev);
+	cac_was = dev->cac_pending;
+
 	b43_mac_suspend(dev);
 
 	/* With a listen interval the BCM43227's microcode listened to every
@@ -7472,6 +7479,10 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 
 	mutex_lock(&wl->mutex);
 	dev = wl->current_dev;
+	if (!dev) {
+		err = -ENODEV;
+		goto out_mutex_unlock;
+	}
 	if (wl->operating) {
 		unsigned int i;
 
@@ -7543,7 +7554,7 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 				    struct ieee80211_vif *vif)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 	struct ieee80211_vif *next = NULL;
 	unsigned int i;
 	int slot;
@@ -7551,12 +7562,13 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	b43dbg(wl, "Removing Interface type %d\n", vif->type);
 
 	mutex_lock(&wl->mutex);
+	dev = wl->current_dev;
 
 	slot = b43_mbss_slot(wl, vif);
 	if (slot >= 0) {
 		wl->mbss_vif[slot] = NULL;
 		ieee80211_purge_tx_queue(hw, &wl->mbss_bc[slot]);
-		if (b43_status(dev) >= B43_STAT_INITIALIZED)
+		if (dev && b43_status(dev) >= B43_STAT_INITIALIZED)
 			b43_mbss_match(dev, slot, NULL);
 		mutex_unlock(&wl->mutex);
 		return;
@@ -7574,11 +7586,12 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	if (next) {
 		wl->mbss_vif[i] = NULL;
 		ieee80211_purge_tx_queue(hw, &wl->mbss_bc[i]);
-		if (b43_amt_wide(dev))
+		if (dev && b43_amt_wide(dev))
 			b43_amt_write(dev, B43_AMT_MBSS(i), NULL, 0);
 		wl->vif = next;
 		ether_addr_copy(wl->mac_addr, next->addr);
-		b43_upload_card_macaddress(dev);
+		if (dev)
+			b43_upload_card_macaddress(dev);
 		mutex_unlock(&wl->mutex);
 		b43_op_bss_info_changed(hw, next, &next->bss_conf, ~0);
 		return;
@@ -7588,9 +7601,11 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 
 	wl->operating = false;
 
-	b43_adjust_opmode(dev);
+	if (dev)
+		b43_adjust_opmode(dev);
 	eth_zero_addr(wl->mac_addr);
-	b43_upload_card_macaddress(dev);
+	if (dev)
+		b43_upload_card_macaddress(dev);
 
 	mutex_unlock(&wl->mutex);
 }
@@ -7598,7 +7613,7 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 static int b43_op_start(struct ieee80211_hw *hw)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 	int did_init = 0;
 	int err = 0;
 
@@ -7614,6 +7629,11 @@ static int b43_op_start(struct ieee80211_hw *hw)
 	wl->radio_enabled = true;
 
 	mutex_lock(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev) {
+		err = -ENODEV;
+		goto out_mutex_unlock;
+	}
 
 	if (b43_status(dev) < B43_STAT_INITIALIZED) {
 		err = b43_wireless_core_init(dev);
@@ -7831,10 +7851,10 @@ static int b43_op_get_survey(struct ieee80211_hw *hw, int idx,
 			     struct survey_info *survey)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
 	struct ieee80211_conf *conf = &hw->conf;
 
-	if (idx != 0)
+	if (!dev || idx != 0)
 		return -ENOENT;
 
 	survey->channel = conf->chandef.chan;
@@ -7897,12 +7917,15 @@ static int b43_op_set_antenna(struct ieee80211_hw *hw, int radio_idx,
 			      u32 tx_ant, u32 rx_ant)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 
 	if (!tx_ant || !rx_ant)
 		return -EINVAL;
 
 	guard(mutex)(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev)
+		return -ENODEV;
 	dev->txchain = tx_ant;
 	dev->rxchain = rx_ant;
 	if (b43_ht_enabled(dev))
@@ -7915,9 +7938,12 @@ static int b43_op_get_antenna(struct ieee80211_hw *hw, int radio_idx,
 			      u32 *tx_ant, u32 *rx_ant)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 
 	guard(mutex)(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev)
+		return -ENODEV;
 	*tx_ant = dev->txchain;
 	*rx_ant = dev->rxchain;
 
@@ -7973,6 +7999,12 @@ static void b43_chip_reset(struct work_struct *work)
 	int prev_status;
 
 	mutex_lock(&wl->mutex);
+
+	/* A restart can wait behind one that failed. */
+	if (!wl->current_dev) {
+		mutex_unlock(&wl->mutex);
+		return;
+	}
 
 	prev_status = b43_status(dev);
 	/* Bring the device down... */
