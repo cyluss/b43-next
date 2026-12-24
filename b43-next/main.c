@@ -7599,6 +7599,18 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 	wl->if_type = vif->type;
 	ether_addr_copy(wl->mac_addr, vif->addr);
 
+	/*
+	 * handle_irq_tbtt_indication() masks the interrupt for a station. When
+	 * the device's mask reads 0, the interrupt thread is about to write it.
+	 */
+	if (vif->type != NL80211_IFTYPE_STATION &&
+	    !(dev->irq_mask & B43_IRQ_TBTT_INDI)) {
+		guard(spinlock_irq)(&wl->hardirq_lock);
+		dev->irq_mask |= B43_IRQ_TBTT_INDI;
+		if (b43_read32(dev, B43_MMIO_GEN_IRQ_MASK))
+			b43_write32(dev, B43_MMIO_GEN_IRQ_MASK, dev->irq_mask);
+	}
+
 	b43_adjust_opmode(dev);
 	b43_set_pretbtt(dev);
 	b43_set_synth_pu_delay(dev, 0);
