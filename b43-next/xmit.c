@@ -1096,7 +1096,8 @@ static void b43_txhdr_ac_txbf(struct b43_wldev *dev,
 	}
 }
 
-static bool b43_txhdr_ac_ampdu(struct b43_txhdr_ac *txhdr,
+static bool b43_txhdr_ac_ampdu(const struct b43_wldev *dev,
+			       struct b43_txhdr_ac *txhdr,
 			       const struct ieee80211_tx_info *info,
 			       struct ieee80211_hdr *hdr)
 {
@@ -1119,7 +1120,7 @@ static bool b43_txhdr_ac_ampdu(struct b43_txhdr_ac *txhdr,
 	if (!win)
 		return false;
 
-	txhdr->mpdu_max = min(win, 32U);
+	txhdr->mpdu_max = min(win, dev->fw.layout.ampdu_mpdus ?: 32U);
 	txhdr->mpdu_max_fb = txhdr->mpdu_max;
 	density = max_t(unsigned int, density, IEEE80211_HT_MPDU_DENSITY_8);
 	txhdr->ampdu_dur = cpu_to_le16(FIELD_PREP(B43_TXH_AC_AMPDU_MAX_DUR,
@@ -1209,7 +1210,8 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 		mac_hi |= B43_TXH_AC_MAC_FIX_RATE;
 	/* IEEE80211_TX_CTL_AMPDU stays only on an MPDU sent as one. */
 	if ((info->flags & IEEE80211_TX_CTL_AMPDU) &&
-	    b43_txhdr_ac_ampdu(txhdr, info, (struct ieee80211_hdr *)skb->data))
+	    b43_txhdr_ac_ampdu(dev, txhdr, info,
+			       (struct ieee80211_hdr *)skb->data))
 		mac_lo |= B43_TXH_AC_MAC_AMPDU;
 	else
 		info->flags &= ~IEEE80211_TX_CTL_AMPDU;

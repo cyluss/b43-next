@@ -249,7 +249,10 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * too, 0x8006 in all (bcm43602-rev1/macbook-pro-2015, #59645 of
  * vfio-sta-2g6-20/vfio-boot). macOS uses row 0x32, b43 keeps B43_AMT_BSSID.
  * No test shows that the chip needs the flag.
- * ampdu, txbf: off, not tested with this code.
+ * ampdu_mpdus, tx_slots: an A-MSDU of two takes three slots, so 256 slots hold
+ * 85 of them. With 64 in the air too few waited for the next A-MPDU. On
+ * channel 36 at 80 MHz it had 44 on average, and with 512 slots 58.
+ * txbf: off, not tested here.
  * unknown: the rest is assumed to be as on ucode42. The template and shared
  * memory offsets are not known.
  */
@@ -259,6 +262,7 @@ static const struct b43_fw_range b43_fw_revs_ucode49[] = {
 		      .new_kidx_api = true, .g_chanid_number = true,
 		      .kidx_empty_zero = true, .sec_algo_d11 = true,
 		      .dfq_valid = true, .amt_bssid_ta = true,
+		      .ampdu = true, .ampdu_mpdus = 64, .tx_slots = 512,
 		      .unknown = true } },
 	{ 0, 0xffff, { B43_FW_AC, .unknown = true } },
 };

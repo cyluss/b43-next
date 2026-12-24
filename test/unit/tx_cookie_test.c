@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Exercise the TX frame IDs of microcode 937 in dma.c on a ring in memory:
- * the 6-bit counter wraps, the ring wraps, and more than 64 frames are in
- * flight.
+ * the 6-bit counter wraps, the ring wraps, more than 64 frames are in
+ * flight, and the status of an A-MPDU of 64 is lost.
  */
 #include <assert.h>
 #include <stdbool.h>
@@ -9,7 +9,9 @@
 #include <stdint.h>
 #include <string.h>
 
+typedef uint8_t u8;
 typedef uint16_t u16;
+typedef uint32_t u32;
 
 #define MAX_SLOTS	512
 #define COUNTERS	64
@@ -17,7 +19,22 @@ typedef uint16_t u16;
 struct b43_dmaring;
 struct b43_dmadesc_generic;
 
+struct ieee80211_tx_info {
+	u32 flags;
+};
+
+struct sk_buff {
+	struct ieee80211_tx_info info;
+	u16 sn;
+};
+
+struct b43_txstatus {
+	u16 cookie, ba_ssn;
+	u8 mpdu_index;
+};
+
 struct b43_dmadesc_meta {
+	struct sk_buff *skb;
 	bool is_last_fragment;
 };
 
@@ -46,10 +63,18 @@ static unsigned int warnings;
 #define B43_WARN_ON(x)		assert(!(x))
 #define b43warn(...)		(++warnings)
 #define unlikely(x)		(x)
+#define b43_dma_ptr_is_poisoned(p)	((void)(p), false)
+#define IEEE80211_TX_CTL_AMPDU	0x40
+#define IEEE80211_SKB_CB(skb)	(&(skb)->info)
 #define ARRAY_SIZE(a)		(sizeof(a) / sizeof((a)[0]))
 #define FIELD_MAX(mask)		((mask) >> __builtin_ctz(mask))
 #define FIELD_PREP(mask, val)	(((val) << __builtin_ctz(mask)) & (mask))
 #define FIELD_GET(mask, val)	(((val) & (mask)) >> __builtin_ctz(mask))
+
+static u16 b43_dma_skb_seq(struct sk_buff *skb)
+{
+	return skb->sn;
+}
 
 #include "tx_cookie.inc"
 
@@ -96,12 +121,20 @@ static int post(struct b43_dmaring *ring, int n)
 	return header;
 }
 
-static void check_slot(struct b43_dmaring *ring, u16 cookie, int want)
+static void check_status(struct b43_dmaring *ring,
+			 const struct b43_txstatus *status, int want)
 {
 	int slot = -2;
 
-	assert(parse_cookie_fifo(&dev, cookie, &slot) == ring);
+	assert(parse_cookie_fifo(&dev, status, &slot) == ring);
 	assert(slot == want);
+}
+
+static void check_slot(struct b43_dmaring *ring, u16 cookie, int want)
+{
+	struct b43_txstatus status = { .cookie = cookie };
+
+	check_status(ring, &status, want);
 }
 
 /* Keep the ring full of frames and complete them in order. */
@@ -145,8 +178,53 @@ static void check_no_match(struct b43_dmaring *ring)
 	}
 }
 
+/*
+ * An A-MPDU of 128 slots and one behind it: their first frames share an ID.
+ * The first A-MPDU has @three frames of three slots and else frames of two.
+ */
+static void check_lost_ampdu(struct b43_dmaring *ring, int start, int three)
+{
+	static struct sk_buff skbs[COUNTERS + 1];
+	struct b43_txstatus status = { };
+	int mpdus = three + (2 * COUNTERS - 3 * three) / 2;
+	int i, n, first = 0, second = 0;
+
+	reset(ring, ring->index, MAX_SLOTS);
+	ring->current_slot = start - 1;
+	for (i = 0; i <= mpdus; i++) {
+		n = post(ring, i < three ? 3 : 2);
+		if (!i)
+			first = n;
+		skbs[i].info.flags = IEEE80211_TX_CTL_AMPDU;
+		skbs[i].sn = (4090 + i) & 0xfff;
+		ring->meta[ring->current_slot].skb = &skbs[i];
+		second = n;
+	}
+	assert(second == (first + 2 * COUNTERS) % MAX_SLOTS);
+	assert(cookie_fifo(ring, first) == cookie_fifo(ring, second));
+
+	status.cookie = cookie_fifo(ring, first);
+	status.ba_ssn = skbs[0].sn;
+	check_status(ring, &status, first);
+	/* The status of the first A-MPDU got lost. */
+	status.ba_ssn = skbs[mpdus].sn;
+	check_status(ring, &status, second);
+	/* A later MPDU of a status is the oldest frame. */
+	status.mpdu_index = 1;
+	check_status(ring, &status, first);
+	status.mpdu_index = 0;
+	/* No frame has the number. */
+	status.ba_ssn = 2000;
+	check_status(ring, &status, first);
+	/* A frame outside a session has no number to compare. */
+	status.ba_ssn = skbs[mpdus].sn;
+	skbs[0].info.flags = 0;
+	check_status(ring, &status, first);
+}
+
 int main(void)
 {
+	struct b43_txstatus status = { };
 	static const int sizes[] = { 256, 512 };
 	unsigned int i, s;
 	int slot;
@@ -167,9 +245,20 @@ int main(void)
 		}
 	}
 
+	for (i = 0; i < ARRAY_SIZE(rings); i++) {
+		check_lost_ampdu(&rings[i], 0, 0);
+		/* Over the end of the ring */
+		check_lost_ampdu(&rings[i], 448, 0);
+		/* 63 and 43 frames */
+		check_lost_ampdu(&rings[i], 0, 2);
+		check_lost_ampdu(&rings[i], 0, 42);
+	}
+
 	assert(!warnings);
-	for (i = ARRAY_SIZE(rings); i < 8; i++)
-		assert(!parse_cookie_fifo(&dev, i, &slot));
+	for (i = ARRAY_SIZE(rings); i < 8; i++) {
+		status.cookie = i;
+		assert(!parse_cookie_fifo(&dev, &status, &slot));
+	}
 	assert(warnings == 3);
 	return 0;
 }
