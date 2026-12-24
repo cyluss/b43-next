@@ -341,6 +341,11 @@ struct b43_phy_ac_txiqlo_res {
 };
 
 struct b43_phy_ac {
+	/*
+	 * The 2.4 GHz TX gain table where it is not the usual one, set by
+	 * the prepare_structs op of the PHY revision; NULL otherwise.
+	 */
+	const u16 (*txgain_2g)[3];
 	/* physical core count (PHY reg 0x0b & 0x07), set by probe_cores */
 	u8 num_cores;
 	/*
@@ -683,6 +688,7 @@ bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			   B43_PHY_AC_STATE_HELD_FORBID | (forbid))
 
 extern const struct b43_phy_operations b43_phyops_ac;
+extern const struct b43_phy_operations b43_phyops_ac_rev18;
 
 /* The entries of the calibration statistics, see b43_phy_ac_cal_entries[] */
 enum {
