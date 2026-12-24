@@ -1428,10 +1428,10 @@ static inline int b43_device_is_enabled(struct b43_wldev *wldev)
 {
 	return wldev->dev->device_is_enabled(wldev->dev);
 }
-static inline void b43_device_enable(struct b43_wldev *wldev,
-				     u32 core_specific_flags)
+static inline int b43_device_enable(struct b43_wldev *wldev,
+				    u32 core_specific_flags)
 {
-	wldev->dev->device_enable(wldev->dev, core_specific_flags);
+	return wldev->dev->device_enable(wldev->dev, core_specific_flags);
 }
 static inline void b43_device_disable(struct b43_wldev *wldev,
 				      u32 core_specific_flags)
