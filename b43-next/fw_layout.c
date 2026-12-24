@@ -259,6 +259,11 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * rx_lazy: the captures write B43_MMIO_RX_LAZY with 32 frames or 100 us. b43
  * writes its default of 300 us, with which a download was faster.
  * txbf: off, not tested here.
+ * tune_only: macOS initialises the radio when the interface starts and not at
+ * the channel changes after it (vfio-sta-2g6-20). With the down and up cycle at
+ * a channel change core 1 had a TSSI reading of zero, and MCS 15 lost every
+ * frame on channel 4. With a tune only it lost none. The cycle is the PHY's and
+ * not the microcode's, so both rows have it.
  * unknown: the rest is assumed to be as on ucode42. The template and shared
  * memory offsets are not known.
  */
@@ -270,8 +275,8 @@ static const struct b43_fw_range b43_fw_revs_ucode49[] = {
 		      .dfq_valid = true, .amt_bssid_ta = true,
 		      .ampdu = true, .ampdu_mpdus = 64, .tx_slots = 512,
 		      .ampdu_agg = true, .rx_lazy = true,
-		      .unknown = true } },
-	{ 0, 0xffff, { B43_FW_AC, .unknown = true } },
+		      .tune_only = true, .unknown = true } },
+	{ 0, 0xffff, { B43_FW_AC, .tune_only = true, .unknown = true } },
 };
 
 B43_FW_FAMILY(ucode49, b43_fw_revs_ucode49);

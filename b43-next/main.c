@@ -5818,6 +5818,9 @@ static int b43_phy_recycle(struct b43_wldev *dev)
 {
 	int err;
 
+	if (dev->fw.layout.tune_only)
+		return b43_switch_channel(dev, dev->phy.channel);
+
 	if (dev->phy.type != B43_PHYTYPE_HT)
 		b43_software_rfkill(dev, true);
 	err = b43_phy_init(dev);

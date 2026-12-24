@@ -126,6 +126,7 @@ struct b43_fw_layout {
 	bool rx_lazy;		/* coalesce the RX interrupt on this core too */
 	bool txbf;		/* transmit beamforming block */
 	bool amt_bssid_ta;	/* the BSSID row has B43_AMT_F_TA too */
+	bool tune_only;		/* a channel change leaves the radio on */
 	bool deprecated;	/* warned about at load */
 	bool unknown;		/* in part assumed, warned about at load */
 };
