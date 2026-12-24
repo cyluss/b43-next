@@ -7675,11 +7675,19 @@ static void b43_op_stop(struct ieee80211_hw *hw, bool suspend)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	struct b43_wldev *dev = wl->current_dev;
+	struct work_struct *restart_work;
 
 	b43_beacon_stop(wl);
 
 	if (!dev)
 		goto out;
+
+	/*
+	 * The stop unlocks the mutex in between. A restart that runs there
+	 * would bring the core up again after the stop.
+	 */
+	restart_work = &dev->restart_work;
+	disable_work_sync(restart_work);
 
 	mutex_lock(&wl->mutex);
 	if (b43_status(dev) >= B43_STAT_STARTED) {
@@ -7692,6 +7700,7 @@ static void b43_op_stop(struct ieee80211_hw *hw, bool suspend)
 
 out_unlock:
 	mutex_unlock(&wl->mutex);
+	enable_work(restart_work);
 out:
 	cancel_work_sync(&(wl->txpower_adjust_work));
 	cancel_delayed_work_sync(&wl->ps_work);

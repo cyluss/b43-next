@@ -262,6 +262,8 @@ void *system_percpu_wq;
 /* queue_work_on() is in subsystem_stub.c: it needs struct work_struct, and
  * this file is user code without kernel headers. */
 int cancel_work_sync(void *w) { return 0; }
+int disable_work_sync(void *w) { return 0; }
+int enable_work(void *w) { return 0; }
 /* The delayed work registry is in subsystem_stub.c, with the kernel types. */
 int b43_test_dwork_cancel(void *w);
 int cancel_delayed_work_sync(void *w) { return b43_test_dwork_cancel(w); }
