@@ -300,6 +300,7 @@ int b43_generate_txhdr(struct b43_wldev *dev,
 		       struct sk_buff *skb_frag,
 		       struct ieee80211_tx_info *txctl, u16 cookie,
 		       const struct b43_txhdr_ampdu *ampdu);
+bool b43_tx_key_valid(struct b43_wldev *dev, struct ieee80211_tx_info *info);
 unsigned int b43_tx_psdu_len(struct sk_buff *skb);
 bool b43_ampdu_tx_fits(struct b43_wldev *dev, struct ieee80211_tx_info *info,
 		       unsigned int ampdu_len);
