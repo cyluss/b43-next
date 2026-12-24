@@ -1654,6 +1654,23 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 	return 0;
 }
 
+/*
+ * Whether the key of a frame is still installed. mac80211 can have freed the
+ * key of a frame that the driver held, so only its address is looked at.
+ */
+bool b43_tx_key_valid(struct b43_wldev *dev, struct ieee80211_tx_info *info)
+{
+	int i;
+
+	if (!info->control.hw_key)
+		return true;
+	for (i = 0; i < ARRAY_SIZE(dev->key); i++) {
+		if (dev->key[i].keyconf == info->control.hw_key)
+			return true;
+	}
+	return false;
+}
+
 int b43_generate_txhdr(struct b43_wldev *dev,
 		       u8 *_txhdr,
 		       struct sk_buff *skb_frag,
@@ -1661,6 +1678,9 @@ int b43_generate_txhdr(struct b43_wldev *dev,
 		       u16 cookie,
 		       const struct b43_txhdr_ampdu *ampdu)
 {
+	/* The frame must not go out unencrypted or with another key. */
+	if (unlikely(!b43_tx_key_valid(dev, info)))
+		return -ENOKEY;
 	return dev->fw.layout.hdr->gen_txhdr(dev, _txhdr, skb_frag, info,
 					     cookie, ampdu);
 }

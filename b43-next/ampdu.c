@@ -107,20 +107,6 @@ static u16 b43_ampdu_tx_seq(struct sk_buff *skb)
 	return ieee80211_get_sn((struct ieee80211_hdr *)skb->data);
 }
 
-static bool b43_ampdu_tx_key_valid(struct b43_wldev *dev,
-				   struct ieee80211_tx_info *info)
-{
-	int i;
-
-	if (!info->control.hw_key)
-		return true;
-	for (i = 0; i < ARRAY_SIZE(dev->key); i++) {
-		if (dev->key[i].keyconf == info->control.hw_key)
-			return true;
-	}
-	return false;
-}
-
 /* Requeue a retransmission ahead of the later sequences, so A-MPDUs stay
  * in sequence order when completions of overlapping A-MPDUs return
  * members. */
@@ -403,7 +389,7 @@ int b43_ampdu_tx(struct b43_wldev *dev, struct ieee80211_txq *txq,
 		if (i)
 			memcpy(info->control.rates, first->control.rates,
 			       sizeof(info->control.rates));
-		if (failed == n && !b43_ampdu_tx_key_valid(dev, info))
+		if (failed == n && !b43_tx_key_valid(dev, info))
 			failed = i;
 		ampdu[i].first = !i;
 		ampdu[i].last = i == n - 1;
