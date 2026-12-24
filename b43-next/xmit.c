@@ -1212,7 +1212,8 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	if ((info->flags & IEEE80211_TX_CTL_AMPDU) &&
 	    b43_txhdr_ac_ampdu(dev, txhdr, info,
 			       (struct ieee80211_hdr *)skb->data))
-		mac_lo |= B43_TXH_AC_MAC_AMPDU;
+		mac_lo |= B43_TXH_AC_MAC_AMPDU |
+			  (dev->fw.layout.ampdu_agg ? B43_TXH_AC_MAC_AGG : 0);
 	else
 		info->flags &= ~IEEE80211_TX_CTL_AMPDU;
 	if (t[0].enc == B43_TX_VHT && !(mac_lo & B43_TXH_AC_MAC_AMPDU))
