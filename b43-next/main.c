@@ -1634,7 +1634,7 @@ static int b43_key_write(struct b43_wldev *dev,
 			return -ENOSPC;
 		}
 	} else
-		B43_WARN_ON(index > 3);
+		B43_WARN_ON(index > 3 && !mac_addr);
 
 	do_key_write(dev, index, algorithm, key, key_len, mac_addr);
 	if ((index <= 3) && !dev->fw.layout.new_kidx_api) {
@@ -1683,10 +1683,9 @@ static void b43_clear_keys(struct b43_wldev *dev)
  * A core init clears the key memory (b43_security_init()) without telling
  * mac80211, so a controller restart would lose the keys it believes
  * installed. The restart copies the slots before the core goes down and
- * writes them back once it is up, in slot order, so that each pairwise key
- * lands in the slot it had. The key_conf pointers are mac80211's and stay
- * valid: a DISABLE_KEY clears its slot under the same mutex, before the copy
- * or after the restore.
+ * writes each one back to its slot once it is up. The key_conf pointers are
+ * mac80211's and stay valid: a DISABLE_KEY clears its slot under the same
+ * mutex, before the copy or after the restore.
  */
 static struct b43_key *b43_keys_save(struct b43_wldev *dev)
 {
@@ -1701,14 +1700,18 @@ static void b43_keys_restore(struct b43_wldev *dev, struct b43_key *saved)
 		return;
 	for (i = 0; i < ARRAY_SIZE(dev->key); i++) {
 		struct ieee80211_key_conf *k = saved[i].keyconf;
-		bool pairwise;
 
 		if (!k)
 			continue;
-		pairwise = k->flags & IEEE80211_KEY_FLAG_PAIRWISE;
-		if (b43_key_write(dev, pairwise ? -1 : i, saved[i].algorithm,
+		/*
+		 * A slot after the group keys of the first AP has an address
+		 * match row. The group key of a further AP is there too, with
+		 * the zero address.
+		 */
+		if (b43_key_write(dev, i, saved[i].algorithm,
 				  k->key, k->keylen,
-				  pairwise ? saved[i].addr : NULL, k))
+				  i < B43_NR_GROUP_KEYS ? NULL : saved[i].addr,
+				  k))
 			b43warn(dev->wl, "Key %u not restored\n", i);
 	}
 	kfree(saved);

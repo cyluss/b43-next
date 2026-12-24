@@ -930,7 +930,8 @@ struct b43_key {
 	 * path, because b43 doesn't own it. */
 	struct ieee80211_key_conf *keyconf;
 	u8 algorithm;
-	/* The station of a pairwise key, for b43_keys_restore(). */
+	/* The station of a pairwise key, for b43_keys_restore(). It is
+	 * zero for the group key of a further AP. */
 	u8 addr[ETH_ALEN];
 };
 
