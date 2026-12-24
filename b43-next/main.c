@@ -5976,7 +5976,8 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		 * recycle, without the calibrations: only the init sets the
 		 * width up.
 		 */
-		if (phy->type == B43_PHYTYPE_HT && wl->cck_scanning &&
+		if ((phy->type == B43_PHYTYPE_HT || dev->fw.layout.tune_only) &&
+		    wl->cck_scanning &&
 		    dev->tuned_chandef.chan &&
 		    (dev->scan_detuned ||
 		     !cfg80211_chandef_identical(&dev->tuned_chandef,
