@@ -1287,7 +1287,12 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
 - **Calibration on 5 GHz at 20 MHz.** The captures have only the channel setups
   of scans at this width, so the calibration after a join has no reference.
   Closed by a capture of a join on a 5 GHz network at 20 MHz.
-- **Not written yet.** Channels 52 to 165, 40 and 80 MHz, channel 14.
+- **The primary channel in a wide block.** The captures have channel 36 at
+  80 MHz and channel 40 at 40 MHz. The bits 14 and 15 of `0x030f` for the
+  primaries 40, 44 and 48 at 80 MHz, and `0x0d32` for channel 36 at 40 MHz, are
+  taken from these two. All four joined a network and ran TCP. Closed by a
+  capture of one of them.
+- **Not written yet.** Channels 52 to 165, 40 MHz on 2.4 GHz, channel 14.
 - **Not tested.** Access point mode, beamforming, a weak signal, and transfers
   longer than one hour.
 
