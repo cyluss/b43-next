@@ -240,9 +240,17 @@ build/tx_report.inc: $(B43)/xmit.c | build
 build/tx_report_test: tx_report_test.c build/tx_report.inc
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
+build/core_enable.inc: ../../bcma-next/core.c $(B43)/bus.c | build
+	sed -n '/^bool bcmn_core_is_enabled(/,/^\/\* The agent registers/{ /^\/\* The agent registers/!p; }' $< > $@
+	sed -n '/^static int b43_bus_bcma_device_enable(/,/^}/p' $(B43)/bus.c >> $@
+
+build/core_enable_test: core_enable_test.c build/core_enable.inc ../../include/bcma-next/bcmn_regs.h
+	$(CC) -Wall -Werror -Ibuild -include ../../include/bcma-next/bcmn_regs.h $< -o $@
+
 check: $(BIN) build/mac_suspend_test build/tx_cookie_test \
 	build/beacon_tpl_test build/rx_amsdu_test build/txstatus_test \
-	build/dma_ring_test build/beacon_irq_test build/tx_report_test
+	build/dma_ring_test build/beacon_irq_test build/tx_report_test \
+	build/core_enable_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
 	./build/beacon_tpl_test
@@ -251,6 +259,7 @@ check: $(BIN) build/mac_suspend_test build/tx_cookie_test \
 	./build/dma_ring_test
 	./build/beacon_irq_test
 	./build/tx_report_test
+	./build/core_enable_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null
