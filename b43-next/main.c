@@ -6071,6 +6071,7 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	struct b43_wldev *dev;
+	int slot;
 
 	guard(mutex)(&wl->mutex);
 
@@ -6079,8 +6080,13 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 		return;
 
 	/* A further BSS: beaconed at TBTT, the rest is the primary's. */
-	if (b43_mbss_slot(wl, vif) >= 0)
+	slot = b43_mbss_slot(wl, vif);
+	if (slot >= 0) {
+		/* No DTIM beacon follows, and mac80211 frees the keys next. */
+		if (changed & BSS_CHANGED_BEACON_ENABLED && !conf->enable_beacon)
+			ieee80211_purge_tx_queue(hw, &wl->mbss_bc[slot]);
 		return;
+	}
 
 	B43_WARN_ON(wl->vif != vif);
 
