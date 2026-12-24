@@ -152,10 +152,18 @@ build/beacon_tpl_test: beacon_tpl_test.c build/beacon_tpl_types.inc build/beacon
 	awk '/^#define[[:space:]]+B43_(MMIO_MACCTL|MMIO_RAM_CONTROL|MMIO_RAM_DATA|MACCTL_BE)[[:space:]]/' $(B43)/b43.h > build/beacon_tpl_regs.h
 	$(CC) -Wall -Werror -Ibuild -include build/beacon_tpl_regs.h $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test
+build/core_enable.inc: ../../bcma-next/core.c $(B43)/bus.c | build
+	sed -n '/^bool bcmn_core_is_enabled(/,/^\/\* The agent registers/{ /^\/\* The agent registers/!p; }' $< > $@
+	sed -n '/^static int b43_bus_bcma_device_enable(/,/^}/p' $(B43)/bus.c >> $@
+
+build/core_enable_test: core_enable_test.c build/core_enable.inc ../../include/bcma-next/bcmn_regs.h
+	$(CC) -Wall -Werror -Ibuild -include ../../include/bcma-next/bcmn_regs.h $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test build/core_enable_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
 	./build/beacon_tpl_test
+	./build/core_enable_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null
