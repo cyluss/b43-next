@@ -1284,7 +1284,10 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
   receive offset was measured on the board, but not for frames without PADDING
   that the hardware decrypted. The rest is assumed. Closed cell by cell, by a
   capture or a reading on the board.
-- **Not written yet.** 5 GHz, 40 and 80 MHz, channel 14.
+- **Calibration on 5 GHz at 20 MHz.** The captures have only the channel setups
+  of scans at this width, so the calibration after a join has no reference.
+  Closed by a capture of a join on a 5 GHz network at 20 MHz.
+- **Not written yet.** Channels 52 to 165, 40 and 80 MHz, channel 14.
 - **Not tested.** Access point mode, beamforming, a weak signal, and transfers
   longer than one hour.
 

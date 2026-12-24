@@ -4919,6 +4919,7 @@ void b43_phy_ac_agc_regs_get(struct b43_wldev *dev, unsigned int core,
 	r->tbl = g[0].biq1 << 13 | g[0].biq0 << 10 | 2 << 6 |
 		 g[0].lna2 << 3 | g[0].lna1;
 	r->move = b->move;
+	r->ee = b43_phy_ac_agc_ee(dev, core);
 }
 
 /*
@@ -4977,8 +4978,7 @@ void b43_phy_ac_agc_regs_write(struct b43_wldev *dev, unsigned int core,
 				(w[1] & 0x0f00) + 0x0100);
 	}
 
-	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x0003,
-			b43_phy_ac_agc_ee(dev, core) & 0x0003);
+	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x0003, r->ee & 0x0003);
 }
 
 static void

@@ -187,6 +187,10 @@ struct ssbn_sprom {
 	u8 pdoffset2g40ma[3];	/* 4 bits, signed */
 	u8 pdoffset2g40mvalid;
 	u16 pdoffsetcck;	/* SROM revs 12 and 13, the raw word */
+	/* The same, a word per 5 GHz sub-band with 5 signed bits per core */
+	u16 pdoffset20in40m5g[5];
+	u16 pdoffset40in80m5g[5];
+	u16 pdoffset20in80m5g[5];
 	u16 rpcal2g;
 	u16 rpcal5gb[4];
 	s8 antenna_gain_qdb[2];

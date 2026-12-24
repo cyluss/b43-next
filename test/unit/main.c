@@ -389,6 +389,7 @@ static void mount_board(const struct board_profile *p)
 	g_ops = p->phy_rev == 18 ? &b43_phyops_ac_rev18 : &b43_phyops_ac;
 	/* As b43_phy_ac_rev18_op_prepare_structs() */
 	g_ac.txgain_2g = p->phy_rev == 18 ? b43_actab_txgain_2g_rev18 : NULL;
+	g_ac.txgain_5g = p->phy_rev == 18 ? b43_actab_txgain_5g_rev18 : NULL;
 	memset(&g_wldev, 0, sizeof(g_wldev));
 	g_wldev.dev = &g_bus_dev;
 	g_wldev.wl  = &g_wl;
