@@ -2911,6 +2911,10 @@ static void b43_tx_status_doze(struct b43_wl *wl, struct sk_buff *skb)
  * station) spinning on the mutex for as long as the receive path ran. The
  * interrupt thread is the only caller, so the RX calls stay serialized as
  * mac80211 requires.
+ *
+ * With hwtkip mac80211 calls b43_op_update_tkip_key() from
+ * ieee80211_rx_list(), and that needs the mutex. It is held for this loop
+ * only. b43_tx_work() waits for the loop, but not for the network stack.
  */
 static void b43_rx_deliver(struct b43_wl *wl)
 {
@@ -2921,11 +2925,15 @@ static void b43_rx_deliver(struct b43_wl *wl)
 	    skb_queue_empty(&wl->txstatus_queue))
 		return;
 
+	if (modparam_hwtkip)
+		mutex_lock(&wl->mutex);
 	local_bh_disable();
 	rcu_read_lock();
 	while ((skb = skb_dequeue(&wl->rx_queue)))
 		ieee80211_rx_list(wl->hw, NULL, skb, &list);
 	rcu_read_unlock();
+	if (modparam_hwtkip)
+		mutex_unlock(&wl->mutex);
 	/*
 	 * After the RX frames, as mac80211 asks: a frame that failed because
 	 * its station went to sleep must find the station asleep.
