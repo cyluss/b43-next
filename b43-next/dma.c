@@ -2290,7 +2290,7 @@ static void dma_tx_unwind(struct b43_dmaring *ring, int old_used_slots)
 
 	while (ring->used_slots > old_used_slots) {
 		ops->idx2desc(ring, ring->current_slot, &meta);
-		unmap_descbuffer(ring, meta->dmaaddr, meta->len, 1);
+		unmap_tx_descbuffer(ring, meta);
 		kfree(meta->bounce);
 		meta->bounce = NULL;
 		memset(meta, 0, sizeof(*meta));
@@ -2482,8 +2482,7 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 		meta->bounce = NULL;
 		meta->skb = B43_DMA_PTR_POISON;
 		ops->idx2desc(ring, slot, &meta);
-		unmap_descbuffer(ring, meta->dmaaddr, meta->len, 1);
-		meta->len = 0;
+		unmap_tx_descbuffer(ring, meta);
 		ring->used_slots -= 2;
 		slot = next_slot(ring, next_slot(ring, slot));
 		n++;
