@@ -15,6 +15,12 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 
 #define ETH_ALEN			6
+#define BIT(n)				(1u << (n))
+#define GENMASK(h, l)			((BIT(h) << 1) - BIT(l))
+#define FIELD_PREP(mask, val)		((u32)(val) << __builtin_ctz(mask))
+#define READ_ONCE(x)			(x)
+#define WRITE_ONCE(x, val)		((x) = (val))
+#define hweight8(x)			__builtin_popcount(x)
 #define ENODEV				19
 #define EINVAL				22
 #define ENOSPC				28
@@ -28,11 +34,23 @@ typedef uint32_t u32;
 enum { B43_SHM_SHARED, B43_SHM_RCMTA };
 enum { B43_SEC_ALGO_NONE, B43_SEC_ALGO_TKIP = 2, B43_SEC_ALGO_AES };
 enum { B43_STAT_UNINIT, B43_STAT_INITIALIZED, B43_STAT_STARTED };
+enum { B43_PHYTYPE_AC = 11 };
+enum { NL80211_BAND_5GHZ = 1 };
+enum nl80211_chan_width { NL80211_CHAN_WIDTH_20, NL80211_CHAN_WIDTH_40, NL80211_CHAN_WIDTH_80 };
 #define IEEE80211_KEY_FLAG_PAIRWISE	8
+#define IEEE80211_VHT_CAP_SU_BEAMFORMEE_CAPABLE	0x1000
 
 struct work_struct { int unused; };
 struct mutex { int unused; };
-struct ieee80211_hw { int unused; };
+struct ieee80211_hw {
+	struct { struct { enum nl80211_chan_width width; } chandef; } conf;
+};
+struct ieee80211_sta {
+	u8 addr[ETH_ALEN];
+	struct { struct { bool vht_supported; u32 cap; } vht_cap; } deflink;
+	u8 drv_priv[8] __aligned(8);
+};
+struct b43_sta { u8 txbf_slot; };
 struct ieee80211_bss_conf { int unused; };
 struct ieee80211_vif {
 	u8 addr[ETH_ALEN];
@@ -55,19 +73,22 @@ struct b43_wldev {
 	struct work_struct restart_work;
 	struct {
 		struct {
-			bool new_kidx_api, kidx_empty_zero, hw_tkip;
+			bool new_kidx_api, kidx_empty_zero, hw_tkip, txbf;
 			u16 keyidxblock;
 		} layout;
 	} fw;
 	struct b43_key key[B43_NR_GROUP_KEYS * 2 + B43_NR_PAIRWISE_KEYS];
-	u16 ktp;
+	struct { int type; } phy;
+	struct b43_txbf_link txbf[B43_TXBF_SLOTS];
+	u16 ktp, txbf_base;
+	u8 txchain;
 	int status;
 };
 
 static u16 shared[0x1000];
 static u32 rows[2 * B43_AMT_WIDE_ENTRIES];
 static unsigned int warnings;
-static int modparam_hwtkip;
+static int modparam_hwtkip, modparam_txbf = 1;
 
 #define B43_WARN_ON(x)		({ bool w = !!(x); warnings += w; w; })
 #define b43warn(...)		(++warnings)
@@ -76,6 +97,7 @@ static int modparam_hwtkip;
 #define b43dbg(...)		do { } while (0)
 #define b43_debug(dev, what)	false
 #define b43_status(d)		((d)->status)
+#define b43_current_band(wl)	NL80211_BAND_5GHZ
 #define b43_kidx_to_fw(d, i)	(i)
 #define b43_sec_algo_fw(d, a)	(a)
 
@@ -109,6 +131,14 @@ static void b43_shm_write16(struct b43_wldev *dev, u16 routing, u16 off, u16 val
 	shared[off / 2] = val;
 }
 
+static u16 b43_shm_read16(struct b43_wldev *dev, u16 routing, u16 off)
+{
+	assert(routing == B43_SHM_SHARED && off / 2 < ARRAY_SIZE(shared));
+	return shared[off / 2];
+}
+
+static void b43_mac_suspend(struct b43_wldev *dev) { }
+static void b43_mac_enable(struct b43_wldev *dev) { }
 static void b43_dma_ac_epoch_invalidate(struct b43_wldev *dev) { }
 static void b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed) { }
 static void b43_op_bss_info_changed(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
@@ -137,7 +167,10 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 {
 	memset(shared, 0, sizeof(shared));
 	memset(rows, 0, sizeof(rows));
+	/* The microcode writes this one */
+	shared[B43_SHM_SH_TXBF_BLK / 2] = 0x0406;
 	b43_clear_keys(dev);
+	b43_txbf_init(dev);
 	dev->status = B43_STAT_INITIALIZED;
 	return 0;
 }
@@ -155,19 +188,30 @@ static void set_key(struct b43_wldev *dev, int index, int n, const u8 *addr)
 			      keys[n].keylen, addr, &keys[n]));
 }
 
+static struct ieee80211_sta stations[2] = {
+	{ .deflink.vht_cap = { true, IEEE80211_VHT_CAP_SU_BEAMFORMEE_CAPABLE } },
+	{ .deflink.vht_cap = { true, IEEE80211_VHT_CAP_SU_BEAMFORMEE_CAPABLE } },
+};
+
+static u8 txbf_slot(int n)
+{
+	return ((struct b43_sta *)stations[n].drv_priv)->txbf_slot;
+}
+
 int main(void)
 {
 	static const u8 zero[ETH_ALEN], a[ETH_ALEN] = { 2, 1 }, b[ETH_ALEN] = { 2, 2 };
 	static u16 shared_before[ARRAY_SIZE(shared)];
 	static u32 rows_before[ARRAY_SIZE(rows)];
-	static struct ieee80211_hw hw;
-	static struct ieee80211_vif vif;
+	static struct ieee80211_hw hw = { .conf.chandef.width = NL80211_CHAN_WIDTH_80 };
+	static struct ieee80211_vif vif = { .addr = { 2, 0, 0, 0, 0, 3 } };
 	static struct bus bus = { .core_rev = 42 };
 	static struct b43_wl wl = { .hw = &hw, .vif = &vif };
 	static struct b43_wldev dev = {
 		.dev = &bus, .wl = &wl, .ktp = 0x1000,
 		.fw.layout = { .new_kidx_api = true, .kidx_empty_zero = true,
-			       .keyidxblock = 0x100 },
+			       .txbf = true, .keyidxblock = 0x100 },
+		.phy.type = B43_PHYTYPE_AC, .txchain = 3,
 	};
 
 	wl.current_dev = &dev;
@@ -182,6 +226,11 @@ int main(void)
 	b43_key_clear(&dev, keys[1].hw_key_idx);
 	assert(keys[2].hw_key_idx == 5 && keys[3].hw_key_idx == 6);
 	assert(rows[3] == (u32)B43_AMT_F_KEY << 16);
+	/* One station with its key, one that has no key here */
+	b43_txbf_link(&dev, &vif, &stations[0],
+		      keys[3].hw_key_idx - B43_NR_GROUP_KEYS);
+	b43_txbf_link(&dev, &vif, &stations[1], B43_TXBF_NO_ROW);
+	assert(txbf_slot(0) == 1 && txbf_slot(1) == 2);
 	memcpy(shared_before, shared, sizeof(shared));
 	memcpy(rows_before, rows, sizeof(rows));
 
@@ -190,6 +239,7 @@ int main(void)
 	assert(rows[3] == (u32)B43_AMT_F_KEY << 16);
 	assert(keys[0].hw_key_idx == 1 && keys[2].hw_key_idx == 5);
 	assert(keys[3].hw_key_idx == 6);
+	assert(txbf_slot(0) == 1 && txbf_slot(1) == 2);
 	assert(!memcmp(rows_before, rows, sizeof(rows)));
 	assert(!memcmp(shared_before, shared, sizeof(shared)));
 	assert(!warnings);
