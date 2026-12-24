@@ -4862,11 +4862,8 @@ b43_op_release_buffered_frames(struct ieee80211_hw *hw,
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	struct b43_sta *bsta = (struct b43_sta *)sta->drv_priv;
-	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
 	u32 req = B43_PS_RELEASE_VALID;
 
-	if (!dev || !b43_ampdu_tx_host(dev))
-		return;
 	req |= FIELD_PREP(B43_PS_RELEASE_TIDS, tids);
 	req |= FIELD_PREP(B43_PS_RELEASE_FRAMES, min(nframes, 255));
 	if (reason == IEEE80211_FRAME_RELEASE_UAPSD)
@@ -4925,6 +4922,8 @@ static void b43_ps_release_sta(void *data, struct ieee80211_sta *sta)
 	skb_queue_walk(&frames, skb) {
 		info = IEEE80211_SKB_CB(skb);
 		hdr = (struct ieee80211_hdr *)skb->data;
+		/* The AC would put it in an A-MPDU. */
+		info->flags &= ~IEEE80211_TX_CTL_AMPDU;
 		info->control.flags |= IEEE80211_TX_CTRL_PS_RESPONSE;
 		skb_set_queue_mapping(skb, IEEE80211_AC_VO);
 		if (!skb_queue_is_last(&frames, skb) || more_data)
