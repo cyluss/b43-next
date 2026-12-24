@@ -970,6 +970,8 @@ which a station's scan triggers some fifteen times and which lost the keys;
 before it, the PHY reset was followed by the hot path, which keeps the other
 band's tables. gonsolo saw that on his port, 2.4 GHz after 5 GHz associating and
 receiving but sending nothing until he reloaded the 2.4 GHz tables.
+The BCM43602 does not reset the PHY here (`b43_tune_band()`): its channel
+setup writes what the band changes, as macOS does.
 
 On his MacBookAir6,1 the port faulted on every CCK frame and received
 nothing on 2.4 GHz. What the MacBook's wl does there and the port did not:

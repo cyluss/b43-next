@@ -5484,6 +5484,35 @@ static int b43_ac_switch_band(struct b43_wldev *dev, bool gmode)
 	return 0;
 }
 
+/*
+ * A band change that leaves the PHY and the radio on, for fw.layout.tune_only.
+ * macOS changes the core's GMODE bit and does not reset the PHY, then it sets
+ * the channel up as within a band. A full init here counts as a first bring-up,
+ * and that leaves out the TX and RX IQ calibrations of the channel.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g149-80,
+ *   vfio-sta-5g36-40, vfio-sta-5g36-80; 43 band changes]
+ */
+static int b43_tune_band(struct b43_wldev *dev, bool gmode)
+{
+	int err;
+
+	dev->phy.gmode = gmode;
+#ifdef CONFIG_B43_NEXT_BCMA
+	bcmn_awrite32(dev->dev->bdev, BCMN_IOCTL,
+		      (bcmn_aread32(dev->dev->bdev, BCMN_IOCTL) &
+		       ~B43_BCMA_IOCTL_GMODE) |
+		      (gmode ? B43_BCMA_IOCTL_GMODE : 0));
+#endif
+	err = b43_bsinit(dev);
+	if (err)
+		return err;
+	if (gmode)
+		b43_short_slot_timing_disable(dev);
+	else
+		b43_short_slot_timing_enable(dev);
+	return 0;
+}
+
 /* Expects wl->mutex locked */
 static int b43_switch_band(struct b43_wldev *dev,
 			   struct ieee80211_channel *chan)
@@ -5518,6 +5547,9 @@ static int b43_switch_band(struct b43_wldev *dev,
 
 	b43dbg(dev->wl, "Switching to %s GHz band\n",
 	       band_to_string(chan->band));
+
+	if (dev->fw.layout.tune_only)
+		return b43_tune_band(dev, gmode);
 
 	/* Some new devices don't need disabling radio for band switching */
 	if (!(phy->type == B43_PHYTYPE_N && phy->rev >= 3))
