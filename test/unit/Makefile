@@ -131,9 +131,20 @@ build/tx_cookie.inc: $(B43)/dma.c $(B43)/dma.h | build
 build/tx_cookie_test: tx_cookie_test.c build/tx_cookie.inc
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test
+build/txstatus.inc: $(B43)/main.c | build
+	sed -n '/^#define B43_TXST_AC_INTERMEDIATE/,/^static void drain_txstatus_queue(/{ /^static void drain_txstatus_queue(/!p; }' $< > $@
+
+build/txstatus_struct.inc: $(B43)/xmit.h $(B43)/b43.h | build
+	awk '/^#define B43_MMIO_XMITSTAT_[0-3][[:space:]]/' $(B43)/b43.h > $@
+	sed -n '/^struct b43_txstatus {/,/^};/p' $(B43)/xmit.h >> $@
+
+build/txstatus_test: txstatus_test.c build/txstatus.inc build/txstatus_struct.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/txstatus_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
+	./build/txstatus_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 
