@@ -374,6 +374,9 @@ void b43_beacon_irq(struct b43_wldev *dev)
 
 	if (!b43_beacon_mode(wl))
 		return;
+	/* A restart frees the beacon before it gets a new one. */
+	if (!wl->current_beacon)
+		return;
 
 	/* This is the bottom half of the asynchronous beacon update. */
 
