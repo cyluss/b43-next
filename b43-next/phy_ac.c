@@ -1048,25 +1048,23 @@ static u16 b43_phy_ac_tone_nsamp(struct b43_wldev *dev)
  * Load a tone into table 0x000e, the PHY sample-play buffer the
  * calibrations play through the B43_PHY_AC_SAMP_PLAY_* block, in loopback.
  *
- * Every tone of the stock driver turns by @step times 18 degrees per entry,
- * a period of 20 entries, at amplitude @amp. The table length is two
- * entries per MHz of channel width: 40 at 20 MHz, 80 at 40, 160 at 80
- * (d6220 cold sweep, every segment of each width).
+ * The tone turns by @step times 4.5 degrees per entry, at amplitude @amp, over
+ * @nsamp + 1 entries. The tones of the d6220 are multiples of 18 degrees. Their
+ * length is two entries per MHz of channel width: 40 at 20 MHz, 80 at 40, 160
+ * at 80 (d6220 cold sweep, every segment of each width).
  *
  * The stock driver loads it as a single bulk write.
  */
-#define B43_PHY_AC_TONE_PERIOD		20
-#define B43_PHY_AC_TONE_MAX_ENTRIES	(B43_PHY_AC_TONE_PERIOD << 3)
+#define B43_PHY_AC_TONE_PERIOD		80
+#define B43_PHY_AC_TONE_MAX_ENTRIES	160
 
 static void b43_phy_ac_tone_table_write(struct b43_wldev *dev, u16 amp,
-					int step)
+					int step, u16 nsamp)
 {
 	u32 tone[B43_PHY_AC_TONE_MAX_ENTRIES];
-	unsigned int n, i;
+	unsigned int n = nsamp + 1, i;
 	s32 angle;
 
-	n = B43_PHY_AC_TONE_PERIOD <<
-	    (b43_ppr_bw(dev->phy.ac->cal_width) + 1);
 	if (B43_WARN_ON(n > ARRAY_SIZE(tone)))
 		return;
 
@@ -1075,7 +1073,7 @@ static void b43_phy_ac_tone_table_write(struct b43_wldev *dev, u16 amp,
 
 		if (k < 0)
 			k += B43_PHY_AC_TONE_PERIOD;
-		angle = CORDIC_FIXED(k * (360 / B43_PHY_AC_TONE_PERIOD));
+		angle = CORDIC_FIXED(k * 9) / 2;
 		tone[i] = b43_tone_pack10(b43_tone_sample(angle, amp));
 	}
 
@@ -1089,22 +1087,38 @@ static void b43_phy_ac_tone_table_write(struct b43_wldev *dev, u16 amp,
  * 80 MHz it loads four more, at +3, -3, +4 and -4 (verified on the eleven
  * 160-entry loads of cold24). The DDS seed is the +1 tone at 250.
  *
- * The step is the tone frequency in units of rate/20: one pair of tones
- * around the carrier at 20 and 40 MHz, three pairs at 80.
+ * That step is the tone frequency in units of rate/20: one pair of tones
+ * around the carrier at 20 and 40 MHz, three pairs at 80. The table has it
+ * times B43_PHY_AC_TONE_STEP, by width.
  */
 #define B43_PHY_AC_RXIQ_TONE_AMP	181
 #define B43_PHY_AC_DDS_TONE_AMP		250
 
-static const int b43_phy_ac_tone_steps[] = { 1, -1, 3, -3, 4, -4 };
+#define B43_PHY_AC_TONE_STEP		4	/* 18 degrees */
 
-/* Measurement passes: two up to 40 MHz, six at 80. */
-static unsigned int b43_phy_ac_meas_passes(struct b43_wldev *dev)
+static const struct b43_phy_ac_cal_parms b43_phy_ac_cal_parms_def[] = {
+	[B43_PPR_BW_20] = {
+		.tone = { 4, -4 }, .num_tones = 2,
+		.search_tone = 4, .search_nsamp = 0x27,
+		.iqest_nsamp = 0x4000,
+	},
+	[B43_PPR_BW_40] = {
+		.tone = { 4, -4 }, .num_tones = 2,
+		.search_tone = 4, .search_nsamp = 0x4f,
+		.iqest_nsamp = 0x4000,
+	},
+	[B43_PPR_BW_80] = {
+		.tone = { 4, -4, 12, -12, 16, -16 }, .num_tones = 6,
+		.search_tone = 4, .search_nsamp = 0x9f,
+		.iqest_nsamp = 0x3000,
+	},
+};
+
+static const struct b43_phy_ac_cal_parms *
+b43_phy_ac_cal_parms(struct b43_wldev *dev)
 {
-	unsigned int n =
-		dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80 ? 6 : 2;
-
-	return n < ARRAY_SIZE(b43_phy_ac_tone_steps)
-	       ? n : ARRAY_SIZE(b43_phy_ac_tone_steps);
+	return dev->phy.ac->cal_parms ?:
+	       &b43_phy_ac_cal_parms_def[b43_ppr_bw(dev->phy.ac->cal_width)];
 }
 
 /*
@@ -1267,7 +1281,7 @@ void b43_phy_ac_basic_rate_map(struct b43_wldev *dev)
 }
 
 /*
- * Load the tone of one RX IQ measurement, at @step of the period.
+ * Load the tone of one RX IQ measurement, see b43_phy_ac_tone_table_write().
  * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
  *   28360-28446, 28732-28818, 29108-29194, 29433-29519, 29656-29742,
  *   29958-30044]
@@ -1275,12 +1289,13 @@ void b43_phy_ac_basic_rate_map(struct b43_wldev *dev)
  *   23572-23658, 23944-24030, 24320-24406, 24645-24731, 24868-24954,
  *   25292-25378]
  */
-static void b43_phy_ac_rxiqcal_tone_load(struct b43_wldev *dev, int step)
+static void b43_phy_ac_rxiqcal_tone_load(struct b43_wldev *dev, int step,
+					 u16 nsamp)
 {
 	B43_AC_FN();
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
 
-	b43_phy_ac_tone_table_write(dev, B43_PHY_AC_RXIQ_TONE_AMP, step);
+	b43_phy_ac_tone_table_write(dev, B43_PHY_AC_RXIQ_TONE_AMP, step, nsamp);
 }
 
 /*
@@ -7536,7 +7551,9 @@ static void b43_phy_ac_txcal_tone_play(struct b43_wldev *dev, bool lo)
 		b43_actab_write_bulk_scoped(dev, B43_ACTAB_IQLOCAL, base + 5, 16, 1, zero);
 	}
 
-	b43_phy_ac_tone_table_write(dev, B43_PHY_AC_DDS_TONE_AMP, 1);
+	b43_phy_ac_tone_table_write(dev, B43_PHY_AC_DDS_TONE_AMP,
+				    B43_PHY_AC_TONE_STEP,
+				    b43_phy_ac_tone_nsamp(dev));
 	b43_phy_ac_bbmult_peek(dev);
 	b43_phy_ac_run_samples(dev, b43_phy_ac_tone_nsamp(dev), true);
 	udelay(5);
@@ -8525,15 +8542,15 @@ static void b43_phy_ac_loopback_gain_apply(struct b43_wldev *dev,
 }
 
 /*
- * The loaded tone played for an RX measurement, 47 ops, shared by
- * loopback_gain_measure() and rxiqcal_tone_measure():
+ * The loaded tone of @nsamp + 1 entries played for an RX measurement, 47 ops,
+ * shared by loopback_gain_measure() and rxiqcal_tone_measure():
  *
  *   A: one self-contained bbmult read per wired chain
  *   B,  2 ops: commit pulse
  *   C, 13 ops: kick sequence variant
  *   D, 18 ops: b43_phy_ac_rxgain_perchan_tail()
  */
-static void b43_phy_ac_rx_tone_play(struct b43_wldev *dev)
+static void b43_phy_ac_rx_tone_play(struct b43_wldev *dev, u16 nsamp)
 {
 
 	b43_phy_ac_bbmult_peek(dev);
@@ -8542,7 +8559,7 @@ static void b43_phy_ac_rx_tone_play(struct b43_wldev *dev)
 	b43_phy_ac_cca_pulse(dev);
 
 	/* C: kick sequence variant */
-	b43_phy_ac_run_samples(dev, b43_phy_ac_tone_nsamp(dev), false);
+	b43_phy_ac_run_samples(dev, nsamp, false);
 
 	/* D: common tail */
 	b43_phy_ac_rxgain_perchan_tail(dev);
@@ -8579,7 +8596,7 @@ static void b43_phy_ac_loopback_gain_measure(struct b43_wldev *dev)
 	unsigned int c;
 
 	/* Blocks A to D */
-	b43_phy_ac_rx_tone_play(dev);
+	b43_phy_ac_rx_tone_play(dev, b43_phy_ac_cal_parms(dev)->search_nsamp);
 
 	/* E: set up 0x0272/0x0271/0x0270, arm, wait, final peek */
 	b43_phy_write(dev,    0x0272, 0x0400);
@@ -8735,7 +8752,7 @@ static bool b43_phy_ac_loopback_step(struct b43_wldev *dev, unsigned int core,
 /*
  * Loopback gain search of b43_phy_ac_rxiqcal(), before the tone
  * measurements. Each round writes the current indices through
- * loopback_gain_apply(), loads the +1 tone and measures it
+ * loopback_gain_apply(), loads the search tone and measures it
  * (loopback_gain_measure(), which reads the accumulators with
  * iq_acc_peek()), then advances the indices with b43_phy_ac_loopback_step()
  * until every measured core converges. A converged core leaves the round's
@@ -8759,6 +8776,7 @@ static void b43_phy_ac_loopback_gain_search(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	static const u16 unwired_sched[3] = { 4, 1, 0 };
+	const struct b43_phy_ac_cal_parms *p = b43_phy_ac_cal_parms(dev);
 	struct b43_phy_ac *ac = dev->phy.ac;
 	bool up = b43_current_band(dev->wl) == NL80211_BAND_2GHZ;
 	unsigned long searching = ac->coremask;
@@ -8789,7 +8807,7 @@ static void b43_phy_ac_loopback_gain_search(struct b43_wldev *dev)
 		}
 
 		b43_phy_ac_loopback_gain_apply(dev, round == 0, mask, r734);
-		b43_phy_ac_rxiqcal_tone_load(dev, 1);
+		b43_phy_ac_rxiqcal_tone_load(dev, p->search_tone, p->search_nsamp);
 		b43_phy_ac_loopback_gain_measure(dev);
 
 		for_each_set_bit(c, &searching, ac->num_cores)
@@ -8868,9 +8886,7 @@ static void rxiqcal_meas_peek_c0_c5(struct b43_wldev *dev, unsigned int core)
  */
 static void rxiqcal_meas_setup(struct b43_wldev *dev)
 {
-	b43_phy_write(dev,   0x0272,
-		      dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80 ?
-		      0x3000 : 0x4000);
+	b43_phy_write(dev,   0x0272, b43_phy_ac_cal_parms(dev)->iqest_nsamp);
 	b43_phy_maskset(dev, 0x0271, (u16)~0x00ff, 0x0020);
 	b43_phy_maskset(dev, 0x0270, (u16)~0x0002, 0);
 }
@@ -8914,7 +8930,7 @@ static void b43_phy_ac_rxiqcal_tone_measure(struct b43_wldev *dev)
 	unsigned int c;
 
 	/* Blocks A to D */
-	b43_phy_ac_rx_tone_play(dev);
+	b43_phy_ac_rx_tone_play(dev, b43_phy_ac_tone_nsamp(dev));
 
 	rxiqcal_meas_setup(dev);
 
@@ -9055,17 +9071,19 @@ static const s16 b43_phy_ac_bw80_fir[][11] = {
 static const s16 b43_phy_ac_bw80_fir_edge[] = { 15, 40, 61, 87 };
 
 /*
- * The slope of the per-tone a over the measurement tones of @acc, times 10:
- * least squares over the tone steps, the newest round being the last step.
+ * The slope of the per-tone a over the measurement tones of @acc, in units of a
+ * per step of 18 degrees, times 10: least squares over the tones, the newest
+ * round being the last one.
  */
 static int b43_phy_ac_iq_slope10(const struct b43_phy_ac_iq_acc *acc,
-				 unsigned int n)
+				 const struct b43_phy_ac_cal_parms *p)
 {
+	unsigned int n = p->num_tones;
 	s64 num = 0, den = 0;
 	unsigned int j;
 
 	for (j = 0; j < n; j++) {
-		int k = b43_phy_ac_tone_steps[n - 1 - j];
+		int k = p->tone[n - 1 - j];
 		s64 ii = acc->ii[j];
 		s64 a16;
 
@@ -9077,14 +9095,14 @@ static int b43_phy_ac_iq_slope10(const struct b43_phy_ac_iq_acc *acc,
 	}
 	if (!den)
 		return 0;
-	/* Q16 per step to tenths per step. */
-	return (int)div64_s64(num * 10, den << 16);
+	/* Q16 per unit of the tone table to tenths per step. */
+	return (int)div64_s64(num * 10 * B43_PHY_AC_TONE_STEP, den << 16);
 }
 
 static void b43_phy_ac_rxiqcal_fir_write(struct b43_wldev *dev)
 {
+	const struct b43_phy_ac_cal_parms *p = b43_phy_ac_cal_parms(dev);
 	struct b43_phy_ac *ac = dev->phy.ac;
-	unsigned int n = b43_phy_ac_meas_passes(dev);
 	unsigned int c, i;
 
 	if (ac->cal_width != NL80211_CHAN_WIDTH_80)
@@ -9094,7 +9112,8 @@ static void b43_phy_ac_rxiqcal_fir_write(struct b43_wldev *dev)
 		u16 stride = (u16)(c * 0x200);
 		const struct b43_phy_ac_iq_acc *acc = &ac->iq_acc[c];
 		const s16 *tap;
-		int s = acc->rounds >= n ? b43_phy_ac_iq_slope10(acc, n) : 0;
+		int s = acc->rounds >= p->num_tones ?
+			b43_phy_ac_iq_slope10(acc, p) : 0;
 		unsigned int row = 0;
 
 		while (row < ARRAY_SIZE(b43_phy_ac_bw80_fir_edge) &&
@@ -9939,14 +9958,14 @@ static void b43_phy_ac_txiq_cal(struct b43_wldev *dev)
 
 /*
  * RX IQ calibration, frequency dependent: the loopback gain search, one
- * measurement per tone, two up to 40 MHz and six at 80 at the steps of
- * b43_phy_ac_tone_steps, then the coefficients. Returns the gate lock that
- * b43_phy_ac_cal_restore() releases.
+ * measurement per tone of b43_phy_ac_cal_parms(), then the coefficients.
+ * Returns the gate lock that b43_phy_ac_cal_restore() releases.
  */
 static u16 b43_phy_ac_rxiqcal(struct b43_wldev *dev)
 {
 	B43_AC_FN();
-	unsigned int pass, n = b43_phy_ac_meas_passes(dev);
+	const struct b43_phy_ac_cal_parms *p = b43_phy_ac_cal_parms(dev);
+	unsigned int pass;
 	u16 gate;
 
 	b43_phy_ac_cal_chain_restore(dev, false);
@@ -9958,8 +9977,9 @@ static u16 b43_phy_ac_rxiqcal(struct b43_wldev *dev)
 	b43_phy_ac_loopback_radio_setup(dev);
 	b43_phy_ac_loopback_gain_search(dev);
 
-	for (pass = 0; pass < n; pass++) {
-		b43_phy_ac_rxiqcal_tone_load(dev, b43_phy_ac_tone_steps[pass]);
+	for (pass = 0; pass < p->num_tones; pass++) {
+		b43_phy_ac_rxiqcal_tone_load(dev, p->tone[pass],
+					     b43_phy_ac_tone_nsamp(dev));
 		b43_phy_ac_rxiqcal_tone_measure(dev);
 	}
 

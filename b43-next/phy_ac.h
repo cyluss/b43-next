@@ -340,7 +340,27 @@ struct b43_phy_ac_txiqlo_res {
 	u8 n;
 };
 
+/* What the calibrations of one channel width take from the PHY revision. */
+struct b43_phy_ac_cal_parms {
+	/*
+	 * The tones of the RX IQ measurement, one pass each, by their turn per
+	 * table entry in units of 4.5 degrees.
+	 */
+	s8 tone[6];
+	u8 num_tones;
+	/* The tone of the loopback gain search and its last table entry. */
+	s8 search_tone;
+	u8 search_nsamp;
+	/* PHY 0x0272 of an RX IQ measurement, its sample count. */
+	u16 iqest_nsamp;
+};
+
 struct b43_phy_ac {
+	/*
+	 * The calibration parameters of the current channel where they are not
+	 * the usual ones, set by the PHY revision. NULL otherwise.
+	 */
+	const struct b43_phy_ac_cal_parms *cal_parms;
 	/*
 	 * The TX gain table of a band where it is not the usual one, set by
 	 * the prepare_structs op of the PHY revision; NULL otherwise.
