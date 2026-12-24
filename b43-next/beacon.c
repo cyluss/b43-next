@@ -547,8 +547,14 @@ void b43_beacon_stop(struct b43_wl *wl)
 
 void b43_beacon_release(struct b43_wl *wl)
 {
-	if (wl->current_beacon) {
-		dev_kfree_skb_any(wl->current_beacon);
+	struct sk_buff *beacon;
+
+	/* mac80211 can call .set_tim() meanwhile, without wl->mutex. */
+	scoped_guard(spinlock_irqsave, &wl->beacon_lock) {
+		beacon = wl->current_beacon;
 		wl->current_beacon = NULL;
 	}
+
+	if (beacon)
+		dev_kfree_skb_any(beacon);
 }
