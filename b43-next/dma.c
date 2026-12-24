@@ -2691,6 +2691,15 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 			}
 			if (bar)
 				b43_ampdu_bar_try(a->vif, a->ra, a->tid, bar);
+			if (unlikely(skip)) {
+				/*
+				 * The frame of the status comes next. It can
+				 * be for another station or TID.
+				 */
+				a->looked_up = false;
+				a->sta = NULL;
+				a->bsta = NULL;
+			}
 
 			frame_succeed = b43_fill_txstatus_report(dev, info,
 								 txstat);
