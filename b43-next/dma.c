@@ -1178,7 +1178,7 @@ struct b43_dmaring *b43_setup_dmaring(struct b43_wldev *dev,
 	size_t nr_slots;
 
 	if (for_tx)
-		nr_slots = B43_TXRING_SLOTS;
+		nr_slots = dev->fw.layout.tx_slots ?: B43_TXRING_SLOTS;
 	else
 		nr_slots = B43_RXRING_SLOTS;
 
@@ -1217,6 +1217,13 @@ struct b43_dmaring *b43_setup_dmaring(struct b43_wldev *dev,
 	if (for_tx) {
 		/* An entry of txhdr_cache for each TX_SLOTS_MIN slots */
 		BUILD_BUG_ON(B43_TXRING_SLOTS % TX_SLOTS_MIN != 0);
+		/* tx_slots of the firmware layout must fit too. */
+		if (B43_WARN_ON(nr_slots % TX_SLOTS_MIN ||
+				nr_slots * (type == B43_DMA_64BIT ?
+					    sizeof(struct b43_dmadesc64) :
+					    sizeof(struct b43_dmadesc32)) >
+				b43_dma_ringmemsize(ring)))
+			goto err_kfree_meta;
 
 		if (b43_dma_noncoherent(dev)) {
 			ring->txhdr_cache = dma_alloc_coherent(dev->dev->dma_dev,
@@ -1500,10 +1507,45 @@ err_destroy_bk:
 	return err;
 }
 
+/*
+ * Microcode 937 (core rev 49, BCM43602) gave no TX status for the cookie of
+ * the other microcodes. It did for the form in the TX statuses of the macOS
+ * driver, which has the TX FIFO in bits 2:0 and a 6-bit frame counter in bits
+ * 14:9. The captures show it for FIFOs 0, 1 and 3, and 2 and 4 are assumed to
+ * follow.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20/
+ *   vfio-sta-redacted-ops.txt.gz; 20741 (0x5403), 20846 (0x5603)]
+ *
+ * A header slot divided by TX_SLOTS_MIN differs between any two frames in a
+ * row, so its low six bits serve as the counter. The ring holds more frames
+ * than that counts, so parse_cookie_fifo() has to choose between them.
+ *
+ * Counter 0 on FIFO 0 gives a cookie of 0. macOS uses counter 0 on FIFOs 1 and
+ * 3, but its captures hold no status with it on FIFO 0. b43 sent a million
+ * frames on FIFO 0 without a missing status. The DMA code gives 0 no special
+ * meaning.
+ */
+#define B43_COOKIE_FIFO_NR	0x0007
+#define B43_COOKIE_FIFO_COUNT	0x7E00
+
+static u16 cookie_fifo(const struct b43_dmaring *ring, int slot)
+{
+	return FIELD_PREP(B43_COOKIE_FIFO_NR, ring->index) |
+	       FIELD_PREP(B43_COOKIE_FIFO_COUNT, (slot / TX_SLOTS_MIN) &
+						 FIELD_MAX(B43_COOKIE_FIFO_COUNT));
+}
+
+static struct b43_dmaring *
+parse_cookie_fifo(struct b43_wldev *dev, const struct b43_txstatus *status,
+		  int *slot);
+
 /* Generate a cookie for the TX header. */
 static u16 generate_cookie(struct b43_dmaring *ring, int slot)
 {
 	u16 cookie;
+
+	if (ring->dev->fw.layout.hdr->tx_cookie_fifo)
+		return cookie_fifo(ring, slot);
 
 	/* Use the upper 4 bits of the cookie as
 	 * DMA controller ID and store the slot number
@@ -1520,12 +1562,17 @@ static u16 generate_cookie(struct b43_dmaring *ring, int slot)
 	return cookie;
 }
 
-/* Inspect a cookie and find out to which controller/slot it belongs. */
+/* Find out to which controller/slot the cookie of a TX status belongs. */
 static
-struct b43_dmaring *parse_cookie(struct b43_wldev *dev, u16 cookie, int *slot)
+struct b43_dmaring *parse_cookie(struct b43_wldev *dev,
+				 const struct b43_txstatus *status, int *slot)
 {
 	struct b43_dma *dma = &dev->dma;
 	struct b43_dmaring *ring = NULL;
+	u16 cookie = status->cookie;
+
+	if (dev->fw.layout.hdr->tx_cookie_fifo)
+		return parse_cookie_fifo(dev, status, slot);
 
 	switch (cookie & 0xF000) {
 	case 0x1000:
@@ -2188,6 +2235,75 @@ static int tx_frame_slots(struct b43_dmaring *ring, int slot)
 	return 0;
 }
 
+/*
+ * Whether @skb can be the first frame of @status. An MPDU of a session has its
+ * sequence number from mac80211, and the status holds that of its first MPDU.
+ * The other MPDUs of a status follow the first one on the ring.
+ */
+static bool dma_txstatus_starts_at(const struct b43_txstatus *status,
+				   struct sk_buff *skb)
+{
+	if (status->mpdu_index || !skb || b43_dma_ptr_is_poisoned(skb) ||
+	    !(IEEE80211_SKB_CB(skb)->flags & IEEE80211_TX_CTL_AMPDU))
+		return true;
+	return b43_dma_skb_seq(skb) == status->ba_ssn;
+}
+
+/*
+ * The ring and header slot of a cookie_fifo(). Statuses come in the order of
+ * the ring, so it is the oldest frame in flight with that counter. An A-MPDU
+ * can have as many frames as the counter counts. When its status got lost, the
+ * next status has the same counter, and only the sequence number tells the two
+ * apart. When no frame has that number either, the oldest one is taken. When
+ * none has the counter the slot is -1, which the callers report as out of
+ * order.
+ */
+static struct b43_dmaring *
+parse_cookie_fifo(struct b43_wldev *dev, const struct b43_txstatus *status,
+		  int *slot)
+{
+	struct b43_dmaring *rings[] = {
+		dev->dma.tx_ring_AC_BK, dev->dma.tx_ring_AC_BE,
+		dev->dma.tx_ring_AC_VI, dev->dma.tx_ring_AC_VO,
+		dev->dma.tx_ring_mcast,
+	};
+	unsigned int fifo = FIELD_GET(B43_COOKIE_FIFO_NR, status->cookie);
+	struct b43_dmadesc_meta *meta;
+	struct b43_dmaring *ring;
+	u16 cookie = status->cookie;
+	int s, n, used;
+	bool match;
+
+	ring = fifo < ARRAY_SIZE(rings) ? rings[fifo] : NULL;
+	if (unlikely(!ring)) {
+		b43warn(dev->wl, "TX-status contains invalid cookie: 0x%04X\n",
+			cookie);
+		return NULL;
+	}
+
+	cookie &= B43_COOKIE_FIFO_NR | B43_COOKIE_FIFO_COUNT;
+	*slot = -1;
+	s = first_used_slot(ring);
+	for (used = 0; used < ring->used_slots; used += n) {
+		match = cookie_fifo(ring, s) == cookie;
+		if (match && *slot < 0)
+			*slot = s;
+		n = tx_frame_slots(ring, s);
+		if (!n)
+			break;
+		if (match) {
+			ring->ops->idx2desc(ring, (s + n - 1) % ring->nr_slots,
+					    &meta);
+			if (dma_txstatus_starts_at(status, meta->skb)) {
+				*slot = s;
+				break;
+			}
+		}
+		s = (s + n) % ring->nr_slots;
+	}
+	return ring;
+}
+
 static void dma_tx_wake(struct b43_wldev *dev, struct b43_dmaring *ring)
 {
 	if (ring->stopped) {
@@ -2370,7 +2486,7 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 	int slot, firstused;
 	bool last = false;
 
-	ring = parse_cookie(dev, status->cookie, &slot);
+	ring = parse_cookie(dev, status, &slot);
 	if (unlikely(!ring))
 		return false;
 	ops = ring->ops;
@@ -2519,7 +2635,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 	int skip;
 	static u8 err_out1;
 
-	ring = parse_cookie(dev, status->cookie, &slot);
+	ring = parse_cookie(dev, status, &slot);
 	if (unlikely(!ring)) {
 		b43_txstatus_dump(dev, status);
 		return NULL;
@@ -2562,8 +2678,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 			 * or on AC reset the controller to revive the ring.
 			 */
 			b43warn(dev->wl,
-			        "Out of order TX status report on DMA ring %d. Expected %d, but got %d\n",
-			        ring->index, firstused, slot);
+			        "Out of order TX status report on DMA ring %d. Expected %d, but got %d (cookie 0x%04X)\n",
+			        ring->index, firstused, slot, status->cookie);
 			if ((dev->fw.opensource ||
 			     dev->phy.type == B43_PHYTYPE_AC) &&
 			    !ring->restart_queued) {

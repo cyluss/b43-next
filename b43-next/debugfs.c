@@ -365,7 +365,8 @@ static ssize_t txstat_read_file(struct b43_wldev *dev,
 		if (i == B43_NR_LOGGED_TXSTATUS)
 			i = 0;
 		stat = &(log->log[i]);
-		if (stat->cookie) {
+		/* A cookie can be 0 on AC, where a status has raw[0] set */
+		if (stat->cookie || stat->raw[0]) {
 			fappend("%03d | "
 				"0x%04X | 0x%04X | 0x%04X | "
 				"0x%X | 0x%X | "
