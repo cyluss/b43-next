@@ -7192,7 +7192,8 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 /*
  * Coalesce the RX interrupt, which the DMA engine raises for every frame by
  * default: raise it rx_lazy us (at most 10 ms) after the first frame, or
- * once 32 frames are in. brcmsmac programs it on cores 16 to 30 only.
+ * once 32 frames are in. brcmsmac programs it on cores 16 to 30 only. Other
+ * cores take part when the firmware layout has rx_lazy.
  */
 static void b43_rx_lazy_init(struct b43_wldev *dev)
 {
@@ -7200,7 +7201,7 @@ static void b43_rx_lazy_init(struct b43_wldev *dev)
 	u32 frames = timeout ? 32 : 1;
 
 	if (b43_using_pio_transfers(dev) || dev->dev->core_rev < 16 ||
-	    dev->dev->core_rev > 30)
+	    (dev->dev->core_rev > 30 && !dev->fw.layout.rx_lazy))
 		return;
 	b43_write32(dev, B43_MMIO_RX_LAZY,
 		    FIELD_PREP(B43_RX_LAZY_FRAMES, frames) |

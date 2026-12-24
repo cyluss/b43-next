@@ -252,6 +252,8 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * ampdu_mpdus, tx_slots: an A-MSDU of two takes three slots, so 256 slots hold
  * 85 of them. With 64 in the air too few waited for the next A-MPDU. On
  * channel 36 at 80 MHz it had 44 on average, and with 512 slots 58.
+ * rx_lazy: the captures write B43_MMIO_RX_LAZY with 32 frames or 100 us. b43
+ * writes its default of 300 us, with which a download was faster.
  * txbf: off, not tested here.
  * unknown: the rest is assumed to be as on ucode42. The template and shared
  * memory offsets are not known.
@@ -263,6 +265,7 @@ static const struct b43_fw_range b43_fw_revs_ucode49[] = {
 		      .kidx_empty_zero = true, .sec_algo_d11 = true,
 		      .dfq_valid = true, .amt_bssid_ta = true,
 		      .ampdu = true, .ampdu_mpdus = 64, .tx_slots = 512,
+		      .rx_lazy = true,
 		      .unknown = true } },
 	{ 0, 0xffff, { B43_FW_AC, .unknown = true } },
 };
