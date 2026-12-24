@@ -31,10 +31,14 @@ static int b43_bus_bcma_device_is_enabled(struct b43_bus_dev *dev)
 {
 	return bcmn_core_is_enabled(dev->bdev);
 }
-static void b43_bus_bcma_device_enable(struct b43_bus_dev *dev,
-					     u32 core_specific_flags)
+static int b43_bus_bcma_device_enable(struct b43_bus_dev *dev,
+				      u32 core_specific_flags)
 {
 	bcmn_core_enable(dev->bdev, core_specific_flags);
+	/* That returns 0 for a core that stays in reset, too. */
+	if (bcmn_aread32(dev->bdev, BCMN_RESET_CTL) & BCMN_RESET_CTL_RESET)
+		return -EIO;
+	return 0;
 }
 static void b43_bus_bcma_device_disable(struct b43_bus_dev *dev,
 					      u32 core_specific_flags)
@@ -141,10 +145,11 @@ static int b43_bus_ssb_device_is_enabled(struct b43_bus_dev *dev)
 {
 	return ssbn_device_is_enabled(dev->sdev);
 }
-static void b43_bus_ssb_device_enable(struct b43_bus_dev *dev,
-					     u32 core_specific_flags)
+static int b43_bus_ssb_device_enable(struct b43_bus_dev *dev,
+				     u32 core_specific_flags)
 {
 	ssbn_device_enable(dev->sdev, core_specific_flags);
+	return 0;
 }
 static void b43_bus_ssb_device_disable(struct b43_bus_dev *dev,
 					      u32 core_specific_flags)
