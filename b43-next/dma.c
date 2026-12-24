@@ -1055,8 +1055,11 @@ static void free_all_descbuffers(struct b43_dmaring *ring)
 		/* get meta - ignore returned value */
 		ring->ops->idx2desc(ring, i, &meta);
 
-		if (ring->tx)
+		if (ring->tx) {
 			unmap_tx_descbuffer(ring, meta);
+			kfree(meta->bounce);
+			meta->bounce = NULL;
+		}
 		if (ring->rx_coh)
 			continue;
 		if (!meta->skb || b43_dma_ptr_is_poisoned(meta->skb)) {
