@@ -687,6 +687,10 @@
 #define SSBN_SPROM13_RXGAINS5GMH_CORE3	0x00C2
 
 #define SSBN_SPROM13_PDOFFSETCCK		0x03B0
+/* Five words each, one per 5 GHz sub-band */
+#define SSBN_SPROM13_PDOFFSET20IN40M5G	0x03B2
+#define SSBN_SPROM13_PDOFFSET40IN80M5G	0x03BC
+#define SSBN_SPROM13_PDOFFSET20IN80M5G	0x03D0
 
 /* Values for boardflags_lo read from SPROM */
 #define SSBN_BFL_BTCOEXIST		0x0001	/* implements Bluetooth coexistance */

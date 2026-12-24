@@ -626,6 +626,14 @@ static void bcmn_sprom_extract_r13_paths(struct bcmn_bus *bus,
 	}
 
 	SPEX(pdoffsetcck, SSBN_SPROM13_PDOFFSETCCK, 0xFFFF);
+	for (i = 0; i < ARRAY_SIZE(bus->sprom.pdoffset20in40m5g); i++) {
+		bus->sprom.pdoffset20in40m5g[i] =
+			sprom[SPOFF(SSBN_SPROM13_PDOFFSET20IN40M5G) + i];
+		bus->sprom.pdoffset40in80m5g[i] =
+			sprom[SPOFF(SSBN_SPROM13_PDOFFSET40IN80M5G) + i];
+		bus->sprom.pdoffset20in80m5g[i] =
+			sprom[SPOFF(SSBN_SPROM13_PDOFFSET20IN80M5G) + i];
+	}
 }
 
 /* The fields of rev 11, which revs 12 and 13 keep there; then the chains' */
