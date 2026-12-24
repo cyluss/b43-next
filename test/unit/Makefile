@@ -107,6 +107,28 @@ $(BIN): $(OBJS)
 
 -include $(OBJS:.o=.d)
 
+# The functions of main.c that a controller restart runs for the keys
+RESTART_FUNCS := b43_amt_wide|b43_amt_entries|b43_amt_write|key_write| \
+	keymac_write|rx_tkip_phase1_write|do_key_write|b43_key_write| \
+	b43_key_clear|b43_clear_keys|b43_keys_save|b43_keys_restore| \
+	b43_chip_reset
+
+build/restart_state.inc: $(B43)/main.c $(B43)/b43.h Makefile | build
+	awk '/^#define +B43_(AMT_|TXBF_|NR_GROUP_KEYS|NR_PAIRWISE_KEYS|SEC_KEYSIZE|SHM_SH_(TXBF_BLK|AMT_INFO|TKIPTSCTTAK))/' $(B43)/b43.h > $@
+	awk '/^struct (b43_key|b43_txbf_link) \{/ { p = 1 } p { print } /^};/ { p = 0 }' $(B43)/b43.h >> $@
+
+build/restart_funcs.inc: $(B43)/main.c Makefile | build
+	awk '/^#define B43_AMT_KEEP_FLAGS/ { print } /^static .*[ *]($(subst | ,|,$(RESTART_FUNCS)))\(/ { p = 1 } p { print } /^}/ { p = 0 }' $< > $@
+
+build/restart_state_test: restart_state_test.c build/restart_state.inc build/restart_funcs.inc
+	$(CC) -Wall -Werror -Wno-unused-function -Ibuild $< -o $@
+
+check-restart: build/restart_state_test
+	./build/restart_state_test
+
+check: check-restart
+.PHONY: check-restart
+
 trace: $(BIN)
 	./$(BIN) rxiq_est_debug d6220 > trace.d6220.out
 	@echo "wrote trace.d6220.out ($$(wc -l < trace.d6220.out) lines)"
