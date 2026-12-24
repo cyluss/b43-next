@@ -186,6 +186,7 @@ struct ssbn_sprom {
 	u16 pdoffset80ma[3];
 	u8 pdoffset2g40ma[3];	/* 4 bits, signed */
 	u8 pdoffset2g40mvalid;
+	u16 pdoffsetcck;	/* SROM revs 12 and 13, the raw word */
 	u16 rpcal2g;
 	u16 rpcal5gb[4];
 	s8 antenna_gain_qdb[2];

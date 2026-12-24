@@ -624,6 +624,8 @@ static void bcmn_sprom_extract_r13_paths(struct bcmn_bus *bus,
 		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gm, i,  v       & 0xff);
 		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gh, i, (v >> 8) & 0xff);
 	}
+
+	SPEX(pdoffsetcck, SSBN_SPROM13_PDOFFSETCCK, 0xFFFF);
 }
 
 /* The fields of rev 11, which revs 12 and 13 keep there; then the chains' */

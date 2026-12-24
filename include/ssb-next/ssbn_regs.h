@@ -686,6 +686,8 @@
 #define SSBN_SPROM13_RXGAINS5GMH_CORE2	0x03CA
 #define SSBN_SPROM13_RXGAINS5GMH_CORE3	0x00C2
 
+#define SSBN_SPROM13_PDOFFSETCCK		0x03B0
+
 /* Values for boardflags_lo read from SPROM */
 #define SSBN_BFL_BTCOEXIST		0x0001	/* implements Bluetooth coexistance */
 #define SSBN_BFL_PACTRL			0x0002	/* GPIO 9 controlling the PA */
