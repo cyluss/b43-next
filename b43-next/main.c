@@ -1078,7 +1078,8 @@ static void b43_txbf_set_row(struct b43_wldev *dev, u8 row, int slot)
  * txbf (router-data/rt-ac66u-b1/mmio-txbf-5g36-80.zip): the sounding period
  * 6250 at +0xE0 (byte 0x08ec there) and the control word at +0x6E0 (0x0eec)
  * written 0. Nothing when the board transmits on one chain. The slots of
- * before go: the keys they hung on go with the core.
+ * before go: the keys they hung on go with the core. A restart puts both
+ * back (b43_txbf_restore()).
  */
 static void b43_txbf_init(struct b43_wldev *dev)
 {
@@ -1159,6 +1160,25 @@ static void b43_txbf_unlink(struct b43_wldev *dev, struct ieee80211_sta *sta)
 	if (dev->txbf[slot - 1].row != B43_TXBF_NO_ROW)
 		b43_txbf_set_row(dev, dev->txbf[slot - 1].row, -1);
 	dev->txbf[slot - 1].bsta = NULL;
+}
+
+/* Link the stations again after a restart. Their keys are in the old slots. */
+static void b43_txbf_restore(struct b43_wldev *dev,
+			     const struct b43_txbf_link *saved)
+{
+	unsigned int i;
+
+	if (!dev->txbf_base)
+		return;
+	for (i = 0; i < B43_TXBF_SLOTS; i++) {
+		if (!saved[i].bsta)
+			continue;
+		dev->txbf[i] = saved[i];
+		b43_txbf_write_slot(dev, i);
+		if (saved[i].row != B43_TXBF_NO_ROW)
+			b43_txbf_set_row(dev, saved[i].row, i);
+		WRITE_ONCE(saved[i].bsta->txbf_slot, i + 1);
+	}
 }
 
 /* A new width: the slots carry it. */
@@ -8008,6 +8028,7 @@ static void b43_chip_reset(struct work_struct *work)
 	struct b43_wldev *dev =
 	    container_of(work, struct b43_wldev, restart_work);
 	struct b43_wl *wl = dev->wl;
+	struct b43_txbf_link txbf[B43_TXBF_SLOTS];
 	struct b43_key *keys = NULL;
 	int err = 0;
 	int prev_status;
@@ -8031,6 +8052,7 @@ static void b43_chip_reset(struct work_struct *work)
 	}
 	if (prev_status >= B43_STAT_INITIALIZED) {
 		keys = b43_keys_save(dev);
+		memcpy(txbf, dev->txbf, sizeof(txbf));
 		b43_wireless_core_exit(dev);
 	}
 
@@ -8041,6 +8063,7 @@ static void b43_chip_reset(struct work_struct *work)
 			goto out;
 		b43_keys_restore(dev, keys);
 		keys = NULL;
+		b43_txbf_restore(dev, txbf);
 	}
 	if (prev_status >= B43_STAT_STARTED) {
 		err = b43_wireless_core_start(dev);
