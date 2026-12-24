@@ -3133,7 +3133,9 @@ void b43_dma_rx(struct b43_dmaring *ring)
 
 	B43_WARN_ON(ring->tx);
 	current_slot = ops->get_current_rxslot(ring);
-	B43_WARN_ON(!(current_slot >= 0 && current_slot < ring->nr_slots));
+	/* A device that is gone gives a slot outside the ring. */
+	if (B43_WARN_ON(!(current_slot >= 0 && current_slot < ring->nr_slots)))
+		return;
 
 	slot = ring->current_slot;
 	for (; slot != current_slot; slot = next_slot(ring, slot)) {
