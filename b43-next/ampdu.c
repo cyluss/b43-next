@@ -542,6 +542,22 @@ void b43_ampdu_txstatus(struct b43_wldev *dev,
 }
 
 /*
+ * Complete the frames that got no TX status before that of @status, as frames
+ * without an acknowledgement. Otherwise they stay at the head of the ring,
+ * which then takes no status and no A-MPDU any more.
+ */
+void b43_ampdu_txstatus_missed(struct b43_wldev *dev,
+			       const struct b43_txstatus *status)
+{
+	struct b43_txstatus missed = {};
+
+	if (!b43_ampdu_tx_host(dev))
+		return;
+	while (b43_dma_tx_missed(dev, status->cookie, &missed.cookie))
+		b43_ampdu_txstatus(dev, &missed);
+}
+
+/*
  * mac80211's block ack sessions. On RX the microcode answers an A-MPDU or
  * a block ack request with a block ack of its own making, from no table a
  * driver fills (the AC: frame code 0x25, at 0x076C on 784), the BCM43227's

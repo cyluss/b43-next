@@ -2427,8 +2427,10 @@ void b43_handle_txstatus(struct b43_wldev *dev,
 		    status->supp_reason == B43_TXST_SUPP_NONE)
 			dev->wl->ieee_stats.dot11ACKFailureCount++;
 		/* Only DMA sends A-MPDUs (b43_ampdu_tx()). */
-		if (!b43_using_pio_transfers(dev))
+		if (!b43_using_pio_transfers(dev)) {
+			b43_ampdu_txstatus_missed(dev, status);
 			b43_ampdu_txstatus(dev, status);
+		}
 		return;
 	}
 	if (status->intermediate)
@@ -2459,10 +2461,12 @@ void b43_handle_txstatus(struct b43_wldev *dev,
 			dev->wl->ieee_stats.dot11RTSSuccessCount++;
 	}
 
-	if (b43_using_pio_transfers(dev))
+	if (b43_using_pio_transfers(dev)) {
 		b43_pio_handle_txstatus(dev, status);
-	else
+	} else {
+		b43_ampdu_txstatus_missed(dev, status);
 		b43_dma_handle_txstatus(dev, status);
+	}
 
 	b43_phy_txpower_check(dev, 0);
 }

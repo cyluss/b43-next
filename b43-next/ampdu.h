@@ -38,6 +38,8 @@ int b43_ampdu_tx(struct b43_wldev *dev, struct ieee80211_txq *txq,
 		 struct b43_ampdu_tx_tid *t);
 void b43_ampdu_txstatus(struct b43_wldev *dev,
 			const struct b43_txstatus *status);
+void b43_ampdu_txstatus_missed(struct b43_wldev *dev,
+			       const struct b43_txstatus *status);
 struct sk_buff *b43_ampdu_tx_dequeue(struct b43_ampdu_tx_tid *t);
 void b43_ampdu_tx_sta_ps(struct b43_wl *wl, struct ieee80211_sta *sta,
 			 bool asleep);

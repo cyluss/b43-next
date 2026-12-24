@@ -2352,6 +2352,43 @@ static void b43_ampdu_tx_mpdus_adjust(struct b43_dmaring *ring,
 }
 
 /*
+ * The frames of a ring go out in order. Returns whether frames before that of
+ * the TX status with @cookie still wait for theirs, which does not come any
+ * more, and the cookie of the first of them in @missed.
+ */
+bool b43_dma_tx_missed(struct b43_wldev *dev, u16 cookie, u16 *missed)
+{
+	struct b43_dmadesc_meta *meta = NULL;
+	struct b43_dmaring *ring;
+	int slot, firstused, s, n, used = 0;
+
+	ring = parse_cookie(dev, cookie, &slot);
+	if (unlikely(!ring))
+		return false;
+	firstused = first_used_slot(ring);
+	if (likely(slot == firstused))
+		return false;
+	/* A frame in flight must start at the slot of the status. */
+	for (s = firstused; s != slot; s = (s + n) % ring->nr_slots) {
+		n = tx_frame_slots(ring, s);
+		used += n;
+		if (!n || used >= ring->used_slots)
+			return false;
+		ring->ops->idx2desc(ring, (s + n - 1) % ring->nr_slots, &meta);
+		if (!meta->skb || b43_dma_ptr_is_poisoned(meta->skb))
+			return false;
+	}
+	/* The status of an A-MPDU has the cookie of its first member. */
+	if (meta->ampdu && !meta->ampdu_last)
+		return false;
+	b43warn(dev->wl,
+		"No TX status for slot %d on DMA ring %d, the next one is for slot %d\n",
+		firstused, ring->index, slot);
+	*missed = generate_cookie(ring, firstused);
+	return true;
+}
+
+/*
  * The members of the A-MPDU whose single status this is, in @mpdus in
  * order, their slots freed. False if there are none: a status that does not
  * match the ring's first frame, or one of a frame sent alone, which is

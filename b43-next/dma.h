@@ -412,6 +412,7 @@ bool b43_dma_tx_ampdu_pending(struct b43_wldev *dev, u8 queue_prio);
 unsigned int b43_dma_tx_ampdu(struct b43_wldev *dev, u8 queue_prio,
 			      struct sk_buff **skbs,
 			      struct b43_txhdr_ampdu *ampdu, unsigned int n);
+bool b43_dma_tx_missed(struct b43_wldev *dev, u16 cookie, u16 *missed);
 bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 			    const struct b43_txstatus *status,
 			    struct sk_buff_head *mpdus);
