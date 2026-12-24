@@ -1782,14 +1782,15 @@ epoch:
 }
 
 /*
- * The station and TID of the MPDUs of one AC A-MPDU, for the BAR
- * bookkeeping: looked up once per TX status, at its first A-MPDU MPDU, as
- * all of them share both. bsta is NULL when the station is gone. Under the
- * RCU read lock b43_dma_handle_txstatus() holds (wl->mutex, the interrupt
- * thread); before b43_fill_txstatus_report(), while info->control.vif is
- * still valid.
+ * The station and TID of the MPDUs of one AC A-MPDU, for rate control and the
+ * BAR bookkeeping: looked up once per TX status, at its first A-MPDU MPDU, as
+ * all of them share both. sta and bsta are NULL when the station is gone.
+ * Under the RCU read lock b43_dma_handle_txstatus() holds (wl->mutex, the
+ * interrupt thread); before b43_fill_txstatus_report(), while
+ * info->control.vif is still valid.
  */
 struct b43_dma_ampdu_sta {
+	struct ieee80211_sta *sta;
 	struct b43_sta *bsta;
 	struct ieee80211_vif *vif;
 	u8 ra[ETH_ALEN];
@@ -1819,6 +1820,7 @@ static void b43_dma_ampdu_sta(struct b43_dma_ampdu_sta *a,
 	a->queue = skb_get_queue_mapping(skb);
 	a->vif = info->control.vif;
 	memcpy(a->ra, hdr->addr1, ETH_ALEN);
+	a->sta = sta;
 	a->bsta = (struct b43_sta *)sta->drv_priv;
 }
 
@@ -1916,6 +1918,22 @@ static bool b43_dma_ampdu_resend(struct sk_buff_head *resend,
 	hdr->frame_control |= cpu_to_le16(IEEE80211_FCTL_RETRY);
 	__skb_queue_tail(resend, skb);
 	return true;
+}
+
+/*
+ * The last MPDU of an A-MPDU carries the figures for rate control. When it is
+ * queued again, mac80211 does not get it yet, so a copy of its TX info
+ * carries them.
+ */
+static void b43_dma_ampdu_rate_update(struct b43_wldev *dev,
+				      struct ieee80211_sta *sta,
+				      const struct ieee80211_tx_info *info,
+				      const struct b43_txstatus *status)
+{
+	struct ieee80211_tx_info report = *info;
+
+	b43_fill_txstatus_report(dev, &report, status);
+	ieee80211_tx_rate_update(dev->wl->hw, sta, &report);
 }
 
 /*
@@ -2444,7 +2462,8 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
  * Returns whether @status is such a status. Its bitmap is then cleared, as
  * it may be aligned to the stale sequence number: none of its MPDUs counts
  * as acknowledged, so they are sent again (a block ack may acknowledge one
- * twice), or reported lost with a BAR once they cannot be.
+ * twice), or reported lost with a BAR once they cannot be. Its attempts are
+ * cleared too, so that rate control does not count them as failures.
  */
 static bool dma_txstatus_stale_cookie(struct b43_wldev *dev,
 				      struct b43_dmaring *ring,
@@ -2490,6 +2509,8 @@ static bool dma_txstatus_stale_cookie(struct b43_wldev *dev,
 		ring->index, status->cookie, firstused, frames, ssn,
 		status->ba_ssn, s);
 	status->ba_bitmap = 0;
+	status->frame_count = 0;
+	memset(status->rate_tries, 0, sizeof(status->rate_tries));
 	return true;
 
 not_taken:
@@ -2638,9 +2659,16 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 				mpdu = *status;
 				mpdu.acked = b43_txstatus_mpdu_acked(status,
 								     meta->skb);
+				if (!mpdu.acked)
+					mpdu.mpdus_lost = ++status->mpdus_lost;
 				if (!mpdu.acked && (!bar ||
 				    bar->npend < B43_AMPDU_RESEND_MAX) &&
 				    b43_dma_ampdu_resend(&a->resend, meta->skb)) {
+					if (a->sta &&
+					    mpdu.mpdu_index + 1 >= mpdu.mpdus)
+						b43_dma_ampdu_rate_update(dev,
+								a->sta, info,
+								&mpdu);
 					if (bar)
 						b43_ampdu_bar_pend_add(bar, seq);
 					/*
@@ -2655,11 +2683,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 					meta->skb = B43_DMA_PTR_POISON;
 					goto slot_done;
 				}
-				if (!mpdu.acked) {
-					mpdu.mpdus_lost = ++status->mpdus_lost;
-					if (bar)
-						b43_ampdu_bar_lost(bar, seq);
-				}
+				if (!mpdu.acked && bar)
+					b43_ampdu_bar_lost(bar, seq);
 				txstat = &mpdu;
 			} else {
 				txstat = status;
