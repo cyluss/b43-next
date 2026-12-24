@@ -5875,6 +5875,9 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		b43_set_beacon_listen_interval(dev, conf->listen_interval);
 
 	if (changed & IEEE80211_CONF_CHANGE_CHANNEL) {
+		/* The core init opens what a pending check has closed. */
+		bool reinit = !dev->tuned_chandef.chan;
+
 		phy->chandef = &conf->chandef;
 		phy->channel = conf->chandef.chan->hw_value;
 
@@ -5958,7 +5961,8 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 				b43_txbf_update_slots(dev);
 		}
 
-		if (ac && dev->cac_pending != cac_was)
+		if (ac && (dev->cac_pending != cac_was ||
+			   (dev->cac_pending && reinit)))
 			b43_ac_cac_match_gate(dev, !dev->cac_pending);
 	}
 
