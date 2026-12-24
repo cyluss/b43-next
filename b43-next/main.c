@@ -489,9 +489,9 @@ static void b43_update_txpower(struct b43_wldev *dev, bool force)
 
 static int b43_ratelimit(struct b43_wl *wl)
 {
-	if (!wl || !wl->current_dev)
-		return 1;
-	if (b43_status(wl->current_dev) < B43_STAT_STARTED)
+	struct b43_wldev *dev = wl ? READ_ONCE(wl->current_dev) : NULL;
+
+	if (!dev || b43_status(dev) < B43_STAT_STARTED)
 		return 1;
 	/* We are up and running.
 	 * Ratelimit the messages to avoid DoS over the net. */
@@ -1533,7 +1533,8 @@ static void b43_op_update_tkip_key(struct ieee80211_hw *hw,
 	 * our mutex is already locked. */
 	B43_WARN_ON(!mutex_is_locked(&wl->mutex));
 	dev = wl->current_dev;
-	B43_WARN_ON(!dev || b43_status(dev) < B43_STAT_INITIALIZED);
+	if (B43_WARN_ON(!dev || b43_status(dev) < B43_STAT_INITIALIZED))
+		return;
 
 	keymac_write(dev, index, NULL);	/* First zero out mac to avoid race */
 
@@ -4560,15 +4561,16 @@ static void b43_op_tx(struct ieee80211_hw *hw,
 		      struct sk_buff *skb)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
+	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
 	u16 skb_queue_mapping;
 
-	if (unlikely(skb->len < 2 + 2 + 6)) {
-		/* Too short, this can't be a valid frame. */
+	if (unlikely(!dev || skb->len < 2 + 2 + 6)) {
+		/* No device, or too short to be a valid frame. */
 		ieee80211_free_txskb(hw, skb);
 		return;
 	}
 	B43_WARN_ON(skb_shinfo(skb)->nr_frags);
-	if (unlikely(!b43_tx_rates_ok(wl->current_dev, IEEE80211_SKB_CB(skb)))) {
+	if (unlikely(!b43_tx_rates_ok(dev, IEEE80211_SKB_CB(skb)))) {
 		const struct ieee80211_tx_rate *r =
 			IEEE80211_SKB_CB(skb)->control.rates;
 
@@ -4598,7 +4600,7 @@ static void b43_op_tx(struct ieee80211_hw *hw,
 	if (!wl->tx_queue_stopped[skb_queue_mapping])
 		ieee80211_queue_work(wl->hw, &wl->tx_work);
 	else
-		b43_stop_queue(wl->current_dev, skb_queue_mapping);
+		b43_stop_queue(dev, skb_queue_mapping);
 }
 
 /*
