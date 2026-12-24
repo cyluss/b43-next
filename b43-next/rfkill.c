@@ -33,7 +33,10 @@ void b43_rfkill_poll(struct ieee80211_hw *hw)
 	if (unlikely(b43_status(dev) < B43_STAT_INITIALIZED)) {
 		if (b43_bus_powerup(dev, 0))
 			return;
-		b43_device_enable(dev, 0);
+		if (b43_device_enable(dev, 0)) {
+			b43_bus_may_powerdown(dev);
+			return;
+		}
 		brought_up = true;
 	}
 
