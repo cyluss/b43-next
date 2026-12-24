@@ -125,8 +125,8 @@ end of each core reset and its release before the disable
   channel 14. A MacBook Pro (Early 2015) with `ucode49.fw` 937 joined a WPA2
   network and answered pings of 64 to 1472 bytes, with hardware and with
   software encryption. TCP over 10 s with two spatial streams and A-MPDU gave 89
-  to 108 Mbit/s down and 86 to 105 Mbit/s up on channels 1, 4, 7, 11 and 13. The
-  PCI ID came from `new_id`. 5 GHz, 40 MHz and beamforming are not tested.
+  to 108 Mbit/s down and 86 to 105 Mbit/s up on channels 1, 4, 7, 11 and 13.
+  5 GHz, 40 MHz and beamforming are not tested.
   These speeds are from builds with at most 16 MPDUs in an A-MPDU. The limit is
   64 now.
   See [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).

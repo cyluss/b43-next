@@ -1287,9 +1287,6 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
 - **Not written yet.** 5 GHz, 40 and 80 MHz, channel 14.
 - **Not tested.** Access point mode, beamforming, a weak signal, and transfers
   longer than one hour.
-- **PCI ID.** `14e4:43ba` is not in `bcma-next/host_pci.c`, so the card comes
-  from `new_id`. With the ID the module would take the card from brcmfmac,
-  which has 5 GHz.
 
 ## Working rules
 
