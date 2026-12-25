@@ -7,16 +7,18 @@
 # Needs: gcc, make, git, the headers of the running kernel, network access to
 # the linked public repositories (test/linked.sh).
 # K: a Linux tree after `make modules_prepare` with CONFIG_B43=m, for txhdr,
-# phy_ht, phy_n, phy_lcn, integration and leaks (tests.yml clones v6.18 and sets K
+# phy_ht, phy_n, phy_lcn, integration, leaks and locks (tests.yml clones v6.18 and sets K
 # for the whole job).
-# LINUX_CACHE: a directory for such a tree, used when K is unset. The step
+# LINUX_CACHE: a directory for such a tree, used when K is unset (default:
+# ~/.cache/b43-next/linux-v6.18). The step
 # "linux" runs scripts/bcm43602/prepare-linux.sh on it (clone v6.18 and
 # prepare it once; later runs reuse it) and, on PASS, sets K and KG to it.
-# K and LINUX_CACHE both unset: txhdr takes the kernel headers in KSRC, because
-# it has the replay of #35 (#256). The other kernel-source steps SKIP.
+# No tree: the step "linux" fails, txhdr takes the kernel headers in KSRC, because
+# it has the replay of #35 (#256), and the other kernel-source steps SKIP.
 set -uo pipefail
+LINUX_CACHE="${LINUX_CACHE:-$HOME/.cache/b43-next/linux-v6.18}"
 # Make LINUX_CACHE absolute before the cd below.
-if [ -n "${LINUX_CACHE:-}" ] && [ "${LINUX_CACHE#/}" = "$LINUX_CACHE" ]; then
+if [ "${LINUX_CACHE#/}" = "$LINUX_CACHE" ]; then
   LINUX_CACHE="$PWD/$LINUX_CACHE"
 fi
 # The script lives in scripts/bcm43602/. The tree may be an export without .git.
@@ -101,7 +103,7 @@ step py_phy_ac py_phy_ac
 step sprom sprom
 step radar make -C test/radar check-synth
 # tests.yml step "Linux 6.18", when K is not given.
-if [ -z "${K:-}" ] && [ -n "${LINUX_CACHE:-}" ]; then
+if [ -z "${K:-}" ]; then
   step linux scripts/bcm43602/prepare-linux.sh "$LINUX_CACHE"
   if [ "${results[-1]}" = "PASS linux" ]; then
     K="$LINUX_CACHE"
@@ -126,9 +128,12 @@ done
 if [ -n "${K:-}" ]; then
   step integration make $J -C test/integration b43-trace
   step leaks leaks
+  # #451: not a step of tests.yml, because it needs clang 23.
+  step locks python3 test/locks/confirm_dut_locks.py
 else
   results+=("SKIP integration: K is not set (a prepared Linux tree)")
   results+=("SKIP leaks: K is not set (a prepared Linux tree)")
+  results+=("SKIP locks: K is not set (a prepared Linux tree)")
 fi
 
 echo "=== results"

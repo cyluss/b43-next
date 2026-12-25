@@ -24,4 +24,15 @@
 	kzalloc(struct_size_t(typeof(obj), fam, n), b43n_gfp(__VA_ARGS__))
 #endif
 
+/*
+ * The lock marks of Linux 7.0 (linux/compiler-context-analysis.h): empty here.
+ * test/locks gives them to clang.
+ */
+#ifndef __guarded_by
+#define __guarded_by(...)
+#endif
+#ifndef __no_context_analysis
+#define __no_context_analysis
+#endif
+
 #endif /* B43_NEXT_COMPAT_H_ */
