@@ -108,12 +108,12 @@ $(BIN): $(OBJS)
 -include $(OBJS:.o=.d)
 
 # The functions of main.c that a controller restart runs for the keys and
-# the beamforming slots
+# the beamforming slots, and the removal of the device
 RESTART_FUNCS := b43_amt_wide|b43_amt_entries|b43_amt_write|key_write| \
 	keymac_write|rx_tkip_phase1_write|do_key_write|b43_key_write| \
 	b43_key_clear|b43_clear_keys|b43_keys_save|b43_keys_restore| \
 	b43_txbf_write_slot|b43_txbf_set_row|b43_txbf_init|b43_txbf_link| \
-	b43_txbf_restore|b43_chip_reset
+	b43_txbf_restore|b43_chip_reset|b43_bcma_remove
 
 build/restart_state.inc: $(B43)/main.c $(B43)/b43.h Makefile | build
 	awk '/^#define +B43_(AMT_|TXBF_|NR_GROUP_KEYS|NR_PAIRWISE_KEYS|SEC_KEYSIZE|SHM_SH_(TXBF_BLK|AMT_INFO|TKIPTSCTTAK))/' $(B43)/b43.h > $@
