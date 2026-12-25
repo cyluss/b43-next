@@ -7,7 +7,7 @@
 # Needs: gcc, make, git, the headers of the running kernel, network access to
 # the linked public repositories (test/linked.sh).
 # K: a Linux tree after `make modules_prepare` with CONFIG_B43=m, for txhdr,
-# phy_ht, phy_n, phy_lcn and integration (tests.yml clones v6.18 and sets K
+# phy_ht, phy_n, phy_lcn, integration and leaks (tests.yml clones v6.18 and sets K
 # for the whole job).
 # LINUX_CACHE: a directory for such a tree, used when K is unset. The step
 # "linux" runs scripts/bcm43602/prepare-linux.sh on it (clone v6.18 and
@@ -80,6 +80,11 @@ phy_lcn() {
     make $J -C test/phy_lcn lcn-trace &&
     test/phy_lcn/gates.sh --min-block 8 --gap-tol 2
 }
+leaks() {
+  test/linked.sh TRACES bcm4331-rev2/r6400v1 &&
+    test/linked.sh TRACE_TOOLS src &&
+    python3 test/integration/confirm_dut_leaks.py
+}
 
 # #191: the Python tests of the BCM43602 tools. Not a step of tests.yml.
 py_phy_ac() {
@@ -120,8 +125,10 @@ for part in phy_ht phy_n phy_lcn; do
 done
 if [ -n "${K:-}" ]; then
   step integration make $J -C test/integration b43-trace
+  step leaks leaks
 else
   results+=("SKIP integration: K is not set (a prepared Linux tree)")
+  results+=("SKIP leaks: K is not set (a prepared Linux tree)")
 fi
 
 echo "=== results"

@@ -608,7 +608,16 @@ int request_firmware_nowait(void *mod, int uevent, const char *name,
 	return 0;
 }
 
-void release_firmware(const void *fw) { }
+/* The minimal blobs are static; a file's came from shim_fw_load(). */
+void release_firmware(const void *fw)
+{
+	const struct shim_firmware *f = fw;
+
+	if (!f || (f >= shim_fw && f < shim_fw + SHIM_FW_SLOTS))
+		return;
+	free((void *)f->data);
+	free((void *)f);
+}
 
 /* --- interrupts, skb, rng, rfkill: none of this emits ops ------------- */
 
@@ -665,7 +674,6 @@ void free_irq(unsigned int irq, void *dev)
 	irq_hard = NULL;
 	irq_thread = NULL;
 }
-void dev_kfree_skb_any_reason(void *skb, int reason) { }
 /* The only skb b43 clones is the beacon, which subsystem_stub.c holds. */
 void *skb_clone(void *skb, unsigned int gfp) { return skb; }
 void *skb_dequeue(void *list) { return NULL; }
@@ -716,6 +724,8 @@ char __this_module[512];
 char param_ops_int[64];
 char param_ops_string[64];
 char param_ops_uint[64];
+char param_ops_ushort[64];
+char param_array_ops[64];
 char param_ops_bool[64];
 
 /* --- strings and digests ---------------------------------------------- */

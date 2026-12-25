@@ -113,7 +113,7 @@ KLIB := lib/math/cordic.c
 
 # Ours: the fake bus that emits the ops. The hook is the bcmn_host_ops
 # vtable, not the bcmn_* symbols the link asks for.
-LOCAL := bcma_stub.c subsystem_stub.c dma_stub.c main.c
+LOCAL := bcma_stub.c subsystem_stub.c dma_stub.c main.c tx_frames.c
 
 # trace_out.c is USER code: it needs stdio and getenv, and it is not driver
 # code. It is compiled with the normal flags, not with -nostdinc.

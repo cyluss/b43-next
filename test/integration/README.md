@@ -121,6 +121,17 @@ None of the three holds the attach, which ran before the capture. `ch36` is
 the first `up` after the module load; `ch100` and `ch149-wep` are later ups
 and read no `UCODEREV`, so their probe takes its reads from `ch36`.
 
+### Lost memory
+
+```sh
+python3 confirm_dut_leaks.py
+```
+
+builds the harness with `DEBUG=1 ASAN=1` and runs load, three queued frames
+and unload on the R6400 v1's capture below. It fails when b43 does not give
+back all its memory, or uses memory it gave back. `B43_TX_FRAMES=N` queues the
+frames (`tx_frames.c`). A run with frames is not for a score.
+
 ### The HT-PHY: the R6400 v1
 
 ```sh
