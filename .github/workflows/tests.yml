@@ -69,3 +69,8 @@ jobs:
           make -j4 -C test/phy_lcn lcn-trace
           test/phy_lcn/gates.sh --min-block 8 --gap-tol 2
       - run: make -j4 -C test/integration b43-trace
+      - name: leaks
+        run: |
+          test/linked.sh TRACES bcm4331-rev2/r6400v1
+          test/linked.sh TRACE_TOOLS src
+          python3 test/integration/confirm_dut_leaks.py

@@ -267,7 +267,11 @@ int ieee80211_register_hw(struct ieee80211_hw *hw)
 void ieee80211_unregister_hw(struct ieee80211_hw *hw) { }
 void ieee80211_wake_queues(struct ieee80211_hw *hw) { }
 void ieee80211_stop_queue(struct ieee80211_hw *hw, int queue) { }
-void ieee80211_free_txskb(struct ieee80211_hw *hw, struct sk_buff *skb) { }
+int ieee80211_queue_stopped(struct ieee80211_hw *hw, int queue) { return 0; }
+void ieee80211_free_txskb(struct ieee80211_hw *hw, struct sk_buff *skb)
+{
+	consume_skb(skb);
+}
 void ieee80211_purge_tx_queue(struct ieee80211_hw *hw,
 			      struct sk_buff_head *skbs) { }
 void ieee80211_rx_list(struct ieee80211_hw *hw, struct ieee80211_sta *sta,
@@ -442,6 +446,13 @@ void b43_test_run_until(unsigned long until)
  */
 static struct sk_buff shim_beacon_skb;
 static u8 shim_beacon[256];
+
+/* The beacon is static, and b43's clone of it is the same skb. */
+void dev_kfree_skb_any_reason(struct sk_buff *skb, enum skb_drop_reason reason)
+{
+	if (skb != &shim_beacon_skb)
+		consume_skb(skb);
+}
 
 struct sk_buff *ieee80211_beacon_get_tim(struct ieee80211_hw *hw,
 					 struct ieee80211_vif *vif,
