@@ -131,9 +131,16 @@ build/tx_cookie.inc: $(B43)/dma.c $(B43)/dma.h | build
 build/tx_cookie_test: tx_cookie_test.c build/tx_cookie.inc
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test
+build/tx_report.inc: $(B43)/xmit.c | build
+	sed -n '/^static void b43_fill_txstatus_rates_ac(/,/^}/p' $< > $@
+
+build/tx_report_test: tx_report_test.c build/tx_report.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/tx_report_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
+	./build/tx_report_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 

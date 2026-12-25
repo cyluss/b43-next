@@ -2725,11 +2725,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 					meta->skb = B43_DMA_PTR_POISON;
 					goto slot_done;
 				}
-				if (!mpdu.acked) {
-					mpdu.mpdus_lost = ++status->mpdus_lost;
-					if (bar)
-						b43_ampdu_bar_lost(bar, seq);
-				}
+				if (!mpdu.acked && bar)
+					b43_ampdu_bar_lost(bar, seq);
 				txstat = &mpdu;
 			} else {
 				txstat = status;
@@ -2798,7 +2795,6 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 	struct b43_dma_ampdu_sta a = {};
 	struct b43_dmaring *ring;
 
-	mpdu.mpdus_lost = 0;
 	__skb_queue_head_init(&a.resend);
 	rcu_read_lock();
 	for (mpdu.mpdu_index = 0; ; mpdu.mpdu_index++) {

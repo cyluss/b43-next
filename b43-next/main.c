@@ -2068,8 +2068,10 @@ void b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
  * rxtx-1s-ht-ampdu.zip). Bits 15:8 and 31:24 of words 2 and 3 count
  * acknowledged MPDUs at each rate, but not always all of them: in 1 to 16 %
  * of the A-MPDUs, depending on the link, they fall short of what the bitmap
- * has acknowledged, at times to a few of its MPDUs. The acknowledged MPDUs
- * are counted from the bitmap instead (b43_txstatus_mpdu_acked()).
+ * has acknowledged, at times to a few of its MPDUs. Whether an MPDU was
+ * acknowledged comes from the bitmap (b43_txstatus_mpdu_acked()). The attempts
+ * fall short with them, so rate control takes both from these counts
+ * (b43_fill_txstatus_rates_ac()).
  */
 static bool b43_txstatus_read_ac(struct b43_wldev *dev,
 				 struct b43_txstatus *stat)
@@ -2099,6 +2101,7 @@ static bool b43_txstatus_read_ac(struct b43_wldev *dev,
 	stat->supp_reason = FIELD_GET(B43_TXST_AC_SUPP, w[0]);
 	stat->frame_count = w[2] & 0xff;
 	stat->rate_tries[0] = w[2] & 0xff;
+	stat->rate0_acked = (w[2] >> 8) & 0xff;
 	stat->rate_tries[1] = (w[2] >> 16) & 0xff;
 	stat->rate_tries[2] = w[3] & 0xff;
 	stat->rate_tries[3] = (w[3] >> 16) & 0xff;
