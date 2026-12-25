@@ -609,8 +609,10 @@ static struct ieee80211_supported_band b43_band_2ghz_no_ch14 = {
 };
 
 static void b43_wireless_core_exit(struct b43_wldev *dev);
-static int b43_wireless_core_init(struct b43_wldev *dev);
-static struct b43_wldev * b43_wireless_core_stop(struct b43_wldev *dev);
+static int b43_wireless_core_init(struct b43_wldev *dev)
+	__must_hold(&dev->wl->mutex);
+static struct b43_wldev * b43_wireless_core_stop(struct b43_wldev *dev)
+	__must_hold(&dev->wl->mutex);
 static int b43_wireless_core_start(struct b43_wldev *dev);
 static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 				    struct ieee80211_vif *vif,
