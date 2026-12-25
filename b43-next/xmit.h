@@ -322,9 +322,9 @@ struct b43_txstatus {
 	u8 for_ampdu;		/* Status is for an AMPDU (afterburner) */
 	u8 acked;		/* Wireless ACK received */
 	u8 rate_tries[B43_TXH_AC_RATES]; /* AC: attempts at each rate block */
+	u8 rate0_acked;		/* AC: of those at block 0, acknowledged */
 	u8 mpdus;		/* AC: MPDUs the status covers */
 	u8 mpdu_index;		/* AC: the MPDU being reported, from 0 */
-	u8 mpdus_lost;		/* AC: of them not acknowledged so far */
 	u16 ba_ssn;		/* A-MPDU: sequence number of the first MPDU */
 	u64 ba_bitmap;		/* A-MPDU: block ack bitmap from ba_ssn */
 	u32 raw[8];		/* AC: the two packages, as read */
