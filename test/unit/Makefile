@@ -152,10 +152,22 @@ build/beacon_tpl_test: beacon_tpl_test.c build/beacon_tpl_types.inc build/beacon
 	awk '/^#define[[:space:]]+B43_(MMIO_MACCTL|MMIO_RAM_CONTROL|MMIO_RAM_DATA|MACCTL_BE)[[:space:]]/' $(B43)/b43.h > build/beacon_tpl_regs.h
 	$(CC) -Wall -Werror -Ibuild -include build/beacon_tpl_regs.h $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test
+# b43_beacon_irq() with the functions it calls, down to the template writer.
+build/beacon_irq.inc: $(B43)/beacon.c | build
+	sed -n -e '/^static bool b43_beacon_mode(/,/^}/p' \
+		-e '/^static void b43_upload_beacon0(/,/^}/p' \
+		-e '/^static void b43_upload_beacon1(/,/^}/p' \
+		-e '/^void b43_beacon_irq(/,/^}/p' $< > $@
+
+build/beacon_irq_test: beacon_irq_test.c build/beacon_irq.inc $(B43)/b43.h
+	awk '/^#define B43_(MMIO_MACCMD|MMIO_GEN_IRQ_REASON|MACCMD_BEACON[01]_VALID|IRQ_BEACON|SHM_SH_BTL[01])[[:space:]]/' $(B43)/b43.h > build/beacon_regs.h
+	$(CC) -Wall -Werror -Ibuild -include build/beacon_regs.h $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test build/beacon_irq_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
 	./build/beacon_tpl_test
+	./build/beacon_irq_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null
