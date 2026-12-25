@@ -1599,6 +1599,7 @@ static void key_write(struct b43_wldev *dev,
 }
 
 static void keymac_write(struct b43_wldev *dev, u8 index, const u8 *addr)
+	__must_hold(&dev->wl->mutex)
 {
 	u8 pairwise_keys_start = B43_NR_GROUP_KEYS * 2;
 
@@ -1647,6 +1648,7 @@ static void keymac_write(struct b43_wldev *dev, u8 index, const u8 *addr)
  */
 static void rx_tkip_phase1_write(struct b43_wldev *dev, u8 index, u32 iv32,
 		u16 *phase1key)
+	__must_hold(&dev->wl->mutex)
 {
 	unsigned int i;
 	u32 offset;
@@ -1694,9 +1696,8 @@ static void b43_op_update_tkip_key(struct ieee80211_hw *hw,
 	if (B43_WARN_ON(!modparam_hwtkip))
 		return;
 
-	/* This is only called from the RX path through mac80211, where
-	 * our mutex is already locked. */
-	B43_WARN_ON(!mutex_is_locked(&wl->mutex));
+	/* Only from the RX path through mac80211: b43_rx_deliver() */
+	lockdep_assert_held(&wl->mutex);
 	dev = wl->current_dev;
 	B43_WARN_ON(!dev || b43_status(dev) < B43_STAT_INITIALIZED);
 
@@ -1712,6 +1713,7 @@ static void b43_op_update_tkip_key(struct ieee80211_hw *hw,
 static void do_key_write(struct b43_wldev *dev,
 			 u8 index, u8 algorithm,
 			 const u8 *key, size_t key_len, const u8 *mac_addr)
+	__must_hold(&dev->wl->mutex)
 {
 	u8 buf[B43_SEC_KEYSIZE] = { 0, };
 	u8 pairwise_keys_start = B43_NR_GROUP_KEYS * 2;
@@ -1758,6 +1760,7 @@ static int b43_key_write(struct b43_wldev *dev,
 			 const u8 *key, size_t key_len,
 			 const u8 *mac_addr,
 			 struct ieee80211_key_conf *keyconf)
+	__must_hold(&dev->wl->mutex)
 {
 	int i;
 	int pairwise_keys_start;
@@ -1817,6 +1820,7 @@ static int b43_key_write(struct b43_wldev *dev,
 }
 
 static int b43_key_clear(struct b43_wldev *dev, int index)
+	__must_hold(&dev->wl->mutex)
 {
 	if (B43_WARN_ON((index < 0) || (index >= ARRAY_SIZE(dev->key))))
 		return -EINVAL;
@@ -1832,6 +1836,7 @@ static int b43_key_clear(struct b43_wldev *dev, int index)
 }
 
 static void b43_clear_keys(struct b43_wldev *dev)
+	__must_hold(&dev->wl->mutex)
 {
 	int i, count;
 
@@ -1858,6 +1863,7 @@ static struct b43_key *b43_keys_save(struct b43_wldev *dev)
 }
 
 static void b43_keys_restore(struct b43_wldev *dev, struct b43_key *saved)
+	__must_hold(&dev->wl->mutex)
 {
 	unsigned int i;
 
@@ -3075,7 +3081,7 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
  * interrupt thread is the only caller, so the RX calls stay serialized as
  * mac80211 requires.
  */
-static void b43_rx_deliver(struct b43_wl *wl)
+static void __no_context_analysis b43_rx_deliver(struct b43_wl *wl)
 {
 	struct sk_buff *skb;
 	LIST_HEAD(list);
@@ -3092,10 +3098,21 @@ static void b43_rx_deliver(struct b43_wl *wl)
 	 */
 	while ((skb = skb_dequeue(&wl->txstatus_queue)))
 		ieee80211_tx_status_skb(wl->hw, skb);
+	if (modparam_hwtkip) {
+		local_bh_enable();
+		mutex_lock(&wl->mutex);
+		local_bh_disable();
+	}
 	rcu_read_lock();
 	while ((skb = skb_dequeue(&wl->rx_queue)))
 		ieee80211_rx_list(wl->hw, NULL, skb, &list);
 	rcu_read_unlock();
+	/*
+	 * With hwtkip mac80211 calls b43_op_update_tkip_key() from this loop,
+	 * and that writes shared memory: the mutex is held for the loop only.
+	 */
+	if (modparam_hwtkip)
+		mutex_unlock(&wl->mutex);
 	netif_receive_skb_list(&list);
 	local_bh_enable();
 }
@@ -5003,6 +5020,7 @@ error:
 }
 
 static void b43_security_init(struct b43_wldev *dev)
+	__must_hold(&dev->wl->mutex)
 {
 	dev->ktp = b43_shm_read16(dev, B43_SHM_SHARED, B43_SHM_SH_KTP);
 	/* KTP is a word address, but we address SHM bytewise.
@@ -6983,6 +7001,7 @@ static void b43_op_configure_filter(struct ieee80211_hw *hw,
  * Returns the current dev. This might be different from the passed in dev,
  * because the core might be gone away while we unlocked the mutex. */
 static struct b43_wldev * b43_wireless_core_stop(struct b43_wldev *dev)
+	__must_hold(&dev->wl->mutex)
 {
 	struct b43_wl *wl;
 	struct b43_wldev *orig_dev;
@@ -7805,6 +7824,7 @@ static void b43_rx_lazy_init(struct b43_wldev *dev)
 
 /* Initialize a wireless core */
 static int b43_wireless_core_init(struct b43_wldev *dev)
+	__must_hold(&dev->wl->mutex)
 {
 	struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	struct b43_phy *phy = &dev->phy;

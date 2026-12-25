@@ -1482,7 +1482,7 @@ struct b43_wl {
 	bool radio_enabled;
 
 	/* The beacon we are currently using (AP or IBSS mode). */
-	struct sk_buff *current_beacon;
+	struct sk_buff *current_beacon __guarded_by(&beacon_lock);
 	bool beacon0_uploaded;
 	bool beacon1_uploaded;
 	bool beacon_templates_virgin; /* Never wrote the templates? */
