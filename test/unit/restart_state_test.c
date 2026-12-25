@@ -2,6 +2,7 @@
 /*
  * Run the controller restart of main.c with a model of the shared memory and
  * the address match table. The memory must be the same before and after it.
+ * Then run it while the device is down, and remove the device.
  */
 #include <assert.h>
 #include <stdbool.h>
@@ -65,10 +66,13 @@ struct b43_wl {
 	struct ieee80211_hw *hw;
 	struct ieee80211_vif *vif;
 	struct mutex mutex;
+	struct work_struct firmware_load;
+	bool hw_registered;
 };
-struct bus { int core_rev; };
+struct b43_bus_dev { int core_rev; };
+struct bcmn_device { struct b43_wldev *drvdata; };
 struct b43_wldev {
-	struct bus *dev;
+	struct b43_bus_dev *dev;
 	struct b43_wl *wl;
 	struct work_struct restart_work;
 	struct {
@@ -87,7 +91,8 @@ struct b43_wldev {
 
 static u16 shared[0x1000];
 static u32 rows[2 * B43_AMT_WIDE_ENTRIES];
-static unsigned int warnings;
+static unsigned int warnings, config_loads, hw_unregisters;
+static int init_err;
 static int modparam_hwtkip, modparam_txbf = 1;
 
 #define B43_WARN_ON(x)		({ bool w = !!(x); warnings += w; w; })
@@ -140,7 +145,7 @@ static u16 b43_shm_read16(struct b43_wldev *dev, u16 routing, u16 off)
 static void b43_mac_suspend(struct b43_wldev *dev) { }
 static void b43_mac_enable(struct b43_wldev *dev) { }
 static void b43_dma_ac_epoch_invalidate(struct b43_wldev *dev) { }
-static void b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed) { }
+static void b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed) { config_loads++; }
 static void b43_op_bss_info_changed(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 				    struct ieee80211_bss_conf *conf, uint64_t changed) { }
 
@@ -160,11 +165,22 @@ static int b43_wireless_core_start(struct b43_wldev *dev)
 
 static int b43_wireless_core_init(struct b43_wldev *dev);
 
+static struct b43_wldev *bcmn_get_drvdata(struct bcmn_device *core) { return core->drvdata; }
+static void cancel_work_sync(struct work_struct *work) { }
+static void ieee80211_unregister_hw(struct ieee80211_hw *hw) { hw_unregisters++; }
+static void ieee80211_free_hw(struct ieee80211_hw *hw) { }
+static void b43_leds_stop(struct b43_wldev *dev) { }
+static void b43_leds_unregister(struct b43_wl *wl) { }
+static void b43_rng_exit(struct b43_wl *wl) { }
+static void b43_one_core_detach(struct b43_bus_dev *dev) { }
+
 #include "restart_funcs.inc"
 
-/* The part of the core init that clears the state */
+/* The part of the core init that clears the state. A failed one leaves the device down. */
 static int b43_wireless_core_init(struct b43_wldev *dev)
 {
+	if (init_err)
+		return init_err;
 	memset(shared, 0, sizeof(shared));
 	memset(rows, 0, sizeof(rows));
 	/* The microcode writes this one */
@@ -193,6 +209,14 @@ static struct ieee80211_sta stations[2] = {
 	{ .deflink.vht_cap = { true, IEEE80211_VHT_CAP_SU_BEAMFORMEE_CAPABLE } },
 };
 
+/* How often a restart loads the configuration */
+static unsigned int restart_loads(struct b43_wldev *dev)
+{
+	config_loads = 0;
+	b43_chip_reset(&dev->restart_work);
+	return config_loads;
+}
+
 static u8 txbf_slot(int n)
 {
 	return ((struct b43_sta *)stations[n].drv_priv)->txbf_slot;
@@ -205,7 +229,7 @@ int main(void)
 	static u32 rows_before[ARRAY_SIZE(rows)];
 	static struct ieee80211_hw hw = { .conf.chandef.width = NL80211_CHAN_WIDTH_80 };
 	static struct ieee80211_vif vif = { .addr = { 2, 0, 0, 0, 0, 3 } };
-	static struct bus bus = { .core_rev = 42 };
+	static struct b43_bus_dev bus = { .core_rev = 42 };
 	static struct b43_wl wl = { .hw = &hw, .vif = &vif };
 	static struct b43_wldev dev = {
 		.dev = &bus, .wl = &wl, .ktp = 0x1000,
@@ -213,6 +237,8 @@ int main(void)
 			       .txbf = true, .keyidxblock = 0x100 },
 		.phy.type = B43_PHYTYPE_AC, .txchain = 3,
 	};
+	static struct bcmn_device core = { .drvdata = &dev };
+	unsigned int loads_after_failure, loads_after_stop;
 
 	wl.current_dev = &dev;
 	b43_wireless_core_init(&dev);
@@ -234,7 +260,7 @@ int main(void)
 	memcpy(shared_before, shared, sizeof(shared));
 	memcpy(rows_before, rows, sizeof(rows));
 
-	b43_chip_reset(&dev.restart_work);
+	assert(restart_loads(&dev) == 1);
 	assert(dev.status == B43_STAT_STARTED);
 	assert(rows[3] == (u32)B43_AMT_F_KEY << 16);
 	assert(keys[0].hw_key_idx == 1 && keys[2].hw_key_idx == 5);
@@ -243,5 +269,23 @@ int main(void)
 	assert(!memcmp(rows_before, rows, sizeof(rows)));
 	assert(!memcmp(shared_before, shared, sizeof(shared)));
 	assert(!warnings);
+
+	/* A restart that fails, and one that waited behind it */
+	init_err = -ENODEV;
+	b43_chip_reset(&dev.restart_work);
+	assert(!wl.current_dev && dev.status == B43_STAT_UNINIT);
+	loads_after_failure = restart_loads(&dev);
+	assert(loads_after_failure == 0);
+
+	/* The unload after the failed restart */
+	wl.hw_registered = true;
+	b43_bcma_remove(&core);
+	assert(hw_unregisters == 1);
+
+	/* A restart that runs after b43_op_stop() */
+	wl.current_dev = &dev;
+	dev.status = B43_STAT_UNINIT;
+	loads_after_stop = restart_loads(&dev);
+	assert(loads_after_stop == 0);
 	return 0;
 }
