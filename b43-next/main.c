@@ -489,9 +489,9 @@ static void b43_update_txpower(struct b43_wldev *dev, bool force)
 
 static int b43_ratelimit(struct b43_wl *wl)
 {
-	if (!wl || !wl->current_dev)
-		return 1;
-	if (b43_status(wl->current_dev) < B43_STAT_STARTED)
+	struct b43_wldev *dev = wl ? READ_ONCE(wl->current_dev) : NULL;
+
+	if (!dev || b43_status(dev) < B43_STAT_STARTED)
 		return 1;
 	/* We are up and running.
 	 * Ratelimit the messages to avoid DoS over the net. */
@@ -1080,7 +1080,8 @@ static void b43_txbf_set_row(struct b43_wldev *dev, u8 row, int slot)
  * txbf (router-data/rt-ac66u-b1/mmio-txbf-5g36-80.zip): the sounding period
  * 6250 at +0xE0 (byte 0x08ec there) and the control word at +0x6E0 (0x0eec)
  * written 0. Nothing when the board transmits on one chain. The slots of
- * before go: the keys they hung on go with the core.
+ * before go: the keys they hung on go with the core. A restart puts both
+ * back (b43_txbf_restore()).
  */
 static void b43_txbf_init(struct b43_wldev *dev)
 {
@@ -1161,6 +1162,25 @@ static void b43_txbf_unlink(struct b43_wldev *dev, struct ieee80211_sta *sta)
 	if (dev->txbf[slot - 1].row != B43_TXBF_NO_ROW)
 		b43_txbf_set_row(dev, dev->txbf[slot - 1].row, -1);
 	dev->txbf[slot - 1].bsta = NULL;
+}
+
+/* Link the stations again after a restart. Their keys are in the old slots. */
+static void b43_txbf_restore(struct b43_wldev *dev,
+			     const struct b43_txbf_link *saved)
+{
+	unsigned int i;
+
+	if (!dev->txbf_base)
+		return;
+	for (i = 0; i < B43_TXBF_SLOTS; i++) {
+		if (!saved[i].bsta)
+			continue;
+		dev->txbf[i] = saved[i];
+		b43_txbf_write_slot(dev, i);
+		if (saved[i].row != B43_TXBF_NO_ROW)
+			b43_txbf_set_row(dev, saved[i].row, i);
+		WRITE_ONCE(saved[i].bsta->txbf_slot, i + 1);
+	}
 }
 
 /* A new width: the slots carry it. */
@@ -1535,7 +1555,8 @@ static void b43_op_update_tkip_key(struct ieee80211_hw *hw,
 	 * our mutex is already locked. */
 	B43_WARN_ON(!mutex_is_locked(&wl->mutex));
 	dev = wl->current_dev;
-	B43_WARN_ON(!dev || b43_status(dev) < B43_STAT_INITIALIZED);
+	if (B43_WARN_ON(!dev || b43_status(dev) < B43_STAT_INITIALIZED))
+		return;
 
 	keymac_write(dev, index, NULL);	/* First zero out mac to avoid race */
 
@@ -1635,7 +1656,7 @@ static int b43_key_write(struct b43_wldev *dev,
 			return -ENOSPC;
 		}
 	} else
-		B43_WARN_ON(index > 3);
+		B43_WARN_ON(index > 3 && !mac_addr);
 
 	do_key_write(dev, index, algorithm, key, key_len, mac_addr);
 	if ((index <= 3) && !dev->fw.layout.new_kidx_api) {
@@ -1684,10 +1705,9 @@ static void b43_clear_keys(struct b43_wldev *dev)
  * A core init clears the key memory (b43_security_init()) without telling
  * mac80211, so a controller restart would lose the keys it believes
  * installed. The restart copies the slots before the core goes down and
- * writes them back once it is up, in slot order, so that each pairwise key
- * lands in the slot it had. The key_conf pointers are mac80211's and stay
- * valid: a DISABLE_KEY clears its slot under the same mutex, before the copy
- * or after the restore.
+ * writes each one back to its slot once it is up. The key_conf pointers are
+ * mac80211's and stay valid: a DISABLE_KEY clears its slot under the same
+ * mutex, before the copy or after the restore.
  */
 static struct b43_key *b43_keys_save(struct b43_wldev *dev)
 {
@@ -1702,14 +1722,18 @@ static void b43_keys_restore(struct b43_wldev *dev, struct b43_key *saved)
 		return;
 	for (i = 0; i < ARRAY_SIZE(dev->key); i++) {
 		struct ieee80211_key_conf *k = saved[i].keyconf;
-		bool pairwise;
 
 		if (!k)
 			continue;
-		pairwise = k->flags & IEEE80211_KEY_FLAG_PAIRWISE;
-		if (b43_key_write(dev, pairwise ? -1 : i, saved[i].algorithm,
+		/*
+		 * A slot after the group keys of the first AP has an address
+		 * match row. The group key of a further AP is there too, with
+		 * the zero address.
+		 */
+		if (b43_key_write(dev, i, saved[i].algorithm,
 				  k->key, k->keylen,
-				  pairwise ? saved[i].addr : NULL, k))
+				  i < B43_NR_GROUP_KEYS ? NULL : saved[i].addr,
+				  k))
 			b43warn(dev->wl, "Key %u not restored\n", i);
 	}
 	kfree(saved);
@@ -3058,7 +3082,7 @@ static void b43_request_firmware(struct work_struct *work)
 	if (err)
 		return;
 	wl->hw_registered = true;
-	b43_leds_register(wl->current_dev);
+	b43_leds_register(dev);
 
 	/* Register HW RNG driver */
 	b43_rng_init(wl);
@@ -4636,15 +4660,16 @@ static void b43_op_tx(struct ieee80211_hw *hw,
 		      struct sk_buff *skb)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
+	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
 	u16 skb_queue_mapping;
 
-	if (unlikely(skb->len < 2 + 2 + 6)) {
-		/* Too short, this can't be a valid frame. */
+	if (unlikely(!dev || skb->len < 2 + 2 + 6)) {
+		/* No device, or too short to be a valid frame. */
 		ieee80211_free_txskb(hw, skb);
 		return;
 	}
 	B43_WARN_ON(skb_shinfo(skb)->nr_frags);
-	if (unlikely(!b43_tx_rates_ok(wl->current_dev, IEEE80211_SKB_CB(skb)))) {
+	if (unlikely(!b43_tx_rates_ok(dev, IEEE80211_SKB_CB(skb)))) {
 		const struct ieee80211_tx_rate *r =
 			IEEE80211_SKB_CB(skb)->control.rates;
 
@@ -4674,7 +4699,7 @@ static void b43_op_tx(struct ieee80211_hw *hw,
 	if (!wl->tx_queue_stopped[skb_queue_mapping])
 		ieee80211_queue_work(wl->hw, &wl->tx_work);
 	else
-		b43_stop_queue(wl->current_dev, skb_queue_mapping);
+		b43_stop_queue(dev, skb_queue_mapping);
 }
 
 /*
@@ -5897,19 +5922,26 @@ static void b43_ac_cac_match_gate(struct b43_wldev *dev, bool open)
 static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
-	struct b43_phy *phy = &dev->phy;
+	struct b43_wldev *dev;
+	struct b43_phy *phy;
 	struct ieee80211_conf *conf = &hw->conf;
-	bool ac = phy->type == B43_PHYTYPE_AC;
-	bool recycles = b43_phy_recycles(dev);
-	bool tracks = recycles || b43_phy_init_tunes(dev);
-	bool cac_was = dev->cac_pending;
+	bool ac, recycles, tracks, cac_was;
 	bool retune = true;
 	bool switched = false;
 	int antenna;
 	int err = 0;
 
 	guard(mutex)(&wl->mutex);
+	/* A failed restart leaves no current device. */
+	dev = wl->current_dev;
+	if (!dev)
+		return -ENODEV;
+	phy = &dev->phy;
+	ac = phy->type == B43_PHYTYPE_AC;
+	recycles = b43_phy_recycles(dev);
+	tracks = recycles || b43_phy_init_tunes(dev);
+	cac_was = dev->cac_pending;
+
 	b43_mac_suspend(dev);
 
 	/* With a listen interval the BCM43227's microcode listened to every
@@ -5919,6 +5951,9 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		b43_set_beacon_listen_interval(dev, conf->listen_interval);
 
 	if (changed & IEEE80211_CONF_CHANGE_CHANNEL) {
+		/* The core init opens what a pending check has closed. */
+		bool reinit = !dev->tuned_chandef.chan;
+
 		phy->chandef = &conf->chandef;
 		phy->channel = conf->chandef.chan->hw_value;
 
@@ -6002,7 +6037,8 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 				b43_txbf_update_slots(dev);
 		}
 
-		if (ac && dev->cac_pending != cac_was)
+		if (ac && (dev->cac_pending != cac_was ||
+			   (dev->cac_pending && reinit)))
 			b43_ac_cac_match_gate(dev, !dev->cac_pending);
 	}
 
@@ -7555,6 +7591,10 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 
 	mutex_lock(&wl->mutex);
 	dev = wl->current_dev;
+	if (!dev) {
+		err = -ENODEV;
+		goto out_mutex_unlock;
+	}
 	if (wl->operating) {
 		unsigned int i;
 
@@ -7626,7 +7666,7 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 				    struct ieee80211_vif *vif)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 	struct ieee80211_vif *next = NULL;
 	unsigned int i;
 	int slot;
@@ -7634,12 +7674,13 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	b43dbg(wl, "Removing Interface type %d\n", vif->type);
 
 	mutex_lock(&wl->mutex);
+	dev = wl->current_dev;
 
 	slot = b43_mbss_slot(wl, vif);
 	if (slot >= 0) {
 		wl->mbss_vif[slot] = NULL;
 		ieee80211_purge_tx_queue(hw, &wl->mbss_bc[slot]);
-		if (b43_status(dev) >= B43_STAT_INITIALIZED)
+		if (dev && b43_status(dev) >= B43_STAT_INITIALIZED)
 			b43_mbss_match(dev, slot, NULL);
 		mutex_unlock(&wl->mutex);
 		return;
@@ -7657,11 +7698,12 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	if (next) {
 		wl->mbss_vif[i] = NULL;
 		ieee80211_purge_tx_queue(hw, &wl->mbss_bc[i]);
-		if (b43_amt_wide(dev))
+		if (dev && b43_amt_wide(dev))
 			b43_amt_write(dev, B43_AMT_MBSS(i), NULL, 0);
 		wl->vif = next;
 		ether_addr_copy(wl->mac_addr, next->addr);
-		b43_upload_card_macaddress(dev);
+		if (dev)
+			b43_upload_card_macaddress(dev);
 		mutex_unlock(&wl->mutex);
 		b43_op_bss_info_changed(hw, next, &next->bss_conf, ~0);
 		return;
@@ -7671,9 +7713,11 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 
 	wl->operating = false;
 
-	b43_adjust_opmode(dev);
+	if (dev)
+		b43_adjust_opmode(dev);
 	eth_zero_addr(wl->mac_addr);
-	b43_upload_card_macaddress(dev);
+	if (dev)
+		b43_upload_card_macaddress(dev);
 
 	mutex_unlock(&wl->mutex);
 }
@@ -7681,7 +7725,7 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 static int b43_op_start(struct ieee80211_hw *hw)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 	int did_init = 0;
 	int err = 0;
 
@@ -7697,6 +7741,11 @@ static int b43_op_start(struct ieee80211_hw *hw)
 	wl->radio_enabled = true;
 
 	mutex_lock(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev) {
+		err = -ENODEV;
+		goto out_mutex_unlock;
+	}
 
 	if (b43_status(dev) < B43_STAT_INITIALIZED) {
 		err = b43_wireless_core_init(dev);
@@ -7736,11 +7785,19 @@ static void b43_op_stop(struct ieee80211_hw *hw, bool suspend)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	struct b43_wldev *dev = wl->current_dev;
+	struct work_struct *restart_work;
 
 	b43_beacon_stop(wl);
 
 	if (!dev)
 		goto out;
+
+	/*
+	 * The stop unlocks the mutex in between. A restart that runs there
+	 * would bring the core up again after the stop.
+	 */
+	restart_work = &dev->restart_work;
+	disable_work_sync(restart_work);
 
 	mutex_lock(&wl->mutex);
 	if (b43_status(dev) >= B43_STAT_STARTED) {
@@ -7753,6 +7810,7 @@ static void b43_op_stop(struct ieee80211_hw *hw, bool suspend)
 
 out_unlock:
 	mutex_unlock(&wl->mutex);
+	enable_work(restart_work);
 out:
 	cancel_work_sync(&(wl->txpower_adjust_work));
 	cancel_delayed_work_sync(&wl->ps_work);
@@ -7914,10 +7972,10 @@ static int b43_op_get_survey(struct ieee80211_hw *hw, int idx,
 			     struct survey_info *survey)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
 	struct ieee80211_conf *conf = &hw->conf;
 
-	if (idx != 0)
+	if (!dev || idx != 0)
 		return -ENOENT;
 
 	survey->channel = conf->chandef.chan;
@@ -7980,12 +8038,15 @@ static int b43_op_set_antenna(struct ieee80211_hw *hw, int radio_idx,
 			      u32 tx_ant, u32 rx_ant)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 
 	if (!tx_ant || !rx_ant)
 		return -EINVAL;
 
 	guard(mutex)(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev)
+		return -ENODEV;
 	dev->txchain = tx_ant;
 	dev->rxchain = rx_ant;
 	if (b43_ht_enabled(dev))
@@ -7998,9 +8059,12 @@ static int b43_op_get_antenna(struct ieee80211_hw *hw, int radio_idx,
 			      u32 *tx_ant, u32 *rx_ant)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 
 	guard(mutex)(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev)
+		return -ENODEV;
 	*tx_ant = dev->txchain;
 	*rx_ant = dev->rxchain;
 
@@ -8051,11 +8115,18 @@ static void b43_chip_reset(struct work_struct *work)
 	struct b43_wldev *dev =
 	    container_of(work, struct b43_wldev, restart_work);
 	struct b43_wl *wl = dev->wl;
+	struct b43_txbf_link txbf[B43_TXBF_SLOTS];
 	struct b43_key *keys = NULL;
 	int err = 0;
 	int prev_status;
 
 	mutex_lock(&wl->mutex);
+
+	/* A restart can wait behind one that failed. */
+	if (!wl->current_dev || b43_status(dev) < B43_STAT_INITIALIZED) {
+		mutex_unlock(&wl->mutex);
+		return;
+	}
 
 	prev_status = b43_status(dev);
 	/* Bring the device down... */
@@ -8068,6 +8139,7 @@ static void b43_chip_reset(struct work_struct *work)
 	}
 	if (prev_status >= B43_STAT_INITIALIZED) {
 		keys = b43_keys_save(dev);
+		memcpy(txbf, dev->txbf, sizeof(txbf));
 		b43_wireless_core_exit(dev);
 	}
 
@@ -8078,6 +8150,7 @@ static void b43_chip_reset(struct work_struct *work)
 			goto out;
 		b43_keys_restore(dev, keys);
 		keys = NULL;
+		b43_txbf_restore(dev, txbf);
 	}
 	if (prev_status >= B43_STAT_STARTED) {
 		err = b43_wireless_core_start(dev);
@@ -9024,7 +9097,9 @@ static void b43_bcma_remove(struct bcmn_device *core)
 	cancel_work_sync(&wl->firmware_load);
 
 	B43_WARN_ON(!wl);
-	if (wl->current_dev == wldev && wl->hw_registered) {
+	/* A failed restart leaves no current device, but the hw registered. */
+	if ((!wl->current_dev || wl->current_dev == wldev) &&
+	    wl->hw_registered) {
 		b43_leds_stop(wldev);
 		ieee80211_unregister_hw(wl->hw);
 	}
@@ -9097,7 +9172,9 @@ static void b43_ssb_remove(struct ssbn_device *sdev)
 	cancel_work_sync(&wl->firmware_load);
 
 	B43_WARN_ON(!wl);
-	if (wl->current_dev == wldev && wl->hw_registered) {
+	/* A failed restart leaves no current device, but the hw registered. */
+	if ((!wl->current_dev || wl->current_dev == wldev) &&
+	    wl->hw_registered) {
 		b43_leds_stop(wldev);
 		ieee80211_unregister_hw(wl->hw);
 	}
