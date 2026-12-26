@@ -1635,8 +1635,7 @@ static void b43_radio_2069_rccal(struct b43_wldev *dev)
 
 	u16 chipnum = dev->dev->chip_id;
 
-	/* BCM43602 (#1540): RC-cal runs on 0xaa52 too (rule 0001-chip-id/03) */
-	if (chipnum != 0x4352 && chipnum != 0x4360 && chipnum != 0xaa52) {
+	if (chipnum != 0x4352 && chipnum != 0x4360) {
 		b43warn(dev->wl, "radio 2069: rccal skipped, chipnum 0x%04x not supported\n",
 		       chipnum);
 		return;

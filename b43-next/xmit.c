@@ -1475,7 +1475,7 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 	/* Only the first A-MPDU member's protection precedes the PPDU. */
 	if (protect)
 		b43_tx_ht_protect(dev, info);
-	b43_txhdr_ctl_get(dev, info, &c);
+	b43_txhdr_ctl_get(dev, wlhdr, info, &c);
 
 	memset(txhdr, 0, sizeof(*txhdr));
 
