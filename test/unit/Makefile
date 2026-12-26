@@ -163,10 +163,49 @@ build/core_enable.inc: ../../bcma-next/core.c $(B43)/bus.c | build
 build/core_enable_test: core_enable_test.c build/core_enable.inc ../../include/bcma-next/bcmn_regs.h
 	$(CC) -Wall -Werror -Ibuild -include ../../include/bcma-next/bcmn_regs.h $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/core_enable_test
+build/txstatus.inc: $(B43)/main.c | build
+	sed -n '/^#define B43_TXST_AC_INTERMEDIATE/,/^static void drain_txstatus_queue(/{ /^static void drain_txstatus_queue(/!p; }' $< > $@
+
+build/txstatus_struct.inc: $(B43)/xmit.h $(B43)/b43.h | build
+	awk '/^#define B43_MMIO_XMITSTAT_[0-3][[:space:]]/' $(B43)/b43.h > $@
+	sed -n '/^struct b43_txstatus {/,/^};/p' $(B43)/xmit.h >> $@
+
+build/txstatus_test: txstatus_test.c build/txstatus.inc build/txstatus_struct.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+# The functions of dma.c that dma_ring_test runs.
+DMA_FUNCS := op64_idx2desc op64_slot_index op64_get_current_rxslot \
+             op64_set_current_rxslot next_slot prev_slot b43_dma_rx_give \
+             unmap_descbuffer_attrs unmap_descbuffer b43_txhdr_is_coherent \
+             unmap_tx_descbuffer free_descriptor_buffer free_all_descbuffers \
+             first_used_slot dma_tx_unwind b43_dma_ampdu_complete b43_dma_rx
+
+build/dma_ring.inc: $(B43)/dma.c | build
+	awk -v names=" $(DMA_FUNCS) " ' \
+		/^#define TX_SLOTS_MIN[[:space:]]/ { print } \
+		/^ *[a-z].*\(/ { name = $$0; sub(/\(.*/, "", name); \
+			sub(/.*[ *]/, "", name); \
+			if (index(names, " " name " ")) on = 1 } \
+		on { print } \
+		/^\}/ { on = 0 }' $< > $@
+
+build/dma_ring_h.inc: $(B43)/dma.h $(B43)/xmit.h $(B43)/b43.h | build
+	awk '/^#define B43_PHYTYPE_HT[[:space:]]/' $(B43)/b43.h > $@
+	sed -n -e '/^#define B43_TXH_AC_RATES[[:space:]]/p' \
+		-e '/^struct b43_txstatus {/,/^};/p' \
+		-e '/^\/\* txstatus supp_reason values/,/^};/p' $(B43)/xmit.h >> $@
+	sed '/^#include/d' $(B43)/dma.h >> $@
+
+# b43_dma_ampdu_complete() sets a variable that it does not read.
+build/dma_ring_test: dma_ring_test.c build/dma_ring.inc build/dma_ring_h.inc
+	$(CC) -Wall -Werror -Wno-unused-but-set-variable -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/core_enable_test build/txstatus_test build/dma_ring_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
 	./build/core_enable_test
+	./build/txstatus_test
+	./build/dma_ring_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null

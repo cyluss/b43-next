@@ -1055,8 +1055,11 @@ static void free_all_descbuffers(struct b43_dmaring *ring)
 		/* get meta - ignore returned value */
 		ring->ops->idx2desc(ring, i, &meta);
 
-		if (ring->tx)
+		if (ring->tx) {
 			unmap_tx_descbuffer(ring, meta);
+			kfree(meta->bounce);
+			meta->bounce = NULL;
+		}
 		if (ring->rx_coh)
 			continue;
 		if (!meta->skb || b43_dma_ptr_is_poisoned(meta->skb)) {
@@ -2287,7 +2290,7 @@ static void dma_tx_unwind(struct b43_dmaring *ring, int old_used_slots)
 
 	while (ring->used_slots > old_used_slots) {
 		ops->idx2desc(ring, ring->current_slot, &meta);
-		unmap_descbuffer(ring, meta->dmaaddr, meta->len, 1);
+		unmap_tx_descbuffer(ring, meta);
 		kfree(meta->bounce);
 		meta->bounce = NULL;
 		memset(meta, 0, sizeof(*meta));
@@ -2479,8 +2482,7 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 		meta->bounce = NULL;
 		meta->skb = B43_DMA_PTR_POISON;
 		ops->idx2desc(ring, slot, &meta);
-		unmap_descbuffer(ring, meta->dmaaddr, meta->len, 1);
-		meta->len = 0;
+		unmap_tx_descbuffer(ring, meta);
 		ring->used_slots -= 2;
 		slot = next_slot(ring, next_slot(ring, slot));
 		n++;
@@ -3133,7 +3135,9 @@ void b43_dma_rx(struct b43_dmaring *ring)
 
 	B43_WARN_ON(ring->tx);
 	current_slot = ops->get_current_rxslot(ring);
-	B43_WARN_ON(!(current_slot >= 0 && current_slot < ring->nr_slots));
+	/* A device that is gone gives a slot outside the ring. */
+	if (B43_WARN_ON(!(current_slot >= 0 && current_slot < ring->nr_slots)))
+		return;
 
 	slot = ring->current_slot;
 	for (; slot != current_slot; slot = next_slot(ring, slot)) {
