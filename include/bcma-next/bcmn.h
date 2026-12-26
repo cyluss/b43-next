@@ -71,9 +71,6 @@ struct bcmn_host_ops {
 	/* Agent ops */
 	u32 (*aread32)(struct bcmn_device *core, u16 offset);
 	void (*awrite32)(struct bcmn_device *core, u16 offset, u32 value);
-	/* Agent ops on the second master wrapper, for hosts that reach it */
-	u32 (*aread32_wrap2)(struct bcmn_device *core, u16 offset);
-	void (*awrite32_wrap2)(struct bcmn_device *core, u16 offset, u32 value);
 };
 
 /* Core manufacturers */
@@ -91,7 +88,6 @@ struct bcmn_host_ops {
 #define BCMN_CL_PRIMECELL		0xF
 
 /* Core-ID values. */
-#define BCMN_CORE_UBUS_BRIDGE		0x090	/* BCA WLAN to UBUS */
 #define BCMN_CORE_OOB_ROUTER		0x367	/* Out of band */
 #define BCMN_CORE_PL368			0x368	/* ARM NIC-301 device management */
 #define BCMN_CORE_4706_CHIPCOMMON	0x500
@@ -174,7 +170,6 @@ struct bcmn_host_ops {
 #define BCMN_CORE_USB30_DEV		0x83D
 #define BCMN_CORE_ARM_CR4		0x83E
 #define BCMN_CORE_GCI			0x840
-#define BCMN_CORE_M2MDMA		0x844	/* Memory to memory DMA */
 #define BCMN_CORE_CMEM			0x846	/* CNDS DDR2/3 memory controller */
 #define BCMN_CORE_ARM_CA7		0x847
 #define BCMN_CORE_SYS_MEM		0x849
@@ -203,7 +198,6 @@ struct bcmn_host_ops {
 #define BCMN_CHIP_ID_BCM6362	0x6362
 #define BCMN_CHIP_ID_BCM4360	0x4360
 #define BCMN_CHIP_ID_BCM4352	0x4352
-#define BCMN_CHIP_ID_BCM43602	0xaa52
 
 /* Chip IDs of SoCs */
 #define BCMN_CHIP_ID_BCM4706	0x5300
@@ -231,8 +225,6 @@ struct bcmn_host_ops {
 #define BCMN_CHIP_ID_BCM53573	53573
 #define  BCMN_PKG_ID_BCM53573	0
 #define  BCMN_PKG_ID_BCM47189	1
-/* The WLAN of the BCM63178 and of the BCM47622 (BCM6755) */
-#define BCMN_CHIP_ID_BCM63178	63178
 
 /* Board types (on PCI usually equals to the subsystem dev id) */
 /* BCM4313 */
@@ -304,11 +296,9 @@ struct bcmn_device {
 	u32 addr;
 	u32 addr_s[8];
 	u32 wrap;
-	u32 wrap2;		/* Second master wrapper, 0 without */
 
 	void __iomem *io_addr;
 	void __iomem *io_wrap;
-	void __iomem *io_wrap2;
 
 	void *drvdata;
 	struct list_head list;
@@ -391,16 +381,6 @@ struct bcmn_bus {
 	bool big_endian;
 	/* Cores have no DMP wrappers, the host ops handle agent accesses */
 	bool wrapperless;
-
-	/*
-	 * SoC hosts that see the backplane through a window of the CPU's
-	 * address space: the backplane address at the start of the window,
-	 * and the window's CPU address and size. 0 size: no window, the EROM
-	 * addresses are CPU addresses.
-	 */
-	u32 window_bp;
-	u32 window_phys;
-	u32 window_size;
 };
 
 static inline u32 bcmn_read8(struct bcmn_device *core, u16 offset)
@@ -512,7 +492,6 @@ static inline int bcmn_host_pci_irq_ctl(struct bcmn_bus *bus,
 extern bool bcmn_core_is_enabled(struct bcmn_device *core);
 extern void bcmn_core_disable(struct bcmn_device *core, u32 flags);
 extern int bcmn_core_enable(struct bcmn_device *core, u32 flags);
-int bcmn_core_reset(struct bcmn_device *core, u32 bits, u32 resetbits);
 extern void bcmn_core_set_clockmode(struct bcmn_device *core,
 				    enum bcmn_clkmode clkmode);
 extern void bcmn_core_pll_ctl(struct bcmn_device *core, u32 req, u32 status,

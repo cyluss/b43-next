@@ -20,6 +20,7 @@
 #include "phy_common.h"
 #include "fw_layout.h"
 #include "ampdu.h"
+#include "rx_rate49.h"
 
 
 #ifdef CONFIG_B43_NEXT_DEBUG
@@ -120,7 +121,6 @@
 #define B43_MMIO_RCMTA_COUNT		0x43C
 #define B43_MMIO_PSM_PHY_HDR		0x492
 #define B43_MMIO_PSM_PC_REG1		0x4D0	/* brcmsmac's psm_pc_reg_1 */
-#define B43_MMIO_PSM_PC_REG3		0x4D4	/* brcmsmac's psm_pc_reg_3 */
 #define B43_MMIO_PSM_CORECTLSTS		0x4F0	/* brcmsmac's psm_corectlsts */
 #define B43_MMIO_RADIO_HWENABLED_LO	0x49A
 #define B43_MMIO_GPIO_CONTROL		0x49C
@@ -383,8 +383,6 @@ enum {
 #define B43_SHM_SH_OFDMBASIC		0x01E0	/* Pointer to OFDM basic rate map */
 #define B43_SHM_SH_CCKDIRECT		0x0200	/* Pointer to CCK direct map */
 #define B43_SHM_SH_CCKBASIC		0x0220	/* Pointer to CCK basic rate map */
-/* Byte offsets in the rate block a direct map points to */
-#define B43_RT_OFDM_PCTL1		18	/* PHY control word 1 (brcmsmac M_RT_OFDM_PCTL1_POS) */
 /* SHM_SHARED microcode soft registers */
 #define B43_SHM_SH_UCODEREV		0x0000	/* Microcode revision */
 #define B43_SHM_SH_UCODEPATCH		0x0002	/* Microcode patchlevel */
@@ -486,8 +484,7 @@ enum {
 #define B43_AMT_F_VALID			0x8000
 #define B43_AMT_F_BSSID			(B43_AMT_F_VALID | 0x0002)
 #define B43_AMT_F_SELF			(B43_AMT_F_VALID | 0x0008)
-#define B43_AMT_F_TA			0x0004
-#define B43_AMT_F_KEY			(B43_AMT_F_VALID | B43_AMT_F_TA)
+#define B43_AMT_F_KEY			(B43_AMT_F_VALID | 0x0004)
 /*
  * The further AP interfaces of a multi-BSS setup take the rows below the
  * BSSID, matched as the receiver address (A1) and as the BSSID (A3), above
@@ -867,10 +864,9 @@ struct b43_stats {
  * owed says an MPDU was lost for good: the BAR must release the recipient's
  * reorder buffer up to target (the highest such MPDU + 1), but never past
  * an MPDU still pending, or the recipient drops that one as old. hole is the
- * lowest sequence number the BAR has not released yet. pend[] has room for
- * all MPDUs of the largest A-MPDU (fw.layout.ampdu_mpdus).
+ * lowest sequence number the BAR has not released yet.
  */
-#define B43_AMPDU_RESEND_MAX	64
+#define B43_AMPDU_RESEND_MAX	32
 struct b43_ampdu_bar {
 	u16 pend[B43_AMPDU_RESEND_MAX];
 	u8 npend;
@@ -932,8 +928,7 @@ struct b43_key {
 	 * path, because b43 doesn't own it. */
 	struct ieee80211_key_conf *keyconf;
 	u8 algorithm;
-	/* The station of a pairwise key, for b43_keys_restore(). It is
-	 * zero for the group key of a further AP. */
+	/* The station of a pairwise key, for b43_keys_restore(). */
 	u8 addr[ETH_ALEN];
 };
 
@@ -966,6 +961,196 @@ struct b43_qos_params {
 };
 
 struct b43_wl;
+
+/*
+ * BCM43602 (#1540): where received frames stop on core rev 49. The DMA
+ * drops are dma.c's, the others b43_rx()'s; b43_rxdiag49_names[] in main.c
+ * names each one in the log.
+ */
+enum b43_rxdiag49_drop {
+	B43_RXD49_DMA_LEN0,		/* frame_len stayed 0 */
+	B43_RXD49_DMA_SHORT,		/* shorter than B43_DMA_RX_MIN_FRAME_LEN */
+	B43_RXD49_DMA_POISON,		/* the buffer kept its poison */
+	B43_RXD49_DMA_TOOLONG,		/* longer than B43_DMA_RX_MAX_FRAME_LEN */
+	B43_RXD49_DMA_NOMEM,		/* no skb or no new RX buffer */
+	B43_RXD49_AMSDU_HELD,		/* an A-MSDU piece, kept or dropped */
+	B43_RXD49_HT_STD_N,		/* frame type 3 on a pre-AC HT core */
+	B43_RXD49_DECERR,		/* decryption error */
+	B43_RXD49_AMSDU_PIECE,		/* A-MSDU bit still set */
+	B43_RXD49_SHORT,		/* shorter than the PLCP and padding */
+	B43_RXD49_KEYIDX,		/* key index past the key table */
+	B43_RXD49_SHORT3,		/* shorter than the 802.11 header + 3 */
+	B43_RXD49_NO_HT_PLCP,		/* HT frame without a valid HT-SIG */
+	B43_RXD49_BAD_RATE,		/* rate index -1 */
+	B43_RXD49_BAD_PHYTYPE,		/* no band for the PHY type */
+	B43_RXD49_AMSDU_LONG,		/* A-MSDU join past the longest MPDU */
+	B43_RXD49_RING_INDEX,		/* RX ring index past the ring */
+	B43_RXD49_NR,
+};
+
+/* #1542: an unencrypted EAPOL data frame (LLC/SNAP ethertype 0x888e). */
+static inline bool b43_skb_is_eapol49(const struct sk_buff *skb)
+{
+	const struct ieee80211_hdr *h = (const void *)skb->data;
+	unsigned int hl;
+
+	if (skb->len < 24 || !ieee80211_is_data(h->frame_control))
+		return false;
+	hl = ieee80211_hdrlen(h->frame_control);
+	if (skb->len < hl + 8)
+		return false;
+	return skb->data[hl + 6] == 0x88 && skb->data[hl + 7] == 0x8e;
+}
+
+struct b43_rxdiag49 {
+	unsigned long irqs;		/* runs of the IRQ thread */
+	unsigned long rx_irqs;		/* ... with RX_DONE or RDESC_UFLOW in DMA0 */
+	unsigned long uflow;		/* ... with RDESC_UFLOW in DMA0 */
+	unsigned long rx_irq_uflow_count; /* uflow since the last rx tick line */
+	u32 irq_reason_or;		/* GEN_IRQ_REASON bits seen */
+	u32 dma0_reason_or;		/* DMA0 reason bits seen */
+	unsigned long dma_rx_calls;	/* b43_dma_rx() runs */
+	unsigned long desc;		/* frames dma_rx() took off the ring */
+	unsigned long dma_wait;		/* frames whose later buffers were not back */
+	unsigned long rx_calls;		/* b43_rx() calls */
+	unsigned long drop[B43_RXD49_NR];
+	unsigned long fcs_flagged;	/* passed up with RX_FLAG_FAILED_FCS_CRC */
+	unsigned long plcp_flagged;	/* passed up with RX_FLAG_FAILED_PLCP_CRC */
+	unsigned long to_mac80211;	/* queued for ieee80211_rx_list() */
+	unsigned long legacy_rate_guess; /* legacy frames given the lowest rate (#1540) */
+	/* #35: HT/VHT frames with all-zero SIG, and those given a kept SIG */
+	unsigned long rx_ac_sig_zero, rx_ac_sig_reused;
+	/* #1542: data and EAPOL frames, RX given to mac80211 and TX status */
+	unsigned long rx_data, rx_eapol;
+	/* #1542: unicast frames to our address, and those with the retry bit */
+	unsigned long rx_mgmt_me, rx_mgmt_me_retry, rx_data_me, rx_data_me_retry;
+	unsigned long tx_mgmt_ack, tx_mgmt_nack;
+	unsigned long tx_data_ack, tx_data_nack;
+	unsigned long tx_eapol_ack, tx_eapol_nack;
+	/*
+	 * #16: TX A-MPDU. Headers with AMPDU, and MPDUs of a block ack session
+	 * sent without it; TX statuses of two MPDUs or more, their MPDUs and
+	 * the most in one; MPDUs of those the block ack bitmap acknowledged
+	 * or not; statuses without their second package; A-MPDUs whose next
+	 * frame on the ring had not the next frame ID; frames completed as
+	 * lost because a later frame's status came first.
+	 */
+	unsigned long tx_ampdu_hdr_count, tx_ampdu_hdr_miss_count;
+	unsigned long tx_ampdu_status_count, tx_ampdu_status_mpdu_count;
+	unsigned int tx_ampdu_status_mpdu_max_count;
+	unsigned long tx_ampdu_mpdu_acked_count, tx_ampdu_mpdu_nacked_count;
+	unsigned long tx_status_pkg2_missing_count;
+	unsigned long tx_ampdu_chain_mismatch_count;
+	unsigned long tx_status_skip_frame_count;
+	/*
+	 * #16: TX statuses of one MPDU or none for an AMPDU-marked frame, by
+	 * the ACK bit (bit 15 of word 0) and the valid bit of the second
+	 * package, and by their MPDU count, 0 or 1.
+	 */
+	unsigned long tx_ampdu_single_ack_pkg2_count;
+	unsigned long tx_ampdu_single_ack_nopkg2_count;
+	unsigned long tx_ampdu_single_noack_pkg2_count;
+	unsigned long tx_ampdu_single_noack_nopkg2_count;
+	unsigned long tx_ampdu_single_mpdus0_count;
+	unsigned long tx_ampdu_single_mpdus1_count;
+	/* #233: of them, the ones queued again and the ones lost with a BAR */
+	unsigned long tx_ampdu_single_resend_count;
+	unsigned long tx_ampdu_single_lost_count;
+	/* #233: statuses reported to rate control with their MPDU counts */
+	unsigned long tx_mpdu_report_count;
+	unsigned long tx_resend_report_count;	/* #283 */
+	/* #233: limit of the per-status log, lines in this second */
+	unsigned long tx_single_log_start_jiffies;
+	unsigned int tx_single_log_count;
+	/* #233: sums of this 100 ms window, "high" is two-stream MCS 8 and 9 */
+	u64 tx_high_start_us;
+	unsigned int tx_high_line_count;
+	u32 tx_win_tries_count;
+	u32 tx_win_acked_count;
+	u32 tx_high_tries_count;
+	u32 tx_high_acked_count;
+	u32 tx_high_fallback_tries_count;
+	u32 tx_high_fallback_acked_count;
+	/* The last frame b43_rx() saw: length and status words, no address */
+	u16 last_len;
+	u16 last_phystat0;
+	u16 last_chanstat;
+	u32 last_macstat;
+	/*
+	 * #22: bytes of the frames given to mac80211, and the most RX ring
+	 * slots one b43_dma_rx() run took since the last "rx at=" line.
+	 */
+	unsigned long rx_bytes;
+	unsigned int rx_ring_used_max_count;
+	/*
+	 * #22: frames given to mac80211 before this interrupt's RX run, and
+	 * the most one RX interrupt gave since the last "rx at=" line.
+	 */
+	unsigned long rx_irq_frames_start;
+	unsigned int rx_frames_per_irq_max;
+	/* #22: data frame rates since the last "rxrate at=" line */
+	struct b43_rx_rate49 rx_rate;
+	unsigned long next_print;	/* jiffies of the next count line */
+};
+
+/* #22: an RX interrupt's ring run starts. */
+static inline void b43_rxdiag49_irq_rx_begin(struct b43_rxdiag49 *d)
+{
+	d->rx_irq_frames_start = d->to_mac80211;
+}
+
+/* #22: an RX interrupt's ring run ends; keep the most frames it gave. */
+static inline void b43_rxdiag49_irq_rx_end(struct b43_rxdiag49 *d)
+{
+	unsigned long n = d->to_mac80211 - d->rx_irq_frames_start;
+
+	if (n > d->rx_frames_per_irq_max)
+		d->rx_frames_per_irq_max = n;
+}
+
+/*
+ * #22: why an RX block ack session request on an AC core is refused, or
+ * NULL when b43_ampdu_action() accepts it.
+ */
+static inline const char *b43_rx_ba_refuse_reason(bool have_dev,
+						  bool fw_ampdu, bool pio)
+{
+	if (!have_dev)
+		return "no_device";
+	if (!fw_ampdu)
+		return "fw_layout_no_ampdu";
+	if (pio)
+		return "pio_transfers";
+	return NULL;
+}
+
+/* #22: the RX drops of every reason, summed. */
+static inline unsigned long
+b43_rxdiag49_drop_total(const struct b43_rxdiag49 *d)
+{
+	unsigned long n = 0;
+	unsigned int i;
+
+	for (i = 0; i < B43_RXD49_NR; i++)
+		n += d->drop[i];
+	return n;
+}
+
+/* #22: one frame of @len bytes queued for mac80211. */
+static inline void b43_rxdiag49_rx_frame(struct b43_rxdiag49 *d,
+					 unsigned int len)
+{
+	d->to_mac80211++;
+	d->rx_bytes += len;
+}
+
+/* #22: @used RX ring slots taken in one b43_dma_rx() run. */
+static inline void b43_rxdiag49_ring_used(struct b43_rxdiag49 *d,
+					  unsigned int used)
+{
+	if (used > d->rx_ring_used_max_count)
+		d->rx_ring_used_max_count = used;
+}
 
 /* The type of the firmware file. */
 enum b43_firmware_file_type {
@@ -1066,20 +1251,10 @@ struct b43_wldev {
 	u16 rx_ht_channel;
 	u8 rx_ht_plcp[6];
 	bool rx_ht_valid;
-	/*
-	 * The PPDU last charged RX airtime: its receive time and sender,
-	 * protected by wl->mutex.
-	 */
-	u8 rx_air_ta[ETH_ALEN];
-	u16 rx_air_mactime;
-	bool rx_air_valid;
-	/*
-	 * The AC's HT-SIG or VHT-SIG-A of the PPDU being received, with its
-	 * receive time and sender, protected by wl->mutex.
-	 */
+	/* The last HT or VHT SIG of the AC microcode (#35), wl->mutex. */
 	u8 rx_ac_sig[6];
-	u8 rx_ac_sig_ta[ETH_ALEN];
-	u16 rx_ac_sig_mactime;
+	u16 rx_ac_sig_ftype;
+	u16 rx_ac_sig_channel;
 	bool rx_ac_sig_valid;
 	/* Acked A-MPDU TX status awaiting its Block Ack bitmap package. */
 	u32 ampdu_txstat[2];
@@ -1142,11 +1317,6 @@ struct b43_wldev {
 	bool cac_pending;
 	struct cfg80211_chan_def tuned_chandef;
 	/*
-	 * HT PHY: a scan left the radio on another channel than
-	 * tuned_chandef, without the recycle and its calibrations.
-	 */
-	bool scan_detuned;
-	/*
 	 * AC PHY: the AP on the tuned channel detects radars, which arms the
 	 * detector on the PHY and keeps its work polling it. Set with the
 	 * tune, see b43_ac_radar_arm_wanted().
@@ -1157,8 +1327,6 @@ struct b43_wldev {
 	struct ratelimit_state txerr_dump_rs;
 
 	struct work_struct restart_work;
-
-	bool psmclk_done;	/* The PSM's clock was measured (b43_psmclk_probe()) */
 
 	/* encryption/decryption */
 	u16 ktp;		/* Key table pointer */
@@ -1209,6 +1377,47 @@ struct b43_wldev {
 	 */
 	u16 dirmap_ofdm[16];
 	u16 dirmap_cck[16];
+	/* BCM43602 (#1540): RX counters of core rev 49, under wl->mutex */
+	struct b43_rxdiag49 rxdiag49;
+	/*
+	 * BCM43602 (#16): MPDUs per TX A-MPDU on core rev 49, 0 for none; the
+	 * module parameter of the same name, taken at the interface start.
+	 */
+	u8 bcm43602_tx_ampdu_mpdu_count;
+	/* BCM43602 (#22): the tx amsdu log line was printed once. */
+	bool bcm43602_tx_amsdu_logged;
+	/* BCM43602 (#22): TX A-MSDUs and their MSDUs since the last tick. */
+	unsigned long tx_amsdu_count;
+	unsigned long tx_amsdu_subframe_count;
+	/*
+	 * BCM43602 (#16): the module parameter of the same name, taken at the
+	 * interface start: a TX status of one MPDU or none for an AMPDU-marked
+	 * frame is judged as a single frame (b43_txstatus_ampdu_single()).
+	 */
+	bool bcm43602_tx_ampdu_single_ack;
+	/*
+	 * BCM43602 (#233): the module parameter of the same name, taken at the
+	 * interface start: such a frame with no ACK is sent once more, and a
+	 * BAR follows a second miss.
+	 */
+	bool bcm43602_tx_ampdu_single_resend;
+	/*
+	 * BCM43602 (#233): the module parameter of the same name, taken at the
+	 * interface start: rate control gets the MPDU counts of such a status
+	 * (b43_txstatus_mpdu_report()).
+	 */
+	bool bcm43602_tx_mpdu_report;
+	/* #283: rate control counts an MPDU sent again as not acknowledged. */
+	bool bcm43602_tx_resend_report;
+	/* #284: calls that stopped and woke each mac80211 queue. */
+	unsigned long queue_stop_count[B43_QOS_QUEUE_NUM];
+	unsigned long queue_wake_count[B43_QOS_QUEUE_NUM];
+	/* #233: highest VHT MCS on two streams or more, 9 for no limit. */
+	u8 bcm43602_tx_2ss_mcs_max;
+	/* #233: VHT MCS of the second rate block of MCS 8 and 9, -1 for none. */
+	s8 bcm43602_tx_high_fallback_mcs;
+	/* #233: rates of mac80211 in a VHT frame: 0 first, 1 all, 2 first and last. */
+	u8 bcm43602_tx_rate_chain;
 	bool dirmap_read;
 };
 
@@ -1273,7 +1482,7 @@ struct b43_wl {
 	bool radio_enabled;
 
 	/* The beacon we are currently using (AP or IBSS mode). */
-	struct sk_buff *current_beacon;
+	struct sk_buff *current_beacon __guarded_by(&beacon_lock);
 	bool beacon0_uploaded;
 	bool beacon1_uploaded;
 	bool beacon_templates_virgin; /* Never wrote the templates? */
@@ -1387,15 +1596,6 @@ static inline bool b43_ht_enabled(struct b43_wldev *dev)
 	return b43_ht_core(dev) && band && band->ht_cap.ht_supported;
 }
 
-/*
- * A core whose station runs power save (b43_ps_work()): an N-PHY one of
- * b43_nphy_ht_cores[] or an HT-PHY.
- */
-static inline bool b43_ps_core(struct b43_wldev *dev)
-{
-	return dev->phy.nphy_ht || dev->phy.type == B43_PHYTYPE_HT;
-}
-
 /* HT on an N-PHY core, with what its microcode adds to it: A-MPDU, power
  * save, the MSDU joined from its pieces. */
 static inline bool b43_nphy_ht_enabled(struct b43_wldev *dev)
@@ -1430,10 +1630,10 @@ static inline int b43_device_is_enabled(struct b43_wldev *wldev)
 {
 	return wldev->dev->device_is_enabled(wldev->dev);
 }
-static inline int b43_device_enable(struct b43_wldev *wldev,
-				    u32 core_specific_flags)
+static inline void b43_device_enable(struct b43_wldev *wldev,
+				     u32 core_specific_flags)
 {
-	return wldev->dev->device_enable(wldev->dev, core_specific_flags);
+	wldev->dev->device_enable(wldev->dev, core_specific_flags);
 }
 static inline void b43_device_disable(struct b43_wldev *wldev,
 				      u32 core_specific_flags)
@@ -1498,8 +1698,23 @@ static inline void b43_write32(struct b43_wldev *dev, u16 offset, u32 value)
  */
 static inline bool b43_is_ac_core(struct b43_wldev *dev)
 {
+	/* BCM43602 (#1539): core rev 49 is an AC core too */
 	return dev->dev->core_rev == 40 || dev->dev->core_rev == 42 ||
 	       dev->dev->core_rev == 49;
+}
+
+/* BCM43602 (#16): the MPDUs per TX A-MPDU, 0 when no A-MPDU is sent. */
+static inline unsigned int b43_bcm43602_ampdu_mpdu_count(const struct b43_wldev *dev)
+{
+	return dev->dev->core_rev == 49 ? dev->bcm43602_tx_ampdu_mpdu_count : 0;
+}
+
+/* BCM43602 (#1540): count an RX drop, on core rev 49 only. */
+static inline void b43_rxdiag49_drop(struct b43_wldev *dev,
+				     enum b43_rxdiag49_drop why)
+{
+	if (dev->dev->core_rev == 49)
+		dev->rxdiag49.drop[why]++;
 }
 
 static inline void b43_maskset32(struct b43_wldev *dev, u16 offset, u32 mask,
@@ -1545,6 +1760,7 @@ static inline bool b43_using_pio_transfers(struct b43_wldev *dev)
 
 static inline void b43_wake_queue(struct b43_wldev *dev, int queue_prio)
 {
+	dev->queue_wake_count[queue_prio]++;
 	if (dev->qos_enabled)
 		ieee80211_wake_queue(dev->wl->hw, queue_prio);
 	else
@@ -1553,6 +1769,7 @@ static inline void b43_wake_queue(struct b43_wldev *dev, int queue_prio)
 
 static inline void b43_stop_queue(struct b43_wldev *dev, int queue_prio)
 {
+	dev->queue_stop_count[queue_prio]++;
 	if (dev->qos_enabled)
 		ieee80211_stop_queue(dev->wl->hw, queue_prio);
 	else

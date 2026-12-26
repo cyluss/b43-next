@@ -380,7 +380,6 @@ static int bcmn_host_soc_bcm6362_probe(struct platform_device *pdev)
 
 	err = bcmn_bus_register(bus);
 	if (err) {
-		bcmn_unregister_cores(bus);
 		bcmn_host_soc_bcm6362_power_off(host);
 		return err;
 	}

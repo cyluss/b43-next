@@ -57,6 +57,12 @@ void txhdr_text(const char *name, const char *text)
 /* Reached from the header formats' other members, never from a header. */
 #define UNEXPECTED(sym) \
 	void sym(void) { fprintf(stderr, "unexpected: " #sym "\n"); abort(); }
+/* Log lines of the diagnostics: dropped, the expected output has none. */
+void _dev_info(const void *dev, const char *fmt, ...) { }
+void b43info(void *wl, const char *fmt, ...) { }
+
+/* A kernel built with CONFIG_FORTIFY_SOURCE checks memcpy() sizes here. */
+UNEXPECTED(__fortify_panic)
 UNEXPECTED(b43_ampdu_txstatus)
 UNEXPECTED(b43_dma_handle_txstatus)
 UNEXPECTED(b43_dma_tx_resume)

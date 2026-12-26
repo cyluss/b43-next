@@ -36,7 +36,6 @@ static const struct bcmn_device_id_name bcmn_arm_device_names[] = {
 };
 
 static const struct bcmn_device_id_name bcmn_bcm_device_names[] = {
-	{ BCMN_CORE_UBUS_BRIDGE, "UBUS Bridge" },
 	{ BCMN_CORE_OOB_ROUTER, "OOB Router" },
 	{ BCMN_CORE_4706_CHIPCOMMON, "BCM4706 ChipCommon" },
 	{ BCMN_CORE_4706_SOC_RAM, "BCM4706 SOC RAM" },
@@ -95,7 +94,6 @@ static const struct bcmn_device_id_name bcmn_bcm_device_names[] = {
 	{ BCMN_CORE_PHY_SSN, "PHY SSN" },
 	{ BCMN_CORE_SDIO_DEV, "SDIO Device" },
 	{ BCMN_CORE_PHY_HT, "PHY HT" },
-	{ BCMN_CORE_PHY_AC, "PHY AC" },
 	{ BCMN_CORE_MAC_GBIT, "GBit MAC" },
 	{ BCMN_CORE_DDR12_MEM_CTL, "DDR1/DDR2 Memory Controller" },
 	{ BCMN_CORE_PCIE_RC, "PCIe Root Complex" },
@@ -109,7 +107,6 @@ static const struct bcmn_device_id_name bcmn_bcm_device_names[] = {
 	{ BCMN_CORE_PCIE2, "PCIe Gen2" },
 	{ BCMN_CORE_ARM_CR4, "ARM CR4" },
 	{ BCMN_CORE_GCI, "GCI" },
-	{ BCMN_CORE_M2MDMA, "M2M DMA" },
 	{ BCMN_CORE_CMEM, "CNDS DDR2/3 memory controller" },
 	{ BCMN_CORE_ARM_CA7, "ARM CA7" },
 	{ BCMN_CORE_DEFAULT, "Default" },
@@ -159,20 +156,6 @@ static u32 bcmn_scan_read32(struct bcmn_bus *bus, u16 offset)
 	return readl(bus->mmio + offset);
 }
 
-/*
- * The CPU address of a backplane address from the EROM. Behind a window,
- * what is outside the window is not reachable and becomes 0, as a slave
- * port at 0 (the UBUS bridge's) is: nothing to map.
- */
-static u32 bcmn_scan_cpu_addr(struct bcmn_bus *bus, u32 addr)
-{
-	if (!bus->window_size)
-		return addr;
-	if (addr - bus->window_bp >= bus->window_size)
-		return 0;
-	return addr - bus->window_bp + bus->window_phys;
-}
-
 static void bcmn_scan_switch_core(struct bcmn_bus *bus, u32 addr)
 {
 	if (bus->hosttype == BCMN_HOSTTYPE_PCI)
@@ -192,17 +175,14 @@ static void bcmn_erom_push_ent(u32 __iomem **eromptr)
 	(*eromptr)--;
 }
 
-/* The CIB of a core of rev 128 or later has bit 31 set: not an s32 */
-static int bcmn_erom_get_ci(struct bcmn_bus *bus, u32 __iomem **eromptr,
-			    u32 *ci)
+static s32 bcmn_erom_get_ci(struct bcmn_bus *bus, u32 __iomem **eromptr)
 {
 	u32 ent = bcmn_erom_get_ent(bus, eromptr);
 	if (!(ent & SCAN_ER_VALID))
 		return -ENOENT;
 	if ((ent & SCAN_ER_TAG) != SCAN_ER_TAG_CI)
 		return -ENOENT;
-	*ci = ent;
-	return 0;
+	return ent;
 }
 
 static bool bcmn_erom_is_end(struct bcmn_bus *bus, u32 __iomem **eromptr)
@@ -304,17 +284,19 @@ static int bcmn_get_next_core(struct bcmn_bus *bus, u32 __iomem **eromptr,
 {
 	u32 tmp;
 	u8 i, j, k;
-	u32 cia, cib;
+	s32 cia, cib;
 	u8 ports[2], wrappers[2];
 
 	/* get CIs */
-	if (bcmn_erom_get_ci(bus, eromptr, &cia)) {
+	cia = bcmn_erom_get_ci(bus, eromptr);
+	if (cia < 0) {
 		bcmn_erom_push_ent(eromptr);
 		if (bcmn_erom_is_end(bus, eromptr))
 			return -ESPIPE;
 		return -EILSEQ;
 	}
-	if (bcmn_erom_get_ci(bus, eromptr, &cib))
+	cib = bcmn_erom_get_ci(bus, eromptr);
+	if (cib < 0)
 		return -EILSEQ;
 
 	/* parse CIs */
@@ -351,14 +333,6 @@ static int bcmn_get_next_core(struct bcmn_bus *bus, u32 __iomem **eromptr,
 				break;
 			fallthrough;
 		default:
-			/*
-			 * Behind a window, Broadcom's components without
-			 * wrappers are listed, unknown ones included, and
-			 * left alone.
-			 */
-			if (bus->window_size &&
-			    core->id.manuf == BCMN_MANUF_BCM)
-				break;
 			bcmn_erom_skip_component(bus, eromptr);
 			return -ENXIO;
 		}
@@ -395,7 +369,7 @@ static int bcmn_get_next_core(struct bcmn_bus *bus, u32 __iomem **eromptr,
 	 * the main register space for the core
 	 */
 	tmp = bcmn_erom_get_addr_desc(bus, eromptr, SCAN_ADDR_TYPE_SLAVE, 0);
-	if (IS_ERR_VALUE_U32(tmp) || (tmp == 0 && !bus->window_size)) {
+	if (tmp == 0 || IS_ERR_VALUE_U32(tmp)) {
 		/* Try again to see if it is a bridge */
 		tmp = bcmn_erom_get_addr_desc(bus, eromptr,
 					      SCAN_ADDR_TYPE_BRIDGE, 0);
@@ -406,7 +380,7 @@ static int bcmn_get_next_core(struct bcmn_bus *bus, u32 __iomem **eromptr,
 			return -ENXIO;
 		}
 	}
-	core->addr = bcmn_scan_cpu_addr(bus, tmp);
+	core->addr = tmp;
 
 	/* get & parse slave ports */
 	k = 0;
@@ -420,7 +394,7 @@ static int bcmn_get_next_core(struct bcmn_bus *bus, u32 __iomem **eromptr,
 				 * "has %d descriptors\n", i, j); */
 				break;
 			} else if (k < ARRAY_SIZE(core->addr_s)) {
-				core->addr_s[k] = bcmn_scan_cpu_addr(bus, tmp);
+				core->addr_s[k] = tmp;
 				k++;
 			}
 		}
@@ -438,9 +412,7 @@ static int bcmn_get_next_core(struct bcmn_bus *bus, u32 __iomem **eromptr,
 				break;
 			} else {
 				if (i == 0 && j == 0)
-					core->wrap = bcmn_scan_cpu_addr(bus, tmp);
-				else if (i == 1 && j == 0)
-					core->wrap2 = bcmn_scan_cpu_addr(bus, tmp);
+					core->wrap = tmp;
 			}
 		}
 	}
@@ -458,32 +430,19 @@ static int bcmn_get_next_core(struct bcmn_bus *bus, u32 __iomem **eromptr,
 				break;
 			} else {
 				if (wrappers[0] == 0 && !i && !j)
-					core->wrap = bcmn_scan_cpu_addr(bus, tmp);
+					core->wrap = tmp;
 			}
 		}
 	}
 	if (bus->hosttype == BCMN_HOSTTYPE_SOC) {
-		if (core->addr) {
-			core->io_addr = ioremap(core->addr, BCMN_CORE_SIZE);
-			if (!core->io_addr)
-				return -ENOMEM;
-		}
+		core->io_addr = ioremap(core->addr, BCMN_CORE_SIZE);
+		if (!core->io_addr)
+			return -ENOMEM;
 		if (core->wrap) {
 			core->io_wrap = ioremap(core->wrap,
 							BCMN_CORE_SIZE);
 			if (!core->io_wrap) {
-				if (core->io_addr)
-					iounmap(core->io_addr);
-				return -ENOMEM;
-			}
-		}
-		if (core->wrap2) {
-			core->io_wrap2 = ioremap(core->wrap2, BCMN_CORE_SIZE);
-			if (!core->io_wrap2) {
-				if (core->io_wrap)
-					iounmap(core->io_wrap);
-				if (core->io_addr)
-					iounmap(core->io_addr);
+				iounmap(core->io_addr);
 				return -ENOMEM;
 			}
 		}
@@ -521,10 +480,8 @@ int bcmn_bus_scan(struct bcmn_bus *bus)
 	if (bus->nr_cores)
 		return 0;
 
-	erombase = bcmn_scan_cpu_addr(bus, bcmn_scan_read32(bus, BCMN_CC_EROM));
+	erombase = bcmn_scan_read32(bus, BCMN_CC_EROM);
 	if (bus->hosttype == BCMN_HOSTTYPE_SOC) {
-		if (!erombase)
-			return -ENXIO;
 		eromptr = ioremap(erombase, BCMN_CORE_SIZE);
 		if (!eromptr)
 			return -ENOMEM;

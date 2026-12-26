@@ -29,6 +29,7 @@
 #include <net/mac80211.h>
 
 #include "trace_out.h"
+#include "tx_frames.h"
 
 /*
  * The constants virt_to_page() and __pa() use inline in the x86 headers.
@@ -51,12 +52,14 @@ void *dma_alloc_attrs(struct device *dev, size_t size, dma_addr_t *handle,
 		      gfp_t gfp, unsigned long attrs)
 {
 	size_t align = roundup_pow_of_two(size);
-	void *p = kzalloc(size + align, gfp);
+	void *p = kzalloc(sizeof(p) + size + align, gfp);
 	uintptr_t a;
 
 	if (!p)
 		return NULL;
-	a = ((uintptr_t)p + align - 1) & ~(uintptr_t)(align - 1);
+	a = ((uintptr_t)p + sizeof(p) + align - 1) & ~(uintptr_t)(align - 1);
+	/* For dma_free_attrs(): the base, just below the aligned address */
+	memcpy((void *)(a - sizeof(p)), &p, sizeof(p));
 	*handle = ALIGN(shim_dma_next, align);
 	shim_dma_next = *handle + align;
 	return (void *)a;
@@ -65,7 +68,12 @@ void *dma_alloc_attrs(struct device *dev, size_t size, dma_addr_t *handle,
 void dma_free_attrs(struct device *dev, size_t size, void *vaddr,
 		    dma_addr_t handle, unsigned long attrs)
 {
-		/* The base cannot be recovered from the aligned address: it stays. */
+	void *p;
+
+	if (!vaddr)
+		return;
+	memcpy(&p, vaddr - sizeof(p), sizeof(p));
+	kfree(p);
 }
 
 int dma_set_mask(struct device *dev, u64 mask) { return 0; }
@@ -73,12 +81,21 @@ int dma_set_coherent_mask(struct device *dev, u64 mask) { return 0; }
 
 /* --- mapping dei buffer: un handle unico, mai dereferenziato ------------- */
 
+/* Above 1 GiB, out of reach of an engine with 30 address bits */
+#define SHIM_DMA_FAR	0x50000000ull
+
+size_t b43_test_dma_far_len;
+
 dma_addr_t dma_map_page_attrs(struct device *dev, struct page *page,
 			      size_t offset, size_t size,
 			      enum dma_data_direction dir, unsigned long attrs)
 {
 	dma_addr_t h = shim_dma_next;
 
+	if (b43_test_dma_far_len && size == b43_test_dma_far_len) {
+		b43_test_dma_far_len = 0;
+		return SHIM_DMA_FAR;
+	}
 	shim_dma_next += ALIGN(size, 0x1000);
 	return h;
 }
@@ -130,6 +147,15 @@ void *skb_pull(struct sk_buff *skb, unsigned int len)
 	skb->len -= len;
 	skb->data += len;
 	return skb->data;
+}
+
+/* xmit.c cuts the 2-byte RX trailer with it. Linear skbs only, as here. */
+void skb_trim(struct sk_buff *skb, unsigned int len)
+{
+	if (skb->len <= len)
+		return;
+	skb->len = len;
+	skb->tail = skb->data - skb->head + len;
 }
 
 /*

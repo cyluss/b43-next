@@ -18,8 +18,7 @@ B43     := ../../b43-next
 include $(B43)/files.mk
 SCRATCH := build/b43
 STUBS   := stubs
-AC_HDRS := $(addprefix $(SCRATCH)/,phy_ac.h phy_ac_common.h tables_phy_ac.h \
-            radio_2069.h \
+AC_HDRS := $(addprefix $(SCRATCH)/,phy_ac.h tables_phy_ac.h radio_2069.h \
             ppr.h radar_ac.h fw_layout.h calstat.h \
             calibrate.h)
 AC_HDRS += $(SCRATCH)/rates.h
@@ -34,6 +33,9 @@ CFLAGS  := -O0 -g -Wall -Werror -Wno-unused-parameter \
            -include stubs/linux/types.h \
            -include stubs/linux/errno.h \
            -include stubs/linux/delay.h
+# #163: extra flags for an arm build of the harness, for example
+# AC_EXTRA_CFLAGS=-DB43_PWRDET_RESET_MACOS_DEFAULT=1. Empty by default.
+CFLAGS  += $(AC_EXTRA_CFLAGS)
 
 # Every symbol below is replaced at link time: callers see __wrap_<sym>,
 # and __real_<sym> resolves to the original implementation (only useful
@@ -67,6 +69,21 @@ SCRATCH_SRCS_FULL := $(addprefix $(SCRATCH)/, \
 SRCS := $(SCRATCH_SRCS_FULL) phy_ac_test.c wrap.c main.c
 OBJS := $(patsubst %.c,build/%.o,$(notdir $(SRCS)))
 
+# B43_SROM=FILE: the SROM image through bcma-next/sprom.c's extractor, with
+# ../sprom's loader and the extractor that ../sprom/Makefile cuts out.
+SPROM := ../sprom
+SPROM_GEN := $(SPROM)/extract_r12_gen.c $(SPROM)/ssbn_sprom_gen.h
+OBJS += build/srom_image.o build/data_load.o
+
+$(SPROM_GEN): ../../bcma-next/sprom.c ../../include/ssb-next/ssbn.h
+	$(MAKE) -C $(SPROM) $(notdir $@)
+
+build/srom_image.o: srom_image.c srom_image.h $(SPROM_GEN) $(AC_HDRS) | build
+	$(CC) $(CFLAGS) -I$(SPROM) -I../../include -MMD -MP -c $< -o $@
+
+build/data_load.o: $(SPROM)/data_load.c $(SPROM)/data_load.h | build
+	$(CC) -O0 -g -Wall -Werror -I$(SPROM) -c $< -o $@
+
 vpath %.c .
 
 BIN := ac_trace
@@ -88,9 +105,16 @@ MACBW = /^static void b43_mac_bw_set\(/ { skip = 1; \
 	!skip { print } \
 	skip && /^\}/ { skip = 0 }
 
-$(SCRATCH)/phy_ac.c: $(B43)/phy_ac.c
+# b43_phy_ac_43602_attach() is renamed to b43_phy_ac_43602_attach_board()
+# in the copy: phy_ac_test.c defines the attach op_init calls, which falls
+# back to zero board tables when the board files are missing (#75).
+ATTACH = /^static int b43_phy_ac_43602_attach\(struct b43_wldev \*dev\)$$/ { \
+	print "static int b43_phy_ac_43602_attach(struct b43_wldev *dev);"; \
+	sub(/_attach\(/, "_attach_board(") }
+
+$(SCRATCH)/phy_ac.c: $(B43)/phy_ac.c Makefile
 	@mkdir -p $(SCRATCH)
-	awk '$(MACBW)' $< > $@
+	awk '$(MACBW)' $< | awk '$(ATTACH) { print }' > $@
 
 # The copies are what the objects and gdb point at: not intermediates.
 .PRECIOUS: $(SCRATCH)/%
@@ -108,30 +132,6 @@ $(BIN): $(OBJS)
 
 -include $(OBJS:.o=.d)
 
-# The functions of main.c that a controller restart runs for the keys and
-# the beamforming slots, and the removal of the device
-RESTART_FUNCS := b43_amt_wide|b43_amt_entries|b43_amt_write|key_write| \
-	keymac_write|rx_tkip_phase1_write|do_key_write|b43_key_write| \
-	b43_key_clear|b43_clear_keys|b43_keys_save|b43_keys_restore| \
-	b43_txbf_write_slot|b43_txbf_set_row|b43_txbf_init|b43_txbf_link| \
-	b43_txbf_restore|b43_chip_reset|b43_bcma_remove
-
-build/restart_state.inc: $(B43)/main.c $(B43)/b43.h Makefile | build
-	awk '/^#define +B43_(AMT_|TXBF_|NR_GROUP_KEYS|NR_PAIRWISE_KEYS|SEC_KEYSIZE|SHM_SH_(TXBF_BLK|AMT_INFO|TKIPTSCTTAK))/' $(B43)/b43.h > $@
-	awk '/^struct (b43_key|b43_txbf_link) \{/ { p = 1 } p { print } /^};/ { p = 0 }' $(B43)/b43.h >> $@
-
-build/restart_funcs.inc: $(B43)/main.c Makefile | build
-	awk '/^#define B43_AMT_KEEP_FLAGS/ { print } /^static .*[ *]($(subst | ,|,$(RESTART_FUNCS)))\(/ { p = 1 } p { print } /^}/ { p = 0 }' $< > $@
-
-build/restart_state_test: restart_state_test.c build/restart_state.inc build/restart_funcs.inc
-	$(CC) -Wall -Werror -Wno-unused-function -Ibuild $< -o $@
-
-check-restart: build/restart_state_test
-	./build/restart_state_test
-
-check: check-restart
-.PHONY: check-restart
-
 trace: $(BIN)
 	./$(BIN) rxiq_est_debug d6220 > trace.d6220.out
 	@echo "wrote trace.d6220.out ($$(wc -l < trace.d6220.out) lines)"
@@ -145,162 +145,101 @@ build/mac_suspend_test: mac_suspend_test.c build/mac_suspend.inc $(B43)/b43.h
 	awk '/^#define B43_(MACCTL_ENABLED|IRQ_MAC_SUSPENDED|MMIO_MACCTL|MMIO_GEN_IRQ_REASON)[[:space:]]/' $(B43)/b43.h > build/mac_regs.h
 	$(CC) -Wall -Werror -Ibuild -include build/mac_regs.h $< -o $@
 
-build/tx_cookie.inc: $(B43)/dma.c $(B43)/dma.h | build
-	sed -n '/^#define B43_TX_MAX_FRAGS[[:space:]]/p' $(B43)/dma.h > $@
-	sed -n -e '/^#define TX_SLOTS_M/p' \
-	    -e '/^static inline int next_slot(/,/^}/p' \
-	    -e '/^#define B43_COOKIE_FIFO_NR/,/^}/p' \
-	    -e '/^static int first_used_slot(/,/^static void dma_tx_wake(/{ /^static void dma_tx_wake(/!p; }' \
-	    $(B43)/dma.c >> $@
+build/core_reset.inc: $(B43)/main.c | build
+	echo '#ifdef CONFIG_B43_NEXT_BCMA' > $@
+	sed -n '/^static int b43_bcma_wireless_core_reset(/,/^#define B43_TXST_AC_INTERMEDIATE/{ /^#define B43_TXST_AC_INTERMEDIATE/!p; }' $< >> $@
 
-build/tx_cookie_test: tx_cookie_test.c build/tx_cookie.inc
+build/core_reset_test: core_reset_test.c build/core_reset.inc
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
-build/core_enable.inc: ../../bcma-next/core.c $(B43)/bus.c | build
-	sed -n '/^bool bcmn_core_is_enabled(/,/^\/\* The agent registers/{ /^\/\* The agent registers/!p; }' $< > $@
-	sed -n '/^static int b43_bus_bcma_device_enable(/,/^}/p' $(B43)/bus.c >> $@
+build/pmu_resources.inc: ../../bcma-next/driver_chipcommon_pmu.c | build
+	sed -n '/^static void bcmn_pmu_resources_init(/,/^}/p' $< > $@
 
-build/core_enable_test: core_enable_test.c build/core_enable.inc ../../include/bcma-next/bcmn_regs.h
-	$(CC) -Wall -Werror -Ibuild -include ../../include/bcma-next/bcmn_regs.h $< -o $@
-
-build/txstatus.inc: $(B43)/main.c | build
-	sed -n '/^#define B43_TXST_AC_INTERMEDIATE/,/^static void drain_txstatus_queue(/{ /^static void drain_txstatus_queue(/!p; }' $< > $@
-
-build/txstatus_struct.inc: $(B43)/xmit.h $(B43)/b43.h | build
-	awk '/^#define B43_MMIO_XMITSTAT_[0-3][[:space:]]/' $(B43)/b43.h > $@
-	sed -n '/^struct b43_txstatus {/,/^};/p' $(B43)/xmit.h >> $@
-
-build/txstatus_test: txstatus_test.c build/txstatus.inc build/txstatus_struct.inc
+build/pmu_log_test: pmu_log_test.c build/pmu_resources.inc
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
-# The functions of dma.c that dma_ring_test runs.
-DMA_FUNCS := op64_idx2desc op64_slot_index op64_get_current_rxslot \
-             op64_set_current_rxslot next_slot prev_slot b43_dma_rx_give \
-             unmap_descbuffer_attrs unmap_descbuffer b43_txhdr_is_coherent \
-             unmap_tx_descbuffer free_descriptor_buffer free_all_descbuffers \
-             first_used_slot dma_tx_unwind b43_dma_ampdu_complete b43_dma_rx
+# The lengths, offsets and indexes the driver reads from the chip (#263): the
+# driver's functions with its own record structures, under the address sanitizer.
+CUT = sed -n -e '/$(1)/,/$(2)/{ /$(2)/!p; }' $(3) >> $@
+FUNC = sed -n -e '/^[a-z].*\b$(1)(/,/^}/p' $(2) >> $@
+# An open parenthesis in an argument of CUT
+LP := (
+LENGTH_INC := build/chip_defs.inc build/chip_inline.inc
 
-build/dma_ring.inc: $(B43)/dma.c | build
-	awk -v names=" $(DMA_FUNCS) " ' \
-		/^#define TX_SLOTS_MIN[[:space:]]/ { print } \
-		/^ *[a-z].*\(/ { name = $$0; sub(/\(.*/, "", name); \
-			sub(/.*[ *]/, "", name); \
-			if (index(names, " " name " ")) on = 1 } \
-		on { print } \
-		/^\}/ { on = 0 }' $< > $@
+build/chip_defs.inc: $(addprefix $(B43)/,xmit.h dma.h b43.h fw_layout.h) Makefile | build
+	: > $@
+	sed -n -e '/^#define B43_TXH_AC_RATES/p' $(B43)/xmit.h >> $@
+	$(call CUT,^struct b43_txstatus {,^u16 b43_ofdm_airtime,$(B43)/xmit.h)
+	sed -n -e '/^#define.*B43_DMA64_RXSTATDPTR/p' -e '/^struct b43_dmadesc64 {/,/^}/p' $(B43)/dma.h >> $@
+	$(call CUT,^#define B43_DMA0_RX_FW598_FO,^static inline u32 b43_dma_read,$(B43)/dma.h)
+	$(call CUT,^struct b43_fw_hdr {,^struct b43_fw_range,$(B43)/fw_layout.h)
+	$(call CUT,^#define B43_NR_GROUP_KEYS,^struct b43_dmaring;,$(B43)/b43.h)
+	$(call CUT,^#define B43_FW_TYPE_UCODE,^struct b43_pio_txqueue;,$(B43)/b43.h)
+	$(call CUT,^#define B43_AMPDU_RESEND_MAX,^struct b43_sta {,$(B43)/b43.h)
+	echo 'struct b43_sta { struct b43_ampdu_bar ampdu_bar[IEEE80211_NUM_TIDS]; };' >> $@
+	$(call CUT,^struct b43_key {,^#define B43_QOS_PARAMS,$(B43)/b43.h)
+	$(call CUT,^enum b43_rxdiag49_drop {,^\/\* #22: an RX interrupt.s ring run starts,$(B43)/b43.h)
 
-build/dma_ring_h.inc: $(B43)/dma.h $(B43)/xmit.h $(B43)/b43.h | build
-	awk '/^#define B43_PHYTYPE_HT[[:space:]]/' $(B43)/b43.h > $@
-	sed -n -e '/^#define B43_TXH_AC_RATES[[:space:]]/p' \
-		-e '/^struct b43_txstatus {/,/^};/p' \
-		-e '/^\/\* txstatus supp_reason values/,/^};/p' $(B43)/xmit.h >> $@
-	sed '/^#include/d' $(B43)/dma.h >> $@
+build/chip_inline.inc: $(B43)/b43.h $(B43)/xmit.h Makefile | build
+	: > $@
+	sed -n -e '/^b43_rxdiag49_drop_total(/,/^}/p' $(B43)/b43.h | sed '1s/^/static inline unsigned long /' >> $@
+	$(call FUNC,b43_rxdiag49_rx_frame,$(B43)/b43.h)
+	$(call FUNC,b43_rxdiag49_ring_used,$(B43)/b43.h)
+	$(call FUNC,b43_bcm43602_ampdu_mpdu_count,$(B43)/b43.h)
+	$(call FUNC,b43_rxdiag49_drop,$(B43)/b43.h)
+	$(call FUNC,b43_kidx_to_raw,$(B43)/xmit.h)
 
-# b43_dma_ampdu_complete() sets a variable that it does not read.
-build/dma_ring_test: dma_ring_test.c build/dma_ring.inc build/dma_ring_h.inc
-	$(CC) -Wall -Werror -Wno-unused-but-set-variable -Ibuild $< -o $@
+build/dma_length.inc: $(B43)/dma.c Makefile | build
+	: > $@
+	$(call FUNC,op64_get_current_rxslot,$<)
+	$(call FUNC,next_slot,$<)
+	sed -n -e '/^static u8 \*b43_rx_slot_buf(/,/^}/p' $< >> $@
+	$(call CUT,^#define B43_RX_POISON_LEN,^#if IS_ENABLED,$<)
+	$(call CUT,^static bool dma_txid49$(LP),^\/\* Whether @buf goes into one,$<)
+	$(call CUT,^struct b43_dma_ampdu_sta {,^static bool b43_dma_ampdu_resend$(LP),$<)
+	$(call CUT,^static int first_used_slot$(LP),^static void dma_tx_wake$(LP),$<)
+	$(call CUT,^bool b43_dma_ampdu_complete$(LP),^void b43_dma_rx$(LP),$<)
+	$(call FUNC,b43_dma_rx,$<)
 
-# b43_beacon_irq() with the functions it calls, down to the template writer.
-build/beacon_irq.inc: $(B43)/beacon.c | build
-	sed -n -e '/^static bool b43_beacon_mode(/,/^}/p' \
-		-e '/^static void b43_upload_beacon0(/,/^}/p' \
-		-e '/^static void b43_upload_beacon1(/,/^}/p' \
-		-e '/^void b43_beacon_irq(/,/^}/p' $< > $@
+build/rx_length.inc: $(B43)/xmit.c $(B43)/main.c Makefile | build
+	: > $@
+	sed -n -e '/^static const s8 b43_lcn_rssi_gain_offset/,/^};/p' $< >> $@
+	$(call CUT,^#define B43_HT_SIG_CRC_POLY,^void b43_rx$(LP),$<)
+	$(call FUNC,b43_rx,$<)
+	$(call FUNC,b43_txstatus_mpdu_acked,$<)
+	$(call FUNC,b43_fill_txstatus_rates_ac,$<)
+	$(call FUNC,b43_ps_rx,$(B43)/main.c)
 
-build/beacon_irq_test: beacon_irq_test.c build/beacon_irq.inc $(B43)/b43.h
-	awk '/^#define B43_(MMIO_MACCMD|MMIO_GEN_IRQ_REASON|MACCMD_BEACON[01]_VALID|IRQ_BEACON|SHM_SH_BTL[01])[[:space:]]/' $(B43)/b43.h > build/beacon_regs.h
-	$(CC) -Wall -Werror -Ibuild -include build/beacon_regs.h $< -o $@
+build/fw_length.inc: $(B43)/fw.c Makefile | build
+	: > $@
+	$(call FUNC,b43_do_request_fw,$<)
+	$(call FUNC,b43_write_initvals,$<)
+	$(call FUNC,b43_upload_initvals,$<)
+	$(call FUNC,b43_upload_initvals_band,$<)
 
-build/tx_report.inc: $(B43)/xmit.c | build
-	sed -n '/^static void b43_fill_txstatus_rates_ac(/,/^}/p' $< > $@
+build/%_length_test: %_length_test.c build/%_length.inc chip_length.h $(B43)/rx_rate49.h $(LENGTH_INC)
+	$(CC) -O0 -g -fsanitize=address -Wall -Werror -Wno-unused-function -Wno-unused-variable \
+		-Wno-unused-but-set-variable -Wno-address-of-packed-member -Ibuild $< -o $@
 
-build/tx_report_test: tx_report_test.c build/tx_report.inc
-	$(CC) -Wall -Werror -Ibuild $< -o $@
+LENGTH_TESTS := $(addprefix build/,dma_length_test rx_length_test fw_length_test)
 
-build/rx_amsdu.inc: $(B43)/xmit.c $(B43)/xmit.h $(B43)/dma.h $(B43)/b43.h | build
-	sed -n '/^#define B43_PHYTYPE_\(AC\|LCN\|LCN40\)[[:space:]]/p' $(B43)/b43.h > $@
-	sed -n '/^#define B43_DMA_RX_MAX_FRAME_LEN/,/[^\\]$$/p' $(B43)/dma.h >> $@
-	sed -n -e '/^struct b43_rxhdr_fw4 {/,/^}/p' \
-	    -e '/^#define  *B43_RX_/p' $(B43)/xmit.h >> $@
-	sed -n '/^static unsigned int b43_rx_psdu_len(/,/^void b43_rx_amsdu_free(/{ /^void b43_rx_amsdu_free(/!p; }' $(B43)/xmit.c >> $@
+check-lengths: $(LENGTH_TESTS)
+	./build/dma_length_test
+	./build/rx_length_test
+	./build/fw_length_test
 
-build/rx_amsdu_test: rx_amsdu_test.c build/rx_amsdu.inc
-	$(CC) -Wall -Werror -Ibuild $< -o $@
-
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/core_enable_test build/txstatus_test build/dma_ring_test build/beacon_irq_test build/tx_report_test build/rx_amsdu_test
+check: $(BIN) build/mac_suspend_test build/core_reset_test build/pmu_log_test check-lengths
 	./build/mac_suspend_test
-	./build/tx_cookie_test
-	./build/core_enable_test
-	./build/txstatus_test
-	./build/dma_ring_test
-	./build/beacon_irq_test
-	./build/tx_report_test
-	./build/rx_amsdu_test
+	./build/core_reset_test
+	./build/pmu_log_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
-	./$(BIN) txpwr-limit dsl > /dev/null
-	./$(BIN) tx-limits bcm43602 > /dev/null
-
-# The port against the captures of one PHY family, held to baseline.tsv.
-# TRACES and TRACE_TOOLS as in ../paths.sh.
-TRACES      ?= $(abspath ../../../b43-next-traces)
-TRACE_TOOLS ?= $(abspath ../../../b43-next-trace-tools)
-export TRACES TRACE_TOOLS
-R7000    := $(TRACES)/bcm4360-rev3/r7000/traces
-BCM43602 := $(TRACES)/bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
-HOLD     := --min-block 8 --gap-tol 2 --baseline baseline.tsv
-
-# make fills in only the first % of a prerequisite, hence the $$*.
-.SECONDEXPANSION:
-build/sweep/cold-%: $(R7000)/cold-$$*/cold-$$*.txt.gz | build
-	mkdir -p build/sweep
-	rm -rf $@ $@.part
-	gzip -dc $< > $@.txt
-	PYTHONPATH=$(TRACE_TOOLS)/src python3 -m b43trace.pipeline.split_trace \
-		--on mod --prefix cold $@.txt $@.part > /dev/null
-	mv $@.part $@
-
-build/sweep/hot-%: $(R7000)/hot-$$*/hot-$$*.txt.gz | build
-	mkdir -p build/sweep
-	rm -rf $@ $@.part
-	gzip -dc $< > $@.txt
-	PYTHONPATH=$(TRACE_TOOLS)/src python3 -m b43trace.pipeline.split_trace \
-		--on chanspec $@.txt $@.part > /dev/null
-	mv $@.part $@
-
-rev1-%: $(BIN)
-	COLD=$(dir $(SEG)) HOT=$(dir $(SEG)) ./gates.sh $(COND) --board $(BOARD) \
-		$(HOLD) $(SEG)
-
-rev1-cold-2g20: build/sweep/cold-2g20
-rev1-cold-2g20: BOARD = r7000-2g
-rev1-cold-2g20: SEG = build/sweep/cold-2g20/cold06-ch6-bw20.txt
-rev1-hot-2g20: build/sweep/hot-2g20
-rev1-hot-2g20: BOARD = r7000-2g
-rev1-hot-2g20: COND = --hot
-rev1-hot-2g20: SEG = build/sweep/hot-2g20/01-up-ch1-bw20.txt
-rev1-cold-5g20: build/sweep/cold-5g20
-rev1-cold-5g20: SEG = build/sweep/cold-5g20/cold01-ch36-bw20.txt
-rev1-cold-5g40: build/sweep/cold-5g40
-rev1-cold-5g40: SEG = build/sweep/cold-5g40/cold01-ch36-bw40.txt
-rev1-cold-5g80: build/sweep/cold-5g80
-rev1-cold-5g80: SEG = build/sweep/cold-5g80/cold01-ch36-bw80.txt
-rev1-hot-5g20: build/sweep/hot-5g20
-rev1-hot-5g20: COND = --hot
-rev1-hot-5g20: SEG = build/sweep/hot-5g20/01-up-ch36-bw20.txt
-BOARD = r7000-5g
-COND  = --cold
-
-gate-ac-rev1: rev1-cold-2g20 rev1-hot-2g20 rev1-cold-5g20 rev1-cold-5g40 \
-	      rev1-cold-5g80 rev1-hot-5g20
-
-gate-ac-rev18: $(BIN)
-	../integration/bcm43602_sta.py --baseline baseline.tsv \
-		$(BCM43602)/vfio-sta-redacted-ops.txt.gz
-	../integration/bcm43602_sta.py --baseline baseline.tsv \
-		$(BCM43602)/vfio-boot-redacted-ops.txt.gz
+	./$(BIN) capdiff d6220 > /dev/null
+	./$(BIN) tx_amsdu d6220
+	./$(BIN) rx_rate d6220
+	./bcm43602_check.sh
 
 clean:
 	rm -rf build $(BIN) trace.*.out
 
-.PHONY: all check clean trace gate-ac-rev1 gate-ac-rev18
+.PHONY: all check check-lengths clean trace

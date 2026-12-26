@@ -21,8 +21,8 @@ struct b43_bus_dev {
 	int (*bus_may_powerdown)(struct b43_bus_dev *dev);
 	int (*bus_powerup)(struct b43_bus_dev *dev, bool dynamic_pctl);
 	int (*device_is_enabled)(struct b43_bus_dev *dev);
-	int (*device_enable)(struct b43_bus_dev *dev,
-			     u32 core_specific_flags);
+	void (*device_enable)(struct b43_bus_dev *dev,
+			      u32 core_specific_flags);
 	void (*device_disable)(struct b43_bus_dev *dev,
 			       u32 core_specific_flags);
 

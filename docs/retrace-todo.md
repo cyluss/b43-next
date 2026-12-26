@@ -970,8 +970,6 @@ which a station's scan triggers some fifteen times and which lost the keys;
 before it, the PHY reset was followed by the hot path, which keeps the other
 band's tables. gonsolo saw that on his port, 2.4 GHz after 5 GHz associating and
 receiving but sending nothing until he reloaded the 2.4 GHz tables.
-The BCM43602 does not reset the PHY here (`b43_tune_band()`): its channel
-setup writes what the band changes, as macOS does.
 
 On his MacBookAir6,1 the port faulted on every CCK frame and received
 nothing on 2.4 GHz. What the MacBook's wl does there and the port did not:
@@ -1258,58 +1256,6 @@ ucode revision.
   logs, which are in the history, not in the tree. Which TX
   gain table fits this board's front end is open: the two drivers program
   different gains at the same index.
-
-## BCM43602 (PHY rev 18, microcode 937)
-
-The board is a MacBook Pro (Early 2015), the reference its macOS driver
-(`$TRACES/bcm43602-rev1/macbook-pro-2015`). The scores are in
-[`test/integration/README.md`](../test/integration/README.md).
-
-Captures still needed: none for 2.4 GHz at 20 MHz. The sets
-`vfio-sta-5g36-40`, `vfio-sta-5g36-80` and `vfio-sta-5g149-80` are there for
-5 GHz.
-
-- **Wrong values.** Six in the PHY, radio and MAC ops of `vfio-sta-2g6-20`.
-  Four are the values first saved from `0x0416`, `0x0417` and `0x0720`: the
-  capture has more core resets before them. Two are on `0x05ab`, where the
-  port sets the same bits in fewer writes and ends on the same value.
-- **TX limits.** The target, the chain masks and the OFDM limit of each
-  2.4 GHz channel are a table of what macOS writes
-  (`b43_phy_ac_rev18_tx_limits[]`), and the SROM has one maxp2ga for the band.
-  On channel 1 macOS sometimes takes chain 2 instead of 1. The capture is from
-  South Korea. A capture from another country can show if the values depend on
-  it. Closed by the rule that gives these values.
-- **Temperature.** `b43_phy_ac_temp_update()` uses the line of the BCM4352 and
-  BCM4360. On a MacBook Pro (Early 2015) it gives 27 C at association, 36 C
-  after two minutes of TCP and 37 C after six. Closed by a comparison with
-  another sensor.
-- **TX power index.** macOS writes `0x0643`, `0x0843` and `0x0a43` again and
-  again while it runs. The port does not. Closed by the input that these
-  writes follow.
-- **Microcode 937.** Its layout row takes the TX header, the template offsets
-  and most shared memory cells from 784. The cookie was seen in the capture. The
-  receive offset was measured on the board, but not for frames without PADDING
-  that the hardware decrypted. The rest is assumed. Closed cell by cell, by a
-  capture or a reading on the board.
-- **Other boards.** The PCI ID matches only the MacBook Pro (Early 2015),
-  subsystem 106b:0133, and the driver knows only its front end. Closed for a
-  board by a capture of it.
-- **Calibration on 5 GHz at 20 MHz.** The captures have only the channel setups
-  of scans at this width, so the calibration after a join has no reference.
-  Closed by a capture of a join on a 5 GHz network at 20 MHz.
-- **The primary channel in a wide block.** The captures have channel 36 at
-  80 MHz and channel 40 at 40 MHz. The bits 14 and 15 of `0x030f` for the
-  primaries 40, 44 and 48 at 80 MHz, and `0x0d32` for channel 36 at 40 MHz, are
-  taken from these two. Closed by a capture of one of them.
-- **Channels 149 to 165.** The captures have the five channels at 20 MHz and
-  channel 149 at 80 MHz. 40 MHz and the primaries 153, 157 and 161 at 80 MHz
-  follow from channels 36 to 48. Closed by a capture.
-- **TX power on 5 GHz.** The port runs with the limits that `phy_ac.c` has for
-  the other AC-PHY chips, so the target differs from that of macOS.
-- **Not written yet.** Channels 52 to 144, 40 MHz on 2.4 GHz, channel 14, TX
-  A-MPDUs.
-- **Not tested.** Access point mode, beamforming, a weak signal, and transfers
-  longer than one hour.
 
 ## Working rules
 

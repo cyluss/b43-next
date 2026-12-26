@@ -9,22 +9,19 @@ It starts from Linux 6.18's b43, bcma and ssb, and carries the AC-PHY port
 for the BCM4352 and BCM4360 (radio 2069) developed in b43-ac-wip: see
 [`docs/ac-phy.md`](docs/ac-phy.md). It adds the LCN40-PHY of the BCM43142
 (radio 2065), which upstream does not have, and retraces the LCN-PHY of the
-BCM4313 and the LP-PHY of the BCM4312 against wl: see below. The same
-module carries b67 (`b67-next/`), the driver of the 802.11ax cores of the
-BCA SoCs (core rev 130, radio 20704), on bcma-next's host for their
-integrated WLAN.
+BCM4313 against wl: see below.
 
 ## PHY families
 
 | PHY | tested | state |
 |---|---|---|
 | G | TBT | legacy rates, as upstream |
-| LP | yes | legacy rates on 2.4 GHz, about 19 Mbit/s both ways on the BCM4312 |
+| LP | TBT | legacy rates, as upstream |
 | N | yes | HT, A-MPDUs and A-MSDUs both ways on the BCM43227, BCM43217 and BCM4716/4718; legacy rates on the others, as upstream |
 | HT | yes | HT at 20 and 40 MHz on both bands, A-MPDUs both ways, RX A-MSDUs |
 | LCN | yes | HT20, A-MPDUs both ways, RX A-MSDUs |
 | LCN40 | yes | 2.4 GHz, HT at 20 and 40 MHz (40 MHz TBT), A-MPDUs and A-MSDUs both ways |
-| AC | yes | VHT up to 80 MHz on both bands, A-MPDUs and A-MSDUs both ways; radar channels with `B43_NEXT_DFS=y`; the BCM43602 with `B43_NEXT_BCM43602=y`, as a station without TX A-MPDUs on 2.4 GHz at 20 MHz and on channels 36 to 48 and 149 to 165 up to 80 MHz |
+| AC | yes | VHT up to 80 MHz on both bands, A-MPDUs and A-MSDUs both ways; radar channels with `B43_NEXT_DFS=y` |
 
 TBT: to be tested on hardware. The PHY and radio revisions each family
 takes are in [`docs/driver-status.md`](docs/driver-status.md).
@@ -40,17 +37,16 @@ make B43_NEXT_PHYS=g,ac    # only the G-PHY and the AC-PHY
 ```
 
 `B43_NEXT_PHYS` lists the PHY families to build, separated by commas or
-spaces: `g`, `lp`, `n`, `ht`, `lcn`, `lcn40`, `ac`, `ax`. By default all of them
+spaces: `g`, `lp`, `n`, `ht`, `lcn`, `lcn40`, `ac`. By default all of them
 (see [`docs/driver-status.md`](docs/driver-status.md)). The buses
-follow: `g` and `lp` are on SSB, `ht`, `lcn`, `lcn40`, `ac` and `ax` (b67) on BCMA, `n`
+follow: `g` and `lp` are on SSB, `ht`, `lcn`, `lcn40` and `ac` on BCMA, `n`
 on both, and ssb-next or bcma-next is left out when no family built is on
 it. So `B43_NEXT_PHYS=ac` or `lp` builds one bus, `lcn40,n` or `ht,n` both.
 
 The kernel must be 6.18 or later and have PCI, mac80211 and the CORDIC
 library; MMC adds the SDIO host, MAC80211_LEDS with LEDS_CLASS the LEDs,
 HW_RANDOM the RNG, BMIPS_GENERIC with OF the host of the BCM6362's integrated
-WLAN, OF with `ax` the host of the BCA SoCs' integrated WLAN, and
-BCM47XX_NVRAM, on the Broadcom routers, the board data of boards
+WLAN, and BCM47XX_NVRAM, on the Broadcom routers, the board data of boards
 without a SROM. `B43_NEXT_DEBUG=y` builds debugfs and the debug
 messages, and `B43_NEXT_CALSTAT=y` on top of it the calibration statistics:
 `echo 1 > /sys/kernel/debug/b43_next/phy0/cal/enable` starts them, then
@@ -61,17 +57,11 @@ CFG80211_CERTIFICATION_ONUS, lets an AP on the AC-PHY run on radar
 channels (tested on the RT-AC66U B1 only, not a certified detector).
 `B43_NEXT_CSA=y` lets an AP switch channels with channel switch
 announcements (hostapd's `chan_switch`).
-`B43_NEXT_BCM43602=y` adds the PCI ID of the BCM43602 in the MacBook Pro 2015
-(14e4:43ba, subsystem 106b:0133). The build flag is off by default. The
-kernel's brcmfmac has the same ID, so enable the build flag and unload
-brcmfmac first. The frontend is currently only tested against MacBook Pro
-2015, use at your own risk.
 `B43_NEXT_KERNEL_BUS=y` builds the driver alone, on the kernel's bcma and
 ssb instead of its own copies (bcma-next, ssb-next), for the buses the
 kernel has: the cores then come from the kernel's bus, the SoC's own
 included. The default families of a bus the kernel lacks are left out; a
-family given in `B43_NEXT_PHYS` on such a bus stops the build, and so does
-`ax`, which needs bcma-next. What the
+family given in `B43_NEXT_PHYS` on such a bus stops the build. What the
 kernel's Kconfig decided for b43, ssb and bcma is decided in
 [`Kbuild`](Kbuild).
 
@@ -86,8 +76,7 @@ make uninstall             # the same files removed
 dkms add .                 # or through DKMS: dkms.conf builds the module
 ```
 
-The firmware is b43's, in `/lib/firmware/b43/`, as `b43-fwcutter` writes it,
-and b67's, in `/lib/firmware/b67/`.
+The firmware is b43's, in `/lib/firmware/b43/`, as `b43-fwcutter` writes it.
 
 On OpenWrt, which has no udev, the `kmod-b43-next` package
 ([openwrt/openwrt#26717](https://github.com/openwrt/openwrt/pull/26717))
@@ -112,24 +101,11 @@ also drives, the BCM4313 and the BCM4322x, are handed to b43-next too, and
 b43-next drives them whether the kernel has brcmsmac or not
 (`allhwsupport=1`).
 
-`psmclk=1` loads a probe of the PSM's clock before the microcode, at the
-first core init of each device; it takes about 0.2 s. `psmclk=2` loads it in
-the microcode's place and stops every core init there. The results are in
-the kernel log.
-
-## Contributing
-
-Read [`docs/hitchhikers-guide.md`](docs/hitchhikers-guide.md) first: how a
-chip is captured, emulated and compared with the stock driver, and what a
-pull request contains. [`CONTRIBUTING.md`](CONTRIBUTING.md) says where to
-start.
-
 ## Layout
 
 ```
 b43-next/            b43
-b67-next/            b67, the 802.11ax cores of the BCA SoCs
-bcma-next/           the bcma files a PCI, BCM6362 or BCA host needs, renamed
+bcma-next/           the bcma files a PCI or BCM6362 host needs, renamed
 ssb-next/            the ssb files a PCI or SDIO host needs, renamed
 nvram/               the SPROM from the board's NVRAM, for both buses
 include/             the two buses' headers
@@ -138,8 +114,7 @@ compat/compat.h      included before every source: kernel version differences
 Kbuild, Makefile     the build; dkms.conf, modprobe.d/, udev/ the installation
 scripts/             rename-upstream.sh, for upstream sources and patches
 test/                the test suites; test/README.md
-docs/                technical notes; hitchhikers-guide.md for the method,
-                     ac-phy.md for the AC-PHY port
+docs/                technical notes; ac-phy.md for the AC-PHY port
 ```
 
 Upstream fixes come through `scripts/rename-upstream.sh`, which translates a

@@ -244,7 +244,6 @@ struct b43_txhdr_ac {
 #define B43_TXH_AC_MAC_AMPDU		0x0040	/* Aggregatable */
 #define B43_TXH_AC_MAC_IACK		0x0080	/* Expect an immediate ACK */
 #define B43_TXH_AC_MAC_LFRM		0x0100	/* Long frame retry limit */
-#define B43_TXH_AC_MAC_AGG		0x0400	/* In a session (inferred) */
 #define B43_TXH_AC_MAC_ASEQ		0x0800	/* ucode assigns the sequence number */
 #define B43_TXH_AC_MAC_STMSDU		0x4000	/* First MSDU */
 /* MAC TX control, high */
@@ -278,8 +277,6 @@ size_t b43_txhdr_size(struct b43_wldev *dev)
 }
 
 
-u8 b43_response_rate(const struct ieee80211_supported_band *sband,
-		     u32 basic_rates, u8 rate);
 bool b43_tx_rates_ok(struct b43_wldev *dev,
 		     const struct ieee80211_tx_info *info);
 bool b43_txstatus_mpdu_acked(const struct b43_txstatus *status,
@@ -301,7 +298,6 @@ int b43_generate_txhdr(struct b43_wldev *dev,
 		       struct sk_buff *skb_frag,
 		       struct ieee80211_tx_info *txctl, u16 cookie,
 		       const struct b43_txhdr_ampdu *ampdu);
-bool b43_tx_key_valid(struct b43_wldev *dev, struct ieee80211_tx_info *info);
 unsigned int b43_tx_psdu_len(struct sk_buff *skb);
 bool b43_ampdu_tx_fits(struct b43_wldev *dev, struct ieee80211_tx_info *info,
 		       unsigned int ampdu_len);
@@ -322,13 +318,31 @@ struct b43_txstatus {
 	u8 for_ampdu;		/* Status is for an AMPDU (afterburner) */
 	u8 acked;		/* Wireless ACK received */
 	u8 rate_tries[B43_TXH_AC_RATES]; /* AC: attempts at each rate block */
-	u8 rate0_acked;		/* AC: of those at block 0, acknowledged */
 	u8 mpdus;		/* AC: MPDUs the status covers */
 	u8 mpdu_index;		/* AC: the MPDU being reported, from 0 */
+	u8 mpdus_lost;		/* AC: of them not acknowledged so far, see
+				 * modparam_bcm43602_tx_resend_report */
 	u16 ba_ssn;		/* A-MPDU: sequence number of the first MPDU */
 	u64 ba_bitmap;		/* A-MPDU: block ack bitmap from ba_ssn */
 	u32 raw[8];		/* AC: the two packages, as read */
 };
+
+/*
+ * BCM43602 (#16): whether the TX status of an AMPDU-marked frame is judged
+ * as the status of a single frame, with @single_ack the module parameter
+ * bcm43602_tx_ampdu_single_ack. A status of one MPDU or none then takes the
+ * ACK bit of its first word, as a frame sent without AMPDU: no block ack
+ * bitmap, no resend, no BAR, no A-MPDU report to rate control. A status of
+ * two MPDUs or more is always judged by the bitmap.
+ */
+static inline bool b43_txstatus_ampdu_single(const struct b43_txstatus *status,
+					     bool single_ack)
+{
+	return single_ack && status->mpdus <= 1;
+}
+
+bool b43_txstatus_ampdu_acked(const struct b43_txstatus *status,
+			      const struct sk_buff *skb, bool single_ack);
 
 /* txstatus supp_reason values */
 enum {
@@ -476,6 +490,8 @@ u16 b43_legacy_phy_ctl1(struct b43_wldev *dev, u8 rate);
 void b43_generate_plcp_hdr(struct b43_plcp_hdr4 *plcp,
 			   const u16 octets, const u8 bitrate);
 
+const u8 *b43_rx_ac_sig(struct b43_wldev *dev, const u8 *plcp, u16 phystat0,
+			u16 channel);
 void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr);
 void b43_rx_amsdu_free(struct b43_wldev *dev);
 
@@ -487,8 +503,9 @@ void b43_txstatus_drain_fw4(struct b43_wldev *dev);
 void b43_txstatus_drain_ac(struct b43_wldev *dev);
 void b43_handle_txstatus(struct b43_wldev *dev,
 			 const struct b43_txstatus *status);
-void b43_tx_charge_airtime(struct b43_wl *wl, struct sk_buff *skb,
-			   struct ieee80211_tx_info *info, bool ppdu);
+void b43_txstatus_mpdu_report(struct ieee80211_tx_info *report,
+			      const struct b43_txstatus *status,
+			      unsigned int mpdu_max);
 bool b43_fill_txstatus_report(struct b43_wldev *dev,
 			      struct ieee80211_tx_info *report,
 			      const struct b43_txstatus *status);

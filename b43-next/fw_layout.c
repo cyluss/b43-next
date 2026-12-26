@@ -128,26 +128,6 @@ static const struct b43_fw_range b43_fw_revs_ucode24_lcn[] = {
 			 .shm = &b43_shm_layout_lcn_832 } },
 };
 
-/*
- * dfq_valid: wl writes it once the microcode is up, 5.60.120.19 with 598.317
- * and 6.30.223.271 with 832.110 (mmio-attach, the HP 550); without it 832.110
- * and 832.127 leave the TX FIFOs alone on b43-tools' virtual chip (ucode15
- * at 0x01A4 tests it).
- */
-static const struct b43_fw_range b43_fw_revs_ucode15[] = {
-	{ 0, 350, { B43_FW_PRE_AC, .hdr = &b43_hdr_351,
-		      .deprecated = true } },
-	{ 351, 409, { B43_FW_PRE_AC, .hdr = &b43_hdr_351,
-		      .new_kidx_api = true, .deprecated = true } },
-	{ 410, 507, { B43_FW_PRE_AC, .hdr = &b43_hdr_410,
-		      .new_kidx_api = true } },
-	{ 508, 597, { B43_FW_PRE_AC, .hdr = &b43_hdr_410,
-		      .new_kidx_api = true, .g_chanid_number = true } },
-	{ 598, 0xffff, { B43_FW_PRE_AC, .hdr = &b43_hdr_598,
-			 .new_kidx_api = true, .g_chanid_number = true,
-			 .dfq_valid = true } },
-};
-
 /* edcrs: firmware 784.2 uploads slower with it. */
 static const struct b43_fw_range b43_fw_revs_ucode30_mimo[] = {
 	{ 0, 350, { B43_FW_PRE_AC, .hdr = &b43_hdr_351,
@@ -228,7 +208,7 @@ B43_FW_FAMILY(ucode5, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode11, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode13, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode14, b43_fw_revs_pre_ac);
-B43_FW_FAMILY(ucode15, b43_fw_revs_ucode15);
+B43_FW_FAMILY(ucode15, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode16_lp, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode16_mimo, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode22_mimo, b43_fw_revs_pre_ac);
@@ -244,35 +224,22 @@ B43_FW_FAMILY(ucode40, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
 
 /*
- * amt_bssid_ta: macOS, which runs 937, sets this flag on every BSSID row
- * (bcm43602-rev1/macbook-pro-2015, #59645 of vfio-sta-2g6-20/vfio-boot). No
- * test shows that the chip needs it.
- * tune_only: macOS starts the radio once, with the interface, and not at the
- * channel changes after it. The microcode has no part in this, so both rows
- * have it.
- * ampdu_mpdus, tx_slots: an A-MSDU of two takes three slots, so 256 slots hold
- * 85 of them. With 64 in the air too few waited for the next A-MPDU. On
- * channel 36 at 80 MHz it had 44 on average, and with 512 slots 58.
- * ampdu_agg: the vendor driver of the agcombo sets the bit on the MPDUs of a
- * session, 0x45c0 in vd625-agcombo/rxtx-1s-ht20-40-80.zip. On channel 36 at
- * 80 MHz an upload made 439 Mbit/s with it and 406 without. It is not known
- * why.
- * rx_lazy: the captures write B43_MMIO_RX_LAZY with 32 frames or 100 us. b43
- * writes its default of 300 us, with which a download was faster.
- * txbf: off, not tested here.
- * unknown: the rest is assumed to be as on ucode42. The template and shared
- * memory offsets are not known.
+ * BCM43602 (#1539): the microcode reports rev 937, which no capture here
+ * has a layout for, so every revision falls to the unknown AC layout.
+ * (#1540) B43_FW_AC with the 937 header: the RX frame offset of our daily
+ * driver, 38, in place of 784's 40.
  */
 static const struct b43_fw_range b43_fw_revs_ucode49[] = {
-	{ 937, 937, { .hdr = &b43_ac_hdr_937,
-		      .keyidxblock = B43_SHM_SH_KEYIDXBLOCK_AC,
-		      .new_kidx_api = true, .g_chanid_number = true,
-		      .kidx_empty_zero = true, .sec_algo_d11 = true,
-		      .dfq_valid = true, .amt_bssid_ta = true,
-		      .ampdu = true, .ampdu_mpdus = 64, .tx_slots = 512,
-		      .ampdu_agg = true, .rx_lazy = true,
-		      .tune_only = true, .unknown = true } },
-	{ 0, 0xffff, { B43_FW_AC, .tune_only = true, .unknown = true } },
+	{ 0, 0xffff, { .hdr = &b43_ac_hdr_937,
+		       .keyidxblock = B43_SHM_SH_KEYIDXBLOCK_AC,
+		       .new_kidx_api = true,
+		       .g_chanid_number = true,
+		       .kidx_empty_zero = true,
+		       .sec_algo_d11 = true,
+		       .dfq_valid = true,
+		       .ampdu = true,
+		       .txbf = true,
+		       .unknown = true } },
 };
 
 B43_FW_FAMILY(ucode49, b43_fw_revs_ucode49);
@@ -281,7 +248,7 @@ B43_FW_FAMILY(ucode49, b43_fw_revs_ucode49);
 const struct b43_fw_family *b43_fw_family_find(u8 core_rev, u8 phy_type)
 {
 	switch (core_rev) {
-	case 49:
+	case 49:	/* BCM43602 (#1539) */
 		if (phy_type == B43_PHYTYPE_AC)
 			return &b43_fw_ucode49;
 		break;

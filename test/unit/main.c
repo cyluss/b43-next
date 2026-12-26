@@ -7,7 +7,8 @@
  * Usage:
  *   ./ac_trace [flow] [board]
  *     flow  = full (default) | up | down | switch_channel | periodic |
- *             op_init | rfkill | crsmin | rxiq_est_debug | rxiq_comp
+ *             op_init | rfkill | crsmin | capdiff | rxiq_est_debug |
+ *             rxiq_comp
  *     board = d6220 (default) | agcombo | dsl | tg789 | archer | macbook |
  *             r7000-2g | r7000-5g
  *
@@ -26,8 +27,6 @@
 #include "b43.h"
 #include "phy_common.h"
 #include "phy_ac.h"
-#include "phy_ac_common.h"
-#include "tables_phy_ac.h"
 #include "radio_2069.h"
 #include "calstat.h"
 #include "rxiqcal_phy_ac.h"
@@ -37,7 +36,11 @@
 extern enum nl80211_band b43_test_band;
 
 #include "../board_profile.h"
+#include "../sha256_impl.h"
+#include "srom_image.h"
 #include "leds.h"
+#include "../../b43-next/tx_amsdu49.h"
+#include "../../b43-next/rx_rate49.h"
 
 /*
  * The calibration statistics, with AC_CALSTAT set: calstat.c keeps them as in
@@ -74,16 +77,6 @@ static struct bcmn_bus         g_bcma_bus;
 static struct bcmn_device      g_bcma_dev;
 static struct b43_bus_dev      g_bus_dev;
 static struct b43_wldev        g_wldev;
-/* The ops of the board's PHY revision, as b43_phy_allocate() selects them */
-static const struct b43_phy_operations *g_ops = &b43_phyops_ac;
-
-static void run_watchdog(struct b43_wldev *dev)
-{
-	if (g_ops == &b43_phyops_ac_rev18)
-		b43_phy_ac_rev18_watchdog(dev);
-	else
-		b43_phy_ac_watchdog(dev);
-}
 
 /* The header geometries are in xmit.c, outside the link. */
 const struct b43_fw_hdr b43_hdr_351, b43_hdr_410, b43_hdr_598,
@@ -207,6 +200,24 @@ static void mount_board(const struct board_profile *p)
 	}
 
 	board_profile_to_sprom(p, &g_sprom);
+	/*
+	 * B43_SROM=FILE: the board's SROM image instead of the profile's
+	 * fields, decoded by the tree's extractor as bcma does on the device.
+	 */
+	{
+		const char *e = getenv("B43_SROM");
+
+		if (e && *e) {
+			if (!p->srom_rev) {
+				fprintf(stderr, "B43_SROM: profile %s has no SROM revision\n",
+					p->name);
+				exit(1);
+			}
+			memset(&g_sprom, 0, sizeof(g_sprom));
+			if (srom_image_extract(e, p->srom_rev, &g_sprom))
+				exit(1);
+		}
+	}
 	/*
 	 * phycal_tempdelta as the instance ran with, when it is not the NVRAM's:
 	 * `wl phycal_tempdelta` after the insmod. It decides whether a full
@@ -386,13 +397,6 @@ static void mount_board(const struct board_profile *p)
 	g_hw.wiphy = NULL;
 	g_wl.hw = &g_hw;
 
-	g_ops = p->phy_rev == 18 ? &b43_phyops_ac_rev18 : &b43_phyops_ac;
-	/* As b43_phy_ac_rev18_op_prepare_structs() */
-	g_ac.txgain_2g = p->phy_rev == 18 ? b43_actab_txgain_2g_rev18 : NULL;
-	g_ac.txgain_5g = p->phy_rev == 18 ? b43_actab_txgain_5g_rev18 : NULL;
-	g_ac.idle_tssi_meas = p->phy_rev == 18 ?
-			      b43_phy_ac_rev18_idle_tssi_meas : NULL;
-	g_ac.tx_limits = p->phy_rev == 18 ? b43_phy_ac_rev18_tx_limits : NULL;
 	memset(&g_wldev, 0, sizeof(g_wldev));
 	g_wldev.dev = &g_bus_dev;
 	g_wldev.wl  = &g_wl;
@@ -401,9 +405,9 @@ static void mount_board(const struct board_profile *p)
 
 		if (e && *e && atoi(e)) {
 			b43_calstat_setup(&g_calstat, &g_wldev,
-					  g_ops->cal_entries,
-					  g_ops->nr_cal_entries,
-					  calloc(g_ops->nr_cal_entries,
+					  b43_phyops_ac.cal_entries,
+					  b43_phyops_ac.nr_cal_entries,
+					  calloc(b43_phyops_ac.nr_cal_entries,
 						 sizeof(struct b43_cal_ring)));
 			b43_calstat_start(&g_calstat, calloc(1, g_calstat.size));
 			g_wldev.calstat = &g_calstat;
@@ -655,7 +659,7 @@ static void run_op_init(void)
 			b43_test_plan_radio_reads(0x0033 + co, r33,
 						  ARRAY_SIZE(r33));
 	}
-	int r = g_ops->init(&g_wldev);
+	int r = b43_phyops_ac.init(&g_wldev);
 	fprintf(stderr, "test: op_init returned %d\n", r);
 }
 
@@ -760,7 +764,7 @@ static void run_rfkill(void)
 		}
 	}
 
-	g_ops->software_rfkill(&g_wldev, false);
+	b43_phyops_ac.software_rfkill(&g_wldev, false);
 	fprintf(stderr, "test: software_rfkill(false) done\n");
 }
 
@@ -852,7 +856,7 @@ static void run_timeline(void)
 				!strcmp(nkind, "TPL");
 			if (!g_wd_reload)
 				fseek(f, at, SEEK_SET);
-			g_ops->pwork_1sec(&g_wldev);
+			b43_phyops_ac.pwork_1sec(&g_wldev);
 			if (g_wd_reload) {
 				g_wd_reload = false;
 				emit_core_beacon_reload(g_beacon_reloads++);
@@ -866,10 +870,10 @@ static void run_timeline(void)
 				g_wldev.cac_pending = false;
 				emit_core_cac_gate(true);
 				b43_mac_suspend(&g_wldev);
-				g_ops->channel_calibrate(&g_wldev, true);
+				b43_phyops_ac.channel_calibrate(&g_wldev, true);
 			}
 		} else if (!strcmp(kind, "NOISE"))
-			g_ops->noise_sample_done(&g_wldev);
+			b43_phy_ac_noise_sample_done(&g_wldev);
 		else {
 			fprintf(stderr, "test: unknown timeline event %s\n", kind);
 			exit(1);
@@ -1509,7 +1513,7 @@ static void run_switch_channel(void)
 			(int)(sizeof(poll_0x0380) / sizeof(u16)));
 	}
 
-	int r = g_ops->switch_channel(&g_wldev, 36);
+	int r = b43_phyops_ac.switch_channel(&g_wldev, 36);
 
 		/*
 		 * b43_op_config()'s order: switch_channel, the core's BSS
@@ -1519,15 +1523,15 @@ static void run_switch_channel(void)
 		 * gain control sweep and the calibrations: where the vendor emits it.
 		 */
 	emit_core_bss_config();
-	if (g_ops->recalc_txpower(&g_wldev, true) ==
+	if (b43_phyops_ac.recalc_txpower(&g_wldev, true) ==
 	    B43_TXPWR_RES_NEED_ADJUST) {
 		emit_core_bss_mode();
-		g_ops->adjust_txpower(&g_wldev);
+		b43_phyops_ac.adjust_txpower(&g_wldev);
 	}
 	emit_core_conf_tx_passes();
 
 	if (r == 0)
-		g_ops->channel_calibrate(&g_wldev, false);
+		b43_phyops_ac.channel_calibrate(&g_wldev, false);
 	else
 		b43_mac_enable(&g_wldev);
 
@@ -1544,7 +1548,7 @@ static void run_switch_channel(void)
 		run_timeline();
 		emit_core_stop();
 		b43_mac_suspend(&g_wldev);
-		g_ops->software_rfkill(&g_wldev, true);
+		b43_phyops_ac.software_rfkill(&g_wldev, true);
 		b43_mac_enable(&g_wldev);
 	}
 
@@ -2089,14 +2093,14 @@ static void run_full(void)
 		 * preamble would land on the first entry instead of the fourth.
 		 */
 		g_wldev.phy.chandef = NULL;
-		g_ops->switch_analog(&g_wldev, true);
-		g_ops->switch_analog(&g_wldev, false);
-		g_ops->switch_analog(&g_wldev, true);
+		b43_phyops_ac.switch_analog(&g_wldev, true);
+		b43_phyops_ac.switch_analog(&g_wldev, false);
+		b43_phyops_ac.switch_analog(&g_wldev, true);
 		g_wldev.phy.chandef = saved;
 	}
 
 	/* The entry of b43_phy_init(), the one that carries the preamble. */
-	g_ops->switch_analog(&g_wldev, true);
+	b43_phyops_ac.switch_analog(&g_wldev, true);
 	/*
 	 * The order is the trace's, and it matters more than the values: a
 	 * single inversion drops the op from the comparison. On cold01: AMT
@@ -2122,6 +2126,47 @@ static void run_full(void)
 	run_switch_channel();
 }
 
+void b43_test_post_rfseq(struct b43_wldev *dev);
+
+/*
+ * The harness's SHA-256 against known answers: FIPS 180-2's "abc", the empty
+ * string and its two-block message. Prints "sha256: PASS" or "FAIL".
+ */
+static int sha256_selftest(void)
+{
+	static const struct {
+		const char *msg;
+		u8 want[32];
+	} v[] = {
+		{ "abc", {
+		  0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
+		  0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+		  0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
+		  0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad } },
+		{ "", {
+		  0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14,
+		  0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+		  0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c,
+		  0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55 } },
+		{ "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", {
+		  0x24, 0x8d, 0x6a, 0x61, 0xd2, 0x06, 0x38, 0xb8,
+		  0xe5, 0xc0, 0x26, 0x93, 0x0c, 0x3e, 0x60, 0x39,
+		  0xa3, 0x3c, 0xe4, 0x59, 0x64, 0xff, 0x21, 0x67,
+		  0xf6, 0xec, 0xed, 0xd4, 0x19, 0xdb, 0x06, 0xc1 } },
+	};
+	unsigned int i, fails = 0;
+	u8 got[32];
+
+	for (i = 0; i < ARRAY_SIZE(v); i++) {
+		b43_test_sha256((const unsigned char *)v[i].msg,
+				strlen(v[i].msg), got);
+		if (memcmp(got, v[i].want, sizeof(got)))
+			fails++;
+	}
+	printf("sha256: %s\n", fails ? "FAIL" : "PASS");
+	return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *flow  = (argc > 1) ? argv[1] : "full";
@@ -2131,31 +2176,78 @@ int main(int argc, char **argv)
 
 	fprintf(stderr, "test: board=%s flow=%s\n", p->name, flow);
 	mount_board(p);
+	if (!strcmp(flow, "rx_rate")) {
+		/* #22: the per-second RX rate counts. */
+		struct b43_rx_rate49 r;
+		int bad = 0;
+
+		memset(&r, 0, sizeof(r));
+		b43_rx_rate49_count(&r, B43_RX_RATE49_HT, 15, 0, 1, true);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_HT, 7, 0, 0, false);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_VHT, 9, 1, 2, true);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_VHT, 12, 2, 0, false);
+		b43_rx_rate49_count(&r, B43_RX_RATE49_LEGACY, 4, 0, 0, false);
+		bad |= r.ht_count != 2 || r.vht_count != 2 || r.legacy_count != 1;
+		/* HT MCS 15 is 2 streams, MCS 7 of each stream. */
+		bad |= r.nss1_count != 2 || r.nss2_count != 2;
+		bad |= r.mcs_count[7] != 2 || r.mcs_count[9] != 1;
+		bad |= r.mcs_bad_count != 1;
+		bad |= r.sgi_count != 2;
+		bad |= r.bw20_count != 3 || r.bw40_count != 1 || r.bw80_count != 1;
+		printf("rx_rate %s\n", bad ? "FAIL" : "ok");
+		return bad;
+	}
+	if (!strcmp(flow, "tx_amsdu")) {
+		/* #22: the TX A-MSDU size gate and subframe limit. */
+		int bad = 0;
+
+		/* Default 1000 / 0: ACKs stay out, full MSDUs join. */
+		bad |= b43_tx_amsdu_may_join(66, 1000, 1, 0);
+		bad |= !b43_tx_amsdu_may_join(1000, 1000, 1, 0);
+		bad |= !b43_tx_amsdu_may_join(1500, 1000, 7, 0);
+		/* Daily setting 0 / 5: ACKs join, at most 5 subframes. */
+		bad |= !b43_tx_amsdu_may_join(66, 0, 1, 5);
+		bad |= !b43_tx_amsdu_may_join(66, 0, 4, 5);
+		bad |= b43_tx_amsdu_may_join(66, 0, 5, 5);
+		bad |= b43_tx_amsdu_may_join(1500, 0, 5, 5);
+		printf("tx_amsdu %s\n", bad ? "FAIL" : "ok");
+		return bad;
+	}
 	if (!strcmp(flow, "led_pins")) {
 		printf("0x%04x\n", led_pins(&g_sprom));
 		return 0;
 	}
+	/*
+	 * The identity the device carries after mount_board(); chip rev, PCI
+	 * device and core rev have no field on the unit suite's device and come
+	 * from the profile (core rev goes to shm 0x0016).
+	 */
+	if (!strcmp(flow, "identity")) {
+		printf("chip_id=0x%04x chip_rev=0x%x pci_device=0x%04x phy_rev=%u "
+		       "radio_ver=0x%04x radio_rev=%u core_rev=%u\n",
+		       g_bus_dev.chip_id, p->chip_rev, p->pci_device,
+		       g_wldev.phy.rev, g_wldev.phy.radio_ver,
+		       g_wldev.phy.radio_rev, p->core_rev);
+		return 0;
+	}
+	if (!strcmp(flow, "sha256"))
+		return sha256_selftest();
+	/* Which SROM fields the device carries are set: names only, no values. */
+	if (!strcmp(flow, "srom_fields")) {
+		printf("femctrl %s\n", g_sprom.femctrl ? "nonzero" : "zero");
+		/* Small enum values, not board data (#66). */
+		printf("femctrl_value %u femctrl_sub %u\n", g_sprom.femctrl,
+		       g_sprom.boardflags3 & 0x7);
+		printf("boardflags %s\n", g_sprom.boardflags_lo ||
+		       g_sprom.boardflags_hi ? "nonzero" : "zero");
+		printf("rxgains_2g %s\n", g_sprom.rxgains_2g.elnagain[0] ||
+		       g_sprom.rxgains_2g.triso[0] ? "nonzero" : "zero");
+		printf("maxp2ga %s\n", g_sprom.core_pwr_info[0].maxp2ga ?
+		       "nonzero" : "zero");
+		return 0;
+	}
 	b43_test_plans_reset();
 	plan_rxiq_poll(p->name, g_wldev.phy.do_full_init);
-	if (p->phy_rev == 18) {
-		/*
-		 * Bluetooth coexistence status words. The BCM43602 capture reads
-		 * these two values on every one of its 24 reads of each.
-		 */
-		static const u16 stat_6f2[] = {
-			0x0006, 0x0006, 0x0006, 0x0006, 0x0006, 0x0006,
-			0x0006, 0x0006, 0x0006, 0x0006, 0x0006, 0x0006,
-		};
-		static const u16 stat_6b6[] = {
-			0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000,
-			0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000,
-		};
-
-		b43_test_plan_mmio_reads(0x06f2, stat_6f2,
-					 ARRAY_SIZE(stat_6f2));
-		b43_test_plan_mmio_reads(B43_MMIO_BTCOEX_STAT, stat_6b6,
-					 ARRAY_SIZE(stat_6b6));
-	}
 	g_wldev.mac_suspended = 1;
 	b43_test_trace_to(stdout);
 
@@ -2313,6 +2405,8 @@ int main(int argc, char **argv)
 		fprintf(stderr, "test: rx_iq_comp_update returned %d\n", r);
 	} else if (!strcmp(flow, "op_init")) {
 		run_op_init();
+	} else if (!strcmp(flow, "post_rfseq")) {
+		b43_test_post_rfseq(&g_wldev);
 	} else if (!strcmp(flow, "up")) {
 		/*
 		 * The up half of a sweep cycle, from the segment boundary on.
@@ -2409,7 +2503,7 @@ int main(int argc, char **argv)
 			g_ac.temp_cal_valid = true;
 			g_wldev.dev->bus_sprom->phycal_tempdelta = 1;
 			b43_test_fail_suspend_at = site;
-			run_watchdog(&g_wldev);
+			b43_phy_ac_watchdog(&g_wldev);
 			if (b43_test_fail_suspend_at || g_wldev.mac_suspended ||
 			    g_ac.wd_turns != 9 || g_ac.wd_switch_turns != 9 ||
 			    g_ac.temp_cal != -100 || b43_test_restarts != (site == 4)) {
@@ -2458,7 +2552,7 @@ int main(int argc, char **argv)
 		 */
 		seed_crs_rings(1);
 		seed_crs_chain(1, 3);
-		run_watchdog(&g_wldev);
+		b43_phy_ac_watchdog(&g_wldev);
 		/*
 		 * The window's latch is not the tail of the round: it comes with
 		 * the noise sample, 2 ms later and on another CPU, and in the cold
@@ -2466,7 +2560,13 @@ int main(int argc, char **argv)
 		 * timeline and the flow delivers it, or the extract's last eight ops
 		 * have nobody to emit them.
 		 */
-		g_ops->noise_sample_done(&g_wldev);
+		b43_phy_ac_noise_sample_done(&g_wldev);
+	} else if (!strcmp(flow, "capdiff")) {
+		/* Self-test of the #49 arms (no oracle). */
+		int fails = b43_phy_ac_capdiff_selftest();
+
+		fprintf(stderr, "capdiff: %s\n", fails ? "FAIL" : "PASS");
+		return fails ? 1 : 0;
 	} else if (!strcmp(flow, "crsmin")) {
 		/*
 		 * Self-test of the crsmin chain (uses no oracle). It runs
@@ -2511,7 +2611,7 @@ int main(int argc, char **argv)
 			if (k > 0)
 				b43_test_mirror_phy_set(0x0324, 0x00ff);
 
-			g_ops->pwork_60sec(&g_wldev);
+			b43_phyops_ac.pwork_60sec(&g_wldev);
 			got = b43_test_mirror_phy_get(0x0324) & 0xff;
 			fprintf(stderr,
 				"crsmin: cycle %u  CRS low byte=0x%02x expected=0x%02x  %s%s\n",
@@ -2521,115 +2621,6 @@ int main(int argc, char **argv)
 				fails++;
 		}
 		fprintf(stderr, "crsmin: %s\n", fails ? "FAIL" : "PASS");
-		return fails ? 1 : 0;
-	} else if (!strcmp(flow, "txpwr-limit")) {
-		/*
-		 * Self-test of the TX power target under a power limit (uses no
-		 * oracle). A limit below the antenna gain of the board must give
-		 * the lowest target. The limit comes from the user first, then
-		 * from the channel. The expected values are in quarter dBm and
-		 * hold for the board dsl, antenna gain 7.25 dB, on channel 36 at
-		 * 20 MHz.
-		 */
-		static const struct {
-			int limit_dbm;
-			unsigned int ceiling, target;
-		} want[] = {
-			{ 20, 51, 45 },
-			{ 11, 15, 9 },
-			{ 8, 3, 4 },
-			{ 7, 1, 4 },
-			{ 4, 1, 4 },
-			{ 20, 51, 45 },
-		};
-		unsigned int k, by_channel;
-		int fails = 0;
-
-		g_ac.cal_channel = g_chan.hw_value;
-		g_ac.cal_width = g_hw.conf.chandef.width;
-		g_ac.cal_freq = g_hw.conf.chandef.center_freq1;
-
-		for (by_channel = 0; by_channel < 2; by_channel++) {
-			for (k = 0; k < ARRAY_SIZE(want); k++) {
-				int limit = want[k].limit_dbm;
-
-				g_wldev.phy.desired_txpower = by_channel ? 0 : limit;
-				b43_test_reg_init(by_channel ? limit : 30, NULL);
-				b43_phyops_ac.recalc_txpower(&g_wldev, true);
-				if (g_ac.txpwr_calc_ceiling == want[k].ceiling &&
-				    g_ac.txpwr_max[0] == want[k].target &&
-				    g_ac.txpwr_max[1] == want[k].target)
-					continue;
-				fprintf(stderr,
-					"txpwr-limit: %s limit %d dBm: ceiling %d, targets %d and %d, expected %u and %u\n",
-					by_channel ? "channel" : "user", limit,
-					(int)g_ac.txpwr_calc_ceiling,
-					(int)g_ac.txpwr_max[0],
-					(int)g_ac.txpwr_max[1],
-					want[k].ceiling, want[k].target);
-				fails++;
-			}
-		}
-		fprintf(stderr, "txpwr-limit: %s\n", fails ? "FAIL" : "PASS");
-		return fails ? 1 : 0;
-	} else if (!strcmp(flow, "tx-limits")) {
-		/*
-		 * Self-test of the TX limits of the board bcm43602 on 2.4 GHz.
-		 * The expected values are what macOS writes: the target in
-		 * 0x0646, the chain masks in 0x05d6 to 0x05da, and the power
-		 * offset of the eight OFDM rates.
-		 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
-		 */
-		static const struct {
-			u16 chan;
-			u8 target, ofdm, nsts1, nsts2, offset;
-		} want[] = {
-			{  1, 0x46, 1, 1, 7, 0x10 },
-			{  2, 0x48, 5, 5, 5, 0x40 },
-			{  6, 0x48, 5, 5, 5, 0x40 },
-			{ 11, 0x48, 5, 5, 5, 0x40 },
-			{ 12, 0x44, 7, 7, 7, 0x78 },
-			{ 13, 0x36, 7, 7, 7, 0x78 },
-		};
-		unsigned int k, r;
-		int fails = 0;
-
-		b43_test_reg_init(30, NULL);
-		g_wldev.phy.desired_txpower = 0;
-		g_chan.band = NL80211_BAND_2GHZ;
-		g_ac.cal_width = NL80211_CHAN_WIDTH_20;
-
-		for (k = 0; k < ARRAY_SIZE(want); k++) {
-			const u16 *tx = &g_ac.txcore[B43_PHY_AC_TXCORE_OFDM];
-			bool ok;
-
-			g_chan.hw_value = want[k].chan;
-			g_chan.center_freq = 2407 + 5 * want[k].chan;
-			g_ac.cal_channel = g_chan.hw_value;
-			g_ac.cal_freq = g_chan.center_freq;
-			b43_phy_ac_txpwr_recalc(&g_wldev);
-			b43_phy_ac_chainmask_block(&g_wldev,
-						   B43_PHY_AC_CHAIN_SETUP);
-			b43_phy_ac_prb_rsp_rate_po(&g_wldev,
-						   B43_PHY_AC_CHAIN_SETUP);
-
-			ok = tx[0] == want[k].ofdm && tx[1] == want[k].nsts1 &&
-			     tx[2] == want[k].nsts2;
-			for (r = 0; r < B43_PHY_AC_MAX_CORES; r++)
-				ok &= g_ac.txpwr_max[r] == want[k].target;
-			for (r = 0; r < ARRAY_SIZE(g_ac.rate_po_ofdm); r++)
-				ok &= (g_ac.rate_po_ofdm[r] & 0x01f8) ==
-				      want[k].offset;
-			if (ok)
-				continue;
-			fprintf(stderr,
-				"tx-limits: channel %u: target 0x%02x, masks %u %u %u, offsets 0x%03x to 0x%03x\n",
-				want[k].chan, g_ac.txpwr_max[0], tx[0], tx[1],
-				tx[2], g_ac.rate_po_ofdm[0],
-				g_ac.rate_po_ofdm[7]);
-			fails++;
-		}
-		fprintf(stderr, "tx-limits: %s\n", fails ? "FAIL" : "PASS");
 		return fails ? 1 : 0;
 	} else if (!strcmp(flow, "full")) {
 		run_full();

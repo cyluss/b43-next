@@ -66,8 +66,7 @@ int b43_phy_allocate(struct b43_wldev *dev)
 		break;
 	case B43_PHYTYPE_AC:
 #ifdef CONFIG_B43_NEXT_PHY_AC
-		phy->ops = phy->rev == 18 ? &b43_phyops_ac_rev18 :
-					    &b43_phyops_ac;
+		phy->ops = &b43_phyops_ac;
 #endif
 		break;
 	}
