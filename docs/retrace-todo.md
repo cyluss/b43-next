@@ -1302,9 +1302,12 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
   80 MHz and channel 40 at 40 MHz. The bits 14 and 15 of `0x030f` for the
   primaries 40, 44 and 48 at 80 MHz, and `0x0d32` for channel 36 at 40 MHz, are
   taken from these two. Closed by a capture of one of them.
+- **Channels 149 to 165.** The captures have the five channels at 20 MHz and
+  channel 149 at 80 MHz. 40 MHz and the primaries 153, 157 and 161 at 80 MHz
+  follow from channels 36 to 48. Closed by a capture.
 - **TX power on 5 GHz.** The port runs with the limits that `phy_ac.c` has for
   the other AC-PHY chips, so the target differs from that of macOS.
-- **Not written yet.** Channels 52 to 165, 40 MHz on 2.4 GHz, channel 14, TX
+- **Not written yet.** Channels 52 to 144, 40 MHz on 2.4 GHz, channel 14, TX
   A-MPDUs.
 - **Not tested.** Access point mode, beamforming, a weak signal, and transfers
   longer than one hour.

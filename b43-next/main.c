@@ -376,6 +376,15 @@ static struct ieee80211_channel b43_5ghz_acphy_chantable[] = {
 	CHAN5G(165, 0),
 };
 
+/* The channels that were compared with the captures of the BCM43602. */
+static struct ieee80211_channel b43_5ghz_bcm43602_chantable[] = {
+	CHAN5G(36, 0),		CHAN5G(40, 0),
+	CHAN5G(44, 0),		CHAN5G(48, 0),
+	CHAN5G(149, 0),		CHAN5G(153, 0),
+	CHAN5G(157, 0),		CHAN5G(161, 0),
+	CHAN5G(165, 0),
+};
+
 /* The HT-PHY's: the channels radio_2059.c has tuning values for. */
 static struct ieee80211_channel b43_5ghz_htphy_chantable[] = {
 	CHAN5G(36, 0),		CHAN5G(40, 0),
@@ -8367,12 +8376,15 @@ static int b43_setup_bands(struct b43_wldev *dev,
 			*band = b43_band_5GHz_acphy;
 			b43_ac_set_ht_vht_cap(dev, band);
 			/*
-			 * The BCM43602 offers channels 36 to 48. set_channel
-			 * refuses the others only after mac80211 has switched
-			 * the band, and then the init fails.
+			 * set_channel of the BCM43602 refuses the other
+			 * channels only after mac80211 has switched the band,
+			 * and then the init fails.
 			 */
-			if (bcm43602)
-				band->n_channels = 4;
+			if (bcm43602) {
+				band->channels = b43_5ghz_bcm43602_chantable;
+				band->n_channels =
+					ARRAY_SIZE(b43_5ghz_bcm43602_chantable);
+			}
 			hw->wiphy->bands[NL80211_BAND_5GHZ] = band;
 		}
 	} else
