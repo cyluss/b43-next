@@ -389,6 +389,7 @@ static void mount_board(const struct board_profile *p)
 	g_ops = p->phy_rev == 18 ? &b43_phyops_ac_rev18 : &b43_phyops_ac;
 	/* As b43_phy_ac_rev18_op_prepare_structs() */
 	g_ac.txgain_2g = p->phy_rev == 18 ? b43_actab_txgain_2g_rev18 : NULL;
+	g_ac.txgain_5g = p->phy_rev == 18 ? b43_actab_txgain_5g_rev18 : NULL;
 	g_ac.idle_tssi_meas = p->phy_rev == 18 ?
 			      b43_phy_ac_rev18_idle_tssi_meas : NULL;
 	g_ac.tx_limits = p->phy_rev == 18 ? b43_phy_ac_rev18_tx_limits : NULL;

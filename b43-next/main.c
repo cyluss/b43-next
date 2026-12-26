@@ -376,6 +376,15 @@ static struct ieee80211_channel b43_5ghz_acphy_chantable[] = {
 	CHAN5G(165, 0),
 };
 
+/* The channels that were compared with the captures of the BCM43602. */
+static struct ieee80211_channel b43_5ghz_bcm43602_chantable[] = {
+	CHAN5G(36, 0),		CHAN5G(40, 0),
+	CHAN5G(44, 0),		CHAN5G(48, 0),
+	CHAN5G(149, 0),		CHAN5G(153, 0),
+	CHAN5G(157, 0),		CHAN5G(161, 0),
+	CHAN5G(165, 0),
+};
+
 /* The HT-PHY's: the channels radio_2059.c has tuning values for. */
 static struct ieee80211_channel b43_5ghz_htphy_chantable[] = {
 	CHAN5G(36, 0),		CHAN5G(40, 0),
@@ -5508,6 +5517,35 @@ static int b43_ac_switch_band(struct b43_wldev *dev, bool gmode)
 	return 0;
 }
 
+/*
+ * A band change that leaves the PHY and the radio on, for fw.layout.tune_only.
+ * macOS changes the core's GMODE bit and does not reset the PHY, then it sets
+ * the channel up as within a band. A full init here counts as a first bring-up,
+ * and that leaves out the TX and RX IQ calibrations of the channel.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g149-80,
+ *   vfio-sta-5g36-40, vfio-sta-5g36-80; 43 band changes]
+ */
+static int b43_tune_band(struct b43_wldev *dev, bool gmode)
+{
+	int err;
+
+	dev->phy.gmode = gmode;
+#ifdef CONFIG_B43_NEXT_BCMA
+	bcmn_awrite32(dev->dev->bdev, BCMN_IOCTL,
+		      (bcmn_aread32(dev->dev->bdev, BCMN_IOCTL) &
+		       ~B43_BCMA_IOCTL_GMODE) |
+		      (gmode ? B43_BCMA_IOCTL_GMODE : 0));
+#endif
+	err = b43_bsinit(dev);
+	if (err)
+		return err;
+	if (gmode)
+		b43_short_slot_timing_disable(dev);
+	else
+		b43_short_slot_timing_enable(dev);
+	return 0;
+}
+
 /* Expects wl->mutex locked */
 static int b43_switch_band(struct b43_wldev *dev,
 			   struct ieee80211_channel *chan)
@@ -5542,6 +5580,9 @@ static int b43_switch_band(struct b43_wldev *dev,
 
 	b43dbg(dev->wl, "Switching to %s GHz band\n",
 	       band_to_string(chan->band));
+
+	if (dev->fw.layout.tune_only)
+		return b43_tune_band(dev, gmode);
 
 	/* Some new devices don't need disabling radio for band switching */
 	if (!(phy->type == B43_PHYTYPE_N && phy->rev >= 3))
@@ -5851,6 +5892,9 @@ static int b43_phy_recycle(struct b43_wldev *dev)
 {
 	int err;
 
+	if (dev->fw.layout.tune_only)
+		return b43_switch_channel(dev, dev->phy.channel);
+
 	if (dev->phy.type != B43_PHYTYPE_HT)
 		b43_software_rfkill(dev, true);
 	err = b43_phy_init(dev);
@@ -6016,7 +6060,8 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		 * recycle, without the calibrations: only the init sets the
 		 * width up.
 		 */
-		if (phy->type == B43_PHYTYPE_HT && wl->cck_scanning &&
+		if ((phy->type == B43_PHYTYPE_HT || dev->fw.layout.tune_only) &&
+		    wl->cck_scanning &&
 		    dev->tuned_chandef.chan &&
 		    (dev->scan_detuned ||
 		     !cfg80211_chandef_identical(&dev->tuned_chandef,
@@ -8469,17 +8514,22 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_AQL);
 		hw->max_tx_aggregation_subframes = IEEE80211_MAX_AMPDU_BUF_HT;
 		hw->max_rx_aggregation_subframes = IEEE80211_MAX_AMPDU_BUF_HT;
-		/*
-		 * The BCM43602 offers no 5 GHz band yet. set_channel refuses
-		 * 5 GHz there only after mac80211 has switched the band. The
-		 * init then fails, and the restart of the controller can fail.
-		 */
-		if (have_5ghz_phy && !bcm43602) {
+		if (have_5ghz_phy) {
 			struct ieee80211_supported_band *band =
 				&dev->wl->band_5ghz_ac;
 
 			*band = b43_band_5GHz_acphy;
 			b43_ac_set_ht_vht_cap(dev, band);
+			/*
+			 * set_channel of the BCM43602 refuses the other
+			 * channels only after mac80211 has switched the band,
+			 * and then the init fails.
+			 */
+			if (bcm43602) {
+				band->channels = b43_5ghz_bcm43602_chantable;
+				band->n_channels =
+					ARRAY_SIZE(b43_5ghz_bcm43602_chantable);
+			}
 			hw->wiphy->bands[NL80211_BAND_5GHZ] = band;
 		}
 	} else

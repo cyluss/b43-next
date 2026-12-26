@@ -2301,7 +2301,7 @@ static u16 b43_phy_ac_locale_ceiling(struct b43_phy_ac *ac)
 				    ac->cal_channel);
 }
 
-static u16 b43_phy_ac_locale_20in_ceiling(struct b43_phy_ac *ac)
+u16 b43_phy_ac_locale_20in_ceiling(struct b43_phy_ac *ac)
 {
 	if (ac->cal_width == NL80211_CHAN_WIDTH_20)
 		return 0;
@@ -3607,7 +3607,7 @@ void b43_phy_ac_coeff_bank_lut(struct b43_wldev *dev)
  * On 2.4 GHz wl 7.14 keeps the 20 MHz values at 40 MHz (RT-AC66U B1,
  * ch6/20 and ch6/40); the doubling is a 5 GHz one.
  */
-static void b43_phy_ac_coeff_bank_0250(struct b43_wldev *dev)
+void b43_phy_ac_coeff_bank_0250(struct b43_wldev *dev)
 {
 	const enum b43_ppr_bw bw = b43_ppr_bw(dev->wl->hw->conf.chandef.width);
 	bool wide = bw != B43_PPR_BW_20 &&
@@ -4947,6 +4947,7 @@ void b43_phy_ac_agc_regs_get(struct b43_wldev *dev, unsigned int core,
 	r->tbl = g[0].biq1 << 13 | g[0].biq0 << 10 | 2 << 6 |
 		 g[0].lna2 << 3 | g[0].lna1;
 	r->move = b->move;
+	r->ee = b43_phy_ac_agc_ee(dev, core);
 }
 
 /*
@@ -5005,8 +5006,7 @@ void b43_phy_ac_agc_regs_write(struct b43_wldev *dev, unsigned int core,
 				(w[1] & 0x0f00) + 0x0100);
 	}
 
-	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x0003,
-			b43_phy_ac_agc_ee(dev, core) & 0x0003);
+	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x0003, r->ee & 0x0003);
 }
 
 static void

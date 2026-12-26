@@ -356,10 +356,11 @@ struct b43_phy_ac_tx_limit {
 
 struct b43_phy_ac {
 	/*
-	 * The 2.4 GHz TX gain table where it is not the usual one, set by
+	 * The TX gain table of a band where it is not the usual one, set by
 	 * the prepare_structs op of the PHY revision; NULL otherwise.
 	 */
 	const u16 (*txgain_2g)[3];
+	const u16 (*txgain_5g)[3];
 	/*
 	 * The idle-TSSI measurement of the calibration where it is not the
 	 * usual one, set as the tables above; NULL otherwise.
@@ -462,6 +463,8 @@ struct b43_phy_ac {
 	 * starts at 41.
 	 */
 	u16 crs_low;
+	/* Rev 18: 0x0250 and 0x0261-0x0263 have the values of 40 and 80 MHz. */
+	bool bank_wide;
 	/* RX-IQ accumulators of the measurement, consumed by the solve. */
 	struct b43_phy_ac_iq_acc iq_acc[B43_PHY_AC_MAX_CORES];
 	/*
