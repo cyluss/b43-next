@@ -208,8 +208,10 @@ static int bcmn_host_pci_probe(struct pci_dev *dev,
 
 	/* Scan bus to find out generation of PCIe core */
 	err = bcmn_bus_scan(bus);
-	if (err)
+	if (err) {
+		bcmn_unregister_cores(bus);
 		return err;
+	}
 
 	if (bcmn_find_core(bus, BCMN_CORE_PCIE2))
 		bus->host_is_pcie2 = true;
