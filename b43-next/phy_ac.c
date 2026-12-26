@@ -1101,16 +1101,22 @@ static const struct b43_phy_ac_cal_parms b43_phy_ac_cal_parms_def[] = {
 		.tone = { 4, -4 }, .num_tones = 2,
 		.search_tone = 4, .search_nsamp = 0x27,
 		.iqest_nsamp = 0x4000,
+		.txiqlo_ladders = 0x3, .txiq_ladders = 0x7,
+		.txiq_gaincurve = true,
 	},
 	[B43_PPR_BW_40] = {
 		.tone = { 4, -4 }, .num_tones = 2,
 		.search_tone = 4, .search_nsamp = 0x4f,
 		.iqest_nsamp = 0x4000,
+		.txiqlo_ladders = 0x3, .txiq_ladders = 0x7,
+		.txiq_gaincurve = true,
 	},
 	[B43_PPR_BW_80] = {
 		.tone = { 4, -4, 12, -12, 16, -16 }, .num_tones = 6,
 		.search_tone = 4, .search_nsamp = 0x9f,
 		.iqest_nsamp = 0x3000,
+		.txiqlo_ladders = 0x3, .txiq_ladders = 0x7,
+		.txiq_gaincurve = true,
 	},
 };
 
@@ -7500,6 +7506,8 @@ static void b43_phy_ac_txcal_setup(struct b43_wldev *dev)
  *   after chain 0 of txiq_run()                       chain 1
  *   after chain 1 of txiq_run(), if chain 2 is wired  chain 2
  *
+ * The ladder masks of b43_phy_ac_cal_parms() say which of them a chip loads.
+ *
  * The bbmult of b43_txcal_ladder() is the one of the chain's calibration
  * TX gain: 64 gives the ladder the 5 GHz captures load for chain 0 and the
  * 2.4 GHz end state of wl 7.14, 60 the one they load for the chains
@@ -7571,6 +7579,7 @@ static void b43_phy_ac_txcal_tone_play(struct b43_wldev *dev, bool lo)
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
 
 	static const u16 zero[2];
+	const struct b43_phy_ac_cal_parms *p = b43_phy_ac_cal_parms(dev);
 	unsigned int c;
 
 	b43_phy_force_clock(dev, true);
@@ -7601,7 +7610,8 @@ static void b43_phy_ac_txcal_tone_play(struct b43_wldev *dev, bool lo)
 		b43_phy_maskset(dev, B43_PHY_AC_AFE_C1 + st, (u16)~0x0400, 0x0400);
 	}
 
-	b43_phy_ac_gain_ladder_write(dev, 0);
+	if ((lo ? p->txiqlo_ladders : p->txiq_ladders) & BIT(0))
+		b43_phy_ac_gain_ladder_write(dev, 0);
 }
 
 /*
@@ -7723,7 +7733,8 @@ static const struct {
 /*
  * b43_phy_ac_txiqlo_cmds[] on each of the three chains whatever the
  * coremask, the chain in the command's top nibble, with the ladder of
- * chains 1 and 2 loaded before them, chain 2's on a first bring-up only.
+ * chains 1 and 2 loaded before them, those of txiqlo_ladders, and chain 2's
+ * on a first bring-up too.
  * Then each chain's results go to its coefficient cells at 0x60 + 4 * core,
  * IQ at +0 and LO at +2, and again 0x10 above.
  * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
@@ -7734,16 +7745,19 @@ static const struct {
 static void b43_phy_ac_txiqlo_run(struct b43_wldev *dev)
 {
 	B43_AC_FN();
+	u8 ladders = b43_phy_ac_cal_parms(dev)->txiqlo_ladders;
 	unsigned int core, i;
 
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
 
+	if (dev->phy.ac->status_mask & B43_PHY_AC_STATE_FIRST_BRINGUP)
+		ladders |= BIT(2);
+
 	for (core = 0; core < B43_PHY_AC_MAX_CORES; core++) {
 		const u16 clr[2] = { 0x43 + 8 * core, 0x44 + 8 * core };
 
-		if (core == 1 ||
-		    (core == 2 && (dev->phy.ac->status_mask &
-				   B43_PHY_AC_STATE_FIRST_BRINGUP)))
+		/* txcal_tone_play() has loaded chain 0's */
+		if (core && ladders & BIT(core))
 			b43_phy_ac_gain_ladder_write(dev, core);
 
 		for (i = 0; i < ARRAY_SIZE(b43_phy_ac_txiqlo_cmds); i++) {
@@ -7969,7 +7983,8 @@ static void b43_phy_ac_cal_chain_restore(struct b43_wldev *dev, bool with_tune)
 
 	/* 3g: read the chains' gain curve entries, full variant only. */
 	if (with_tune) {
-		b43_phy_ac_read_chain_gaincurves(dev);
+		if (b43_phy_ac_cal_parms(dev)->txiq_gaincurve)
+			b43_phy_ac_read_chain_gaincurves(dev);
 
 		/* 3h: peek and clear bit 0 of 0x?78 on every silicon core */
 		for (core = 0; core < dev->phy.ac->num_cores; core++) {
@@ -8144,7 +8159,8 @@ static void b43_phy_ac_txcal_gain_load(struct b43_wldev *dev)
 
 /*
  * The IQ commands of b43_phy_ac_txiqlo_cmds[], 0x?084 then 0x?056, on each
- * chain, the ladder of the next chain loaded after a chain if it is wired.
+ * chain, the ladder of the next chain loaded after a chain if it is wired and
+ * in txiq_ladders.
  * Both commands commit at the same cell, so txiqlo_res ends up with the
  * second's result.
  * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
@@ -8158,6 +8174,7 @@ static void b43_phy_ac_txiq_run(struct b43_wldev *dev)
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
 
 	static const u16 cmds[] = { 0x0084, 0x0056 };
+	u8 ladders = b43_phy_ac_cal_parms(dev)->txiq_ladders;
 	unsigned int core, i;
 
 	for (core = 0; core < B43_PHY_AC_MAX_CORES; core++) {
@@ -8167,7 +8184,8 @@ static void b43_phy_ac_txiq_run(struct b43_wldev *dev)
 				(u16)(core * 0x200), NULL, 0,
 				(u16)(0x80 + 7 * core), 2,
 				(u16)(0x40 + 8 * core));
-		if (dev->phy.ac->coremask & ~GENMASK(core, 0))
+		if (ladders & BIT(core + 1) &&
+		    dev->phy.ac->coremask & ~GENMASK(core, 0))
 			b43_phy_ac_gain_ladder_write(dev, core + 1);
 	}
 }

@@ -367,6 +367,14 @@ struct b43_phy_ac_cal_parms {
 	u8 search_nsamp;
 	/* PHY 0x0272 of an RX IQ measurement, its sample count. */
 	u16 iqest_nsamp;
+	/*
+	 * The chains whose gain ladder the first and the second TX calibration
+	 * load, a bit each, and whether the second one reads the gain curve
+	 * entries again.
+	 */
+	u8 txiqlo_ladders;
+	u8 txiq_ladders;
+	bool txiq_gaincurve;
 };
 
 struct b43_phy_ac {
