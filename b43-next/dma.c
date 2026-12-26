@@ -1181,7 +1181,7 @@ struct b43_dmaring *b43_setup_dmaring(struct b43_wldev *dev,
 	size_t nr_slots;
 
 	if (for_tx)
-		nr_slots = B43_TXRING_SLOTS;
+		nr_slots = dev->fw.layout.tx_slots ?: B43_TXRING_SLOTS;
 	else
 		nr_slots = B43_RXRING_SLOTS;
 
@@ -1220,6 +1220,13 @@ struct b43_dmaring *b43_setup_dmaring(struct b43_wldev *dev,
 	if (for_tx) {
 		/* An entry of txhdr_cache for each TX_SLOTS_MIN slots */
 		BUILD_BUG_ON(B43_TXRING_SLOTS % TX_SLOTS_MIN != 0);
+		/* tx_slots of the firmware layout must fit too. */
+		if (B43_WARN_ON(nr_slots % TX_SLOTS_MIN ||
+				nr_slots * (type == B43_DMA_64BIT ?
+					    sizeof(struct b43_dmadesc64) :
+					    sizeof(struct b43_dmadesc32)) >
+				b43_dma_ringmemsize(ring)))
+			goto err_kfree_meta;
 
 		if (b43_dma_noncoherent(dev)) {
 			ring->txhdr_cache = dma_alloc_coherent(dev->dev->dma_dev,
@@ -1523,8 +1530,9 @@ static u16 cookie_fifo(const struct b43_dmaring *ring, int slot)
 						 FIELD_MAX(B43_COOKIE_FIFO_COUNT));
 }
 
-static struct b43_dmaring *parse_cookie_fifo(struct b43_wldev *dev,
-					     u16 cookie, int *slot);
+static struct b43_dmaring *
+parse_cookie_fifo(struct b43_wldev *dev, const struct b43_txstatus *status,
+		  int *slot);
 
 /* Generate a cookie for the TX header. */
 static u16 generate_cookie(struct b43_dmaring *ring, int slot)
@@ -1549,15 +1557,17 @@ static u16 generate_cookie(struct b43_dmaring *ring, int slot)
 	return cookie;
 }
 
-/* Inspect a cookie and find out to which controller/slot it belongs. */
+/* Find out to which controller/slot the cookie of a TX status belongs. */
 static
-struct b43_dmaring *parse_cookie(struct b43_wldev *dev, u16 cookie, int *slot)
+struct b43_dmaring *parse_cookie(struct b43_wldev *dev,
+				 const struct b43_txstatus *status, int *slot)
 {
 	struct b43_dma *dma = &dev->dma;
 	struct b43_dmaring *ring = NULL;
+	u16 cookie = status->cookie;
 
 	if (dev->fw.layout.hdr->tx_cookie_fifo)
-		return parse_cookie_fifo(dev, cookie, slot);
+		return parse_cookie_fifo(dev, status, slot);
 
 	switch (cookie & 0xF000) {
 	case 0x1000:
@@ -2239,20 +2249,40 @@ static int tx_frame_slots(struct b43_dmaring *ring, int slot)
 }
 
 /*
- * The ring holds more frames than the counter counts. Statuses come in the
- * order of the ring, so the oldest frame that matches is the one.
+ * An MPDU of a session has its sequence number from mac80211, and the status
+ * holds that of its first MPDU.
  */
-static struct b43_dmaring *parse_cookie_fifo(struct b43_wldev *dev,
-					     u16 cookie, int *slot)
+static bool dma_txstatus_starts_at(const struct b43_txstatus *status,
+				   struct sk_buff *skb)
+{
+	if (status->mpdu_index || !skb || b43_dma_ptr_is_poisoned(skb) ||
+	    !(IEEE80211_SKB_CB(skb)->flags & IEEE80211_TX_CTL_AMPDU))
+		return true;
+	return b43_dma_skb_seq(skb) == status->ba_ssn;
+}
+
+/*
+ * The ring holds more frames than the counter counts. Statuses come in the
+ * order of the ring, so the oldest frame that matches is the one. An A-MPDU
+ * can have as many frames as the counter counts. When its status got lost, the
+ * next status has the same counter, and only the sequence number tells the two
+ * apart.
+ */
+static struct b43_dmaring *
+parse_cookie_fifo(struct b43_wldev *dev, const struct b43_txstatus *status,
+		  int *slot)
 {
 	struct b43_dmaring *rings[] = {
 		dev->dma.tx_ring_AC_BK, dev->dma.tx_ring_AC_BE,
 		dev->dma.tx_ring_AC_VI, dev->dma.tx_ring_AC_VO,
 		dev->dma.tx_ring_mcast,
 	};
-	unsigned int fifo = FIELD_GET(B43_COOKIE_FIFO_NR, cookie);
+	unsigned int fifo = FIELD_GET(B43_COOKIE_FIFO_NR, status->cookie);
+	struct b43_dmadesc_meta *meta;
 	struct b43_dmaring *ring;
+	u16 cookie = status->cookie;
 	int s, n, used;
+	bool match;
 
 	ring = fifo < ARRAY_SIZE(rings) ? rings[fifo] : NULL;
 	if (unlikely(!ring)) {
@@ -2262,20 +2292,28 @@ static struct b43_dmaring *parse_cookie_fifo(struct b43_wldev *dev,
 	}
 
 	cookie &= B43_COOKIE_FIFO_NR | B43_COOKIE_FIFO_COUNT;
+	*slot = -1;
 	s = first_used_slot(ring);
 	for (used = 0; used < ring->used_slots; used += n) {
-		if (cookie_fifo(ring, s) == cookie) {
+		match = cookie_fifo(ring, s) == cookie;
+		if (match && *slot < 0)
 			*slot = s;
-			return ring;
-		}
 		n = tx_frame_slots(ring, s);
 		if (!n)
 			break;
+		if (match) {
+			ring->ops->idx2desc(ring, (s + n - 1) % ring->nr_slots,
+					    &meta);
+			if (dma_txstatus_starts_at(status, meta->skb)) {
+				*slot = s;
+				break;
+			}
+		}
 		s = (s + n) % ring->nr_slots;
 	}
-	b43dbg(dev->wl, "TX status cookie 0x%04X matches no frame on DMA ring %d (%d slots used)\n",
-	       cookie, ring->index, ring->used_slots);
-	*slot = -1;
+	if (*slot < 0)
+		b43dbg(dev->wl, "TX status cookie 0x%04X matches no frame on DMA ring %d (%d slots used)\n",
+		       cookie, ring->index, ring->used_slots);
 	return ring;
 }
 
@@ -2461,7 +2499,7 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 	int slot, firstused;
 	bool last = false;
 
-	ring = parse_cookie(dev, status->cookie, &slot);
+	ring = parse_cookie(dev, status, &slot);
 	if (unlikely(!ring))
 		return false;
 	ops = ring->ops;
@@ -2612,7 +2650,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 	int skip;
 	static u8 err_out1;
 
-	ring = parse_cookie(dev, status->cookie, &slot);
+	ring = parse_cookie(dev, status, &slot);
 	if (unlikely(!ring)) {
 		b43_txstatus_dump(dev, status);
 		return NULL;

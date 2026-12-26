@@ -247,10 +247,19 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * amt_bssid_ta: macOS, which runs 937, sets this flag on every BSSID row
  * (bcm43602-rev1/macbook-pro-2015, #59645 of vfio-sta-2g6-20/vfio-boot). No
  * test shows that the chip needs it.
- * ampdu, txbf: off, not tested with this code.
  * tune_only: macOS starts the radio once, with the interface, and not at the
  * channel changes after it. The microcode has no part in this, so both rows
  * have it.
+ * ampdu_mpdus, tx_slots: an A-MSDU of two takes three slots, so 256 slots hold
+ * 85 of them. With 64 in the air too few waited for the next A-MPDU. On
+ * channel 36 at 80 MHz it had 44 on average, and with 512 slots 58.
+ * ampdu_agg: the vendor driver of the agcombo sets the bit on the MPDUs of a
+ * session, 0x45c0 in vd625-agcombo/rxtx-1s-ht20-40-80.zip. On channel 36 at
+ * 80 MHz an upload made 439 Mbit/s with it and 406 without. It is not known
+ * why.
+ * rx_lazy: the captures write B43_MMIO_RX_LAZY with 32 frames or 100 us. b43
+ * writes its default of 300 us, with which a download was faster.
+ * txbf: off, not tested here.
  * unknown: the rest is assumed to be as on ucode42. The template and shared
  * memory offsets are not known.
  */
@@ -260,6 +269,8 @@ static const struct b43_fw_range b43_fw_revs_ucode49[] = {
 		      .new_kidx_api = true, .g_chanid_number = true,
 		      .kidx_empty_zero = true, .sec_algo_d11 = true,
 		      .dfq_valid = true, .amt_bssid_ta = true,
+		      .ampdu = true, .ampdu_mpdus = 64, .tx_slots = 512,
+		      .ampdu_agg = true, .rx_lazy = true,
 		      .tune_only = true, .unknown = true } },
 	{ 0, 0xffff, { B43_FW_AC, .tune_only = true, .unknown = true } },
 };

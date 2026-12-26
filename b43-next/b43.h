@@ -867,9 +867,10 @@ struct b43_stats {
  * owed says an MPDU was lost for good: the BAR must release the recipient's
  * reorder buffer up to target (the highest such MPDU + 1), but never past
  * an MPDU still pending, or the recipient drops that one as old. hole is the
- * lowest sequence number the BAR has not released yet.
+ * lowest sequence number the BAR has not released yet. pend[] has room for
+ * all MPDUs of the largest A-MPDU (fw.layout.ampdu_mpdus).
  */
-#define B43_AMPDU_RESEND_MAX	32
+#define B43_AMPDU_RESEND_MAX	64
 struct b43_ampdu_bar {
 	u16 pend[B43_AMPDU_RESEND_MAX];
 	u8 npend;

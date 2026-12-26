@@ -7302,7 +7302,7 @@ static void b43_rx_lazy_init(struct b43_wldev *dev)
 	u32 frames = timeout ? 32 : 1;
 
 	if (b43_using_pio_transfers(dev) || dev->dev->core_rev < 16 ||
-	    dev->dev->core_rev > 30)
+	    (dev->dev->core_rev > 30 && !dev->fw.layout.rx_lazy))
 		return;
 	b43_write32(dev, B43_MMIO_RX_LAZY,
 		    FIELD_PREP(B43_RX_LAZY_FRAMES, frames) |
