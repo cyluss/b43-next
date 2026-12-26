@@ -404,14 +404,25 @@ static const u16 *b43_phy_ac_rev18_pa2ga(struct b43_wldev *dev,
 #endif
 }
 
-/* The four words of 5 GHz sub-band @grp, as b43_phy_ac_rev18_pa2ga(). */
+/*
+ * The four words of 5 GHz sub-band @grp for the channel width, as
+ * b43_phy_ac_rev18_pa2ga().
+ */
 static const u16 *b43_phy_ac_rev18_pa5ga(struct b43_wldev *dev,
 					 unsigned int core, unsigned int grp)
 {
 #ifdef CONFIG_B43_NEXT_KERNEL_BUS
 	return NULL;
 #else
-	return &dev->dev->bus_sprom->core_pwr_info[core].pa5ga_r12[grp * 4];
+	const struct ssbn_sprom_core_pwr_info *pi =
+		&dev->dev->bus_sprom->core_pwr_info[core];
+	const u16 *pa[] = {
+		[B43_PPR_BW_20] = pi->pa5ga_r12,
+		[B43_PPR_BW_40] = pi->pa5ga_r12_bw40,
+		[B43_PPR_BW_80] = pi->pa5ga_r12_bw80,
+	};
+
+	return &pa[b43_ppr_bw(dev->phy.ac->cal_width)][grp * 4];
 #endif
 }
 
@@ -607,16 +618,21 @@ static u16 b43_phy_ac_rev18_post_rfseq_misc_setup(struct b43_wldev *dev)
 }
 
 /*
- * As b43_phy_ac_coeff_bank_init(), without two of its groups. macOS writes
+ * As b43_phy_ac_coeff_bank_init(), without one of its groups. macOS writes
  * 0x0250 and 0x0261-0x0263 only when the width changes, so never on 2.4 GHz at
  * 20 MHz, and never accesses 0x034d-0x0353, 0x028d, 0x04d7 and 0x04db.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015, all four captures]
  */
 static void b43_phy_ac_rev18_coeff_bank_init(struct b43_wldev *dev)
 {
+	bool wide = dev->phy.ac->cal_width != NL80211_CHAN_WIDTH_20;
+
 	B43_AC_FN();
 
 	b43_phy_ac_coeff_bank_lut(dev);
+	if (wide || dev->phy.ac->bank_wide)
+		b43_phy_ac_coeff_bank_0250(dev);
+	dev->phy.ac->bank_wide = wide;
 	b43_phy_ac_coeff_bank_0312(dev);
 	b43_phy_ac_coeff_bank_cores(dev);
 }
@@ -894,8 +910,27 @@ static void b43_phy_ac_rev18_rfseq_second_setup(struct b43_wldev *dev)
 	{
 		unsigned int core;
 		unsigned int num_cores = dev->phy.ac->num_cores;
-		const u16 (*cmd_tbl)[8] = b43_actab_rfseq_2_cmd[0];
-		const u16 (*dly_tbl)[8] = b43_actab_rfseq_2_dly[0];
+		bool wide = dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80;
+		const u16 (*cmd_tbl)[8] = b43_actab_rfseq_2_cmd[wide];
+		const u16 (*dly_tbl)[8] = wide ? b43_actab_rfseq_2_dly_rev18_bw80 :
+						 b43_actab_rfseq_2_dly[0];
+
+		/*
+		 * At 80 MHz the sequence opens with three 48-bit cells of
+		 * table 0x14, one write each; absent at 20 and 40 MHz.
+		 */
+		if (wide) {
+			static const u16 t14_bw80[3][3] = {
+				{ 0x0fd2, 0x0096, 0x0000 },
+				{ 0x0fc2, 0x0086, 0x0000 },
+				{ 0x0fd2, 0x0086, 0x0000 },
+			};
+			unsigned int k;
+
+			for (k = 0; k < ARRAY_SIZE(t14_bw80); k++)
+				b43_actab_write_bulk(dev, 0x0014, 0x0030 + k,
+						     48, 1, t14_bw80[k]);
+		}
 
 		for (core = 0; core < num_cores && core < 3; core++) {
 			u16 cmd_off = (u16)(0x0030 + core * 0x10);
@@ -910,8 +945,8 @@ static void b43_phy_ac_rev18_rfseq_second_setup(struct b43_wldev *dev)
 }
 
 /*
- * As b43_phy_ac_farrow_setup() at 20 MHz, but bit 5 of 0x0199 and 0x01a0 is
- * clear, and macOS changes core 1's word one field at a time.
+ * As b43_phy_ac_farrow_setup(), but bit 5 of 0x0199 and 0x01a0 is clear at
+ * every width, and macOS changes core 1's word one field at a time.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
  *   321766-321780]
  */
@@ -923,11 +958,28 @@ static void b43_phy_ac_rev18_farrow_setup(struct b43_wldev *dev,
 	const struct b43_phy_ac_farrow_mode *m =
 		b43_current_band(dev->wl) == NL80211_BAND_2GHZ ?
 		&b43_phy_ac_farrow_mode_2g_20 : &b43_phy_ac_farrow_mode_20_40;
-	unsigned int freq = channel->center_freq;
+	const struct cfg80211_chan_def *chandef = &dev->wl->hw->conf.chandef;
+	enum nl80211_chan_width width = b43_phy_ac_width(chandef);
+	unsigned int freq;
 	u32 ratio, dphase;
 	u16 mu;
 
 	B43_PHY_AC_REQUIRE_HELD(dev, 0);
+
+	/*
+	 * The operating channel's centre frequency, and the mode that goes
+	 * with the width. A 20 MHz channel is centred on itself; a bonded one
+	 * is centred on chandef.center_freq1, which is the only place the
+	 * bonded centre exists.
+	 */
+	if (width == NL80211_CHAN_WIDTH_80) {
+		m = &b43_phy_ac_farrow_mode_80;
+		freq = chandef->center_freq1;
+	} else if (width == NL80211_CHAN_WIDTH_40) {
+		freq = chandef->center_freq1;
+	} else {
+		freq = channel->center_freq;
+	}
 
 	ratio = (u32)DIV_ROUND_CLOSEST(freq * m->mul * (1u << 18), m->div);
 	dphase = (u32)DIV_ROUND_CLOSEST_ULL(m->dphase_num, m->mul * freq);
@@ -1042,10 +1094,10 @@ void b43_phy_ac_rev18_op_pwork_60sec(struct b43_wldev *dev)
 }
 
 /*
- * As b43_phy_ac_chanspec_tail() at 20 MHz, but a start with no noise sample
- * takes the constant CRS index (macOS writes 0x3a after each of the 31 chip
- * starts in the four sta captures), the ten raw values are those of rev 18, and
- * it ends with radio 0x08ec.
+ * As b43_phy_ac_chanspec_tail(), but a start with no noise sample takes the
+ * constant CRS index (macOS writes 0x3a after each of the 31 chip starts in the
+ * four sta captures), the ten raw values are those of rev 18, and it ends with
+ * radio 0x08ec.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
  *   321923-322014]
  */
@@ -1060,8 +1112,10 @@ static void b43_phy_ac_rev18_chanspec_tail(struct b43_wldev *dev)
 		0x0edb, 0x01cb, 0x0003, 0x0d1d, 0x0192,
 		0x0003, 0x0c33, 0x00f3, 0x0003, 0x0076,
 	};
+	/* Rev 1 has 0x0100 at 80 MHz. macOS has 0x00bf at every width. */
 	u16 gain = b43_current_band(dev->wl) == NL80211_BAND_5GHZ ? 0x00bf :
 								    0x00ff;
+	u16 sb = b43_phy_ac_chanspec_sb(dev->phy.ac->chanspec);
 	unsigned int crs_idx;
 	unsigned int i;
 
@@ -1072,13 +1126,35 @@ static void b43_phy_ac_rev18_chanspec_tail(struct b43_wldev *dev)
 	 * sub-band change resets it to the floor.
 	 */
 	if (dev->phy.ac->status_mask & B43_PHY_AC_STATE_FIRST_BRINGUP ||
-	    !dev->phy.ac->crs_ring_len)
-		crs_idx = 4;	/* 0x3a, entry 4 of the ladder plus 4 */
-	else
+	    dev->phy.ac->cal_width != NL80211_CHAN_WIDTH_20 ||
+	    !dev->phy.ac->crs_ring_len) {
+		/*
+		 * First bring-up, or any bonded width: the observed constant,
+		 * 0x3a at 20 MHz, 0x3c at 40 and 0x3d at 80, the first CRS
+		 * value of every cold segment. On the ladder it is entry 4, 6
+		 * and 7 with the cold bump.
+		 */
+		static const u8 first_idx[3] = { 4, 6, 7 };
+
+		crs_idx = first_idx[b43_ppr_bw(dev->phy.ac->cal_width)];
+	} else
 		crs_idx = b43_phy_ac_crs_index(dev, 0);
 
-	b43_phy_maskset(dev, 0x0164, (u16)~0x0010, 0x0000);
-	b43_phy_maskset(dev, 0x030f, (u16)~0xc000, 0x0000);
+	/*
+	 * The clear of 0x0164 bit 4 is skipped at 80 MHz, where the bandwidth
+	 * selector left the bit clear: the stock driver writes it twice per
+	 * cycle at 20 and 40 MHz and once at 80.
+	 *
+	 * On channel 40 at 40 MHz, where the primary is the upper half, macOS
+	 * sets the bit and has 1 in bits 14 and 15 of 0x030f. This code takes
+	 * the two bits as the place of the primary in the block. No capture
+	 * has a primary above the lowest 20 MHz of an 80 MHz block.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g36-40;
+	 *   342497-342500]
+	 */
+	if (dev->phy.ac->cal_width != NL80211_CHAN_WIDTH_80)
+		b43_phy_maskset(dev, 0x0164, (u16)~0x0010, sb ? 0x0010 : 0x0000);
+	b43_phy_maskset(dev, 0x030f, (u16)~0xc000, sb << 14);
 
 	b43_phy_write(dev, 0x031c, gain);
 	b43_phy_write(dev, 0x031d, gain);
@@ -1244,14 +1320,17 @@ static void b43_phy_ac_rev18_channel_setup(struct b43_wldev *dev,
 	 * Second pass of set_analog_tx_lpf, on stage 8 only, under a lock
 	 * nested in the one above, hence the _locked variant.
 	 *
-	 * The first pass lays down 0x0db, and this one replaces stage 8 with
-	 * 0x16b. Rev 1 keeps 0x0db at 20 MHz.
-	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
-	 *   321685-321742]
+	 * This is where the bandwidth shows: the first pass lays down 0x0db on
+	 * every width, and this one replaces stage 8 with the base the width
+	 * selects. macOS writes 0x16b at 20 and 40 MHz and 0x1b3 at 80, on both
+	 * bands. Rev 1 has 0x0db, 0x123 and 0x16b.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20,
+	 *   vfio-sta-5g36-40, vfio-sta-5g36-80, vfio-sta-5g149-80]
 	 */
 	inner = b43_phy_ac_rev18_gate_lock(dev);
 	{
-		const u16 base = 0x016b;
+		static const u16 stage8_base[3] = { 0x016b, 0x016b, 0x01b3 };
+		u16 base = stage8_base[b43_ppr_bw(dev->phy.ac->cal_width)];
 
 		b43_phy_ac_set_analog_tx_lpf_locked(dev, 0x100,
 						    base & 7,
@@ -1267,17 +1346,30 @@ static void b43_phy_ac_rev18_channel_setup(struct b43_wldev *dev,
 
 	/*
 	 * Then unlock the outer gate so that the raw PHY writes that follow get
-	 * through.
+	 * through. 0x0197 and 0x0198 step once from 20 to 40 MHz and hold.
 	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
 	 *   321757-321765]
 	 */
-	b43_phy_write(dev, 0x0197, 0x0014);
-	b43_phy_write(dev, 0x0198, 0x0010);
-	b43_phy_write(dev, 0x02eb, 0x2055);
-	b43_phy_write(dev, 0x02ef, 0x2055);
-	b43_phy_write(dev, 0x02f7, 0x204d);
-	b43_phy_write(dev, 0x02f3, 0x204d);
-	b43_phy_write(dev, 0x0d32, 0x0014);
+	if (dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20) {
+		b43_phy_write(dev, 0x0197, 0x0014);
+		b43_phy_write(dev, 0x0198, 0x0010);
+		/* The same in the 20 MHz starts of all four captures. */
+		b43_phy_write(dev, 0x02eb, 0x2055);
+		b43_phy_write(dev, 0x02ef, 0x2055);
+		b43_phy_write(dev, 0x02f7, 0x204d);
+		b43_phy_write(dev, 0x02f3, 0x204d);
+		b43_phy_write(dev, 0x0d32, 0x0014);
+	} else {
+		b43_phy_write(dev, 0x0197, 0x001e);
+		b43_phy_write(dev, 0x0198, 0x0014);
+		b43_phy_write(dev, 0x02eb, 0x204d);
+		b43_phy_write(dev, 0x02ef, 0x204d);
+		b43_phy_write(dev, 0x02f7, 0x204d);
+		b43_phy_write(dev, 0x02f3, 0x204d);
+		b43_phy_write(dev, 0x0d32,
+			      dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_40 ?
+			      0x0280 : 0x0050);
+	}
 	b43_phy_ac_rev18_gate_unlock(dev, gate);
 
 	b43_phy_ac_rev18_farrow_setup(dev, new_channel);
@@ -1375,6 +1467,14 @@ void b43_phy_ac_rev18_op_channel_calibrate(struct b43_wldev *dev,
 	b43_phy_ac_rev18_post_switch_calibrations(dev);
 }
 
+/* PHY 0x17d4 follows the width. What it does is not known. */
+static u16 b43_phy_ac_rev18_17d4(struct b43_wldev *dev)
+{
+	static const u16 val[3] = { 0x0024, 0x0048, 0x00a0 };
+
+	return val[b43_ppr_bw(dev->phy.ac->cal_width)];
+}
+
 /*
  * As b43_phy_ac_pre_init_frontend(), without the per-core part:
  * b43_phy_ac_rev18_afe_stage() has done it. The registers written after the
@@ -1399,7 +1499,7 @@ static void b43_phy_ac_rev18_pre_init_frontend(struct b43_wldev *dev)
 	b43_phy_write(dev, 0x17d2, 0x001f);
 	b43_phy_write(dev, 0x17d1, 0xffff);
 	b43_phy_write(dev, 0x17d5, 0x0038);
-	b43_phy_write(dev, 0x17d4, 0x0024);
+	b43_phy_write(dev, 0x17d4, b43_phy_ac_rev18_17d4(dev));
 	b43_phy_write(dev, 0x17dc, 0x0031);
 	b43_phy_write(dev, 0x17d2, 0x0009);
 
@@ -1498,9 +1598,10 @@ static unsigned int b43_phy_ac_rev18_pa5g_group(u16 freq)
  *
  * Worked out from the captures and the SROM of the same card. It gives all 128
  * entries of the three cores on 2.4 GHz, where w2 is 0, and on the 5 GHz
- * channels 36 to 165, where w3 is 0. No band has both words.
+ * channels 36 to 165, where w3 is 0. No band has both words. 40 and 80 MHz on
+ * 5 GHz have words of their own.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20,
- *   vfio-sta-5g36-40]
+ *   vfio-sta-5g36-40, vfio-sta-5g36-80]
  */
 static void b43_phy_ac_rev18_est_pwr_lut(struct b43_wldev *dev,
 					 unsigned int core, unsigned int grp,
@@ -1633,9 +1734,7 @@ static void b43_phy_ac_rev18_afe_gain_regs(struct b43_wldev *dev,
 
 /*
  * As b43_phy_ac_op_adjust_txpower(), for the rev 18 functions it calls: the
- * shared one puts the est_pwr tables and 0x0070 back to what rev 1 has. The
- * port has 20 MHz only, so there is no pass for a 20 MHz cap in a wider
- * channel.
+ * shared one puts the est_pwr tables and 0x0070 back to what rev 1 has.
  */
 void b43_phy_ac_rev18_op_adjust_txpower(struct b43_wldev *dev)
 {
@@ -1645,6 +1744,12 @@ void b43_phy_ac_rev18_op_adjust_txpower(struct b43_wldev *dev)
 
 	b43_mac_suspend(dev);
 	b43_cal_begin(dev, B43_CAL_TXPWR);
+
+	/* The pass for the 20 MHz cap, see b43_phy_ac_txpwr_adjust(). */
+	if (b43_phy_ac_locale_20in_ceiling(ac)) {
+		ac->txpwr_pass2 = true;
+		b43_phy_ac_txpwr_recalc(dev);
+	}
 
 	b43_phy_ac_bss_cc_update(dev, B43_PHY_AC_CHAIN_TXPWR);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_BEACPWROFF_AC,
@@ -1659,6 +1764,10 @@ void b43_phy_ac_rev18_op_adjust_txpower(struct b43_wldev *dev)
 	b43_phy_ac_rev18_afe_gain_regs(dev, !(ac->status_mask &
 					      B43_PHY_AC_STATE_FIRST_BRINGUP));
 
+	if (ac->txpwr_pass2) {
+		ac->txpwr_pass2 = false;
+		b43_phy_ac_txpwr_recalc(dev);
+	}
 	b43_phy_ac_pwr_report(dev);
 	b43_mac_enable(dev);
 	ac->txpwr_adjust_due = false;
@@ -1729,7 +1838,7 @@ static void b43_phy_ac_rev18_rxgain_readback(struct b43_wldev *dev)
 					   locked[i].off, 6);
 	}
 	b43_phy_write(dev, 0x17dc, 0x0031);
-	b43_phy_write(dev, 0x17d4, 0x0024);
+	b43_phy_write(dev, 0x17d4, b43_phy_ac_rev18_17d4(dev));
 	b43_phy_ac_rev18_gate_unlock(dev, gate);
 }
 
@@ -2333,20 +2442,18 @@ static void b43_phy_ac_rev18_rxgain_init(struct b43_wldev *dev,
  * As b43_phy_ac_post_noise_shaping_rx_regprog(). The second gain setting has
  * one step of biq0 (3 dB) less than on rev 1. On 5 GHz macOS does not move a
  * step from biq0 to biq1, clears bits 6, 8 and 9 of radio 0x0045 and ends
- * 0x06ee with 6. The other widths were not compared and run the rev 1 code.
+ * 0x06ee with 6, at all three widths. Radio 0x0033 has 0xa0 at 40 MHz.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
  *   137673-137717 for channel 36]
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g36-40;
+ *   342973-343017]
  */
 static void b43_phy_ac_rev18_rx_regprog(struct b43_wldev *dev)
 {
 	bool band_2g = b43_current_band(dev->wl) == NL80211_BAND_2GHZ;
 	u16 rad_33 = b43_phy_ac_rev18_radio_33(dev);
+	bool bw40 = dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_40;
 	unsigned int core;
-
-	if (dev->phy.ac->cal_width != NL80211_CHAN_WIDTH_20) {
-		b43_phy_ac_post_noise_shaping_rx_regprog(dev);
-		return;
-	}
 
 	for (core = 0; core < dev->phy.ac->num_cores; core++) {
 		struct b43_phy_ac_agc_regs r;
@@ -2366,7 +2473,7 @@ static void b43_phy_ac_rev18_rx_regprog(struct b43_wldev *dev)
 		b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x000c,
 				r.ee & 0x000c);
 		b43_radio_maskset(dev, rad_33 + stride, (u16)~0x00f0,
-				  band_2g ? 0x00a0 : 0x00b0);
+				  band_2g || bw40 ? 0x00a0 : 0x00b0);
 	}
 }
 
@@ -2391,8 +2498,8 @@ static void b43_phy_ac_rev18_nshp_write(struct b43_wldev *dev, u16 off,
 }
 
 /*
- * As b43_phy_ac_op_switch_channel(), for 2.4 GHz and channels 36 to 48 at
- * 20 MHz, which were compared with the BCM43602 captures. macOS never selects
+ * As b43_phy_ac_op_switch_channel(), for 2.4 GHz at 20 MHz and channels 36 to
+ * 48, which were compared with the BCM43602 captures. macOS never selects
  * table 0x11, although the SROM carries rpcal, so b43_phy_ac_chan_tables() is
  * not called.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015, all four captures]
@@ -2406,7 +2513,7 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	const struct b43_phy_ac_channeltab_e_radio2069 *e2069;
 	struct b43_phy_ac_channeltab_e_radio2069 row;
 	struct b43_phy *phy = &dev->phy;
-	u16 off, gate;
+	u16 off, ifs, gate, freq, seccrs;
 	bool stale;
 
 	/*
@@ -2429,15 +2536,25 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	if (phy->radio_ver != 0x2069 || phy->radio_rev != 7)
 		return -ESRCH;
 
-	e2069 = b43_phy_ac_get_channeltab_e_r2069(dev, channel->center_freq);
+	/*
+	 * The table is keyed on the frequency the radio is tuned to, which for
+	 * a bonded configuration is the centre of the block: it has rows every
+	 * 10 MHz. The primary would pick a 20 MHz row and mistune the
+	 * synthesiser.
+	 */
+	freq = width == NL80211_CHAN_WIDTH_20 ? channel->center_freq
+					      : chandef->center_freq1;
+	e2069 = b43_phy_ac_get_channeltab_e_r2069(dev, freq);
 	if (!e2069)
 		return -ESRCH;
 
 	/*
-	 * Compared with the BCM43602 captures at 20 MHz only, on 2.4 GHz and on
+	 * Compared with the BCM43602 captures on 2.4 GHz at 20 MHz and on
 	 * channels 36 to 48.
 	 */
-	if (channel->center_freq > 5240 || width != NL80211_CHAN_WIDTH_20) {
+	if (channel->center_freq > 5240 ||
+	    (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
+	     width != NL80211_CHAN_WIDTH_20)) {
 		b43warn(dev->wl,
 			"AC-PHY rev 18: chip 0x%04x not validated at %u MHz, width %u\n",
 			dev->dev->chip_id, channel->center_freq,
@@ -2472,7 +2589,7 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	dev->phy.ac->tuned = false;
 	dev->phy.ac->cal_channel = channel->hw_value;
 	dev->phy.ac->cal_width = width;
-	dev->phy.ac->cal_freq = channel->center_freq;
+	dev->phy.ac->cal_freq = freq;
 	B43_AC_BLOCK(dev, "channel_state");
 	b43_phy_ac_crs_note_channel(dev);
 	b43_phy_ac_txpwr_recalc(dev);
@@ -2506,6 +2623,9 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	row = *e2069;
 	row.radio_raw[R2069_CHANTAB_065E] |= 0x0ff0;
 	b43_radio_2069_channel_setup(dev, &row);
+	/* Rev 1 has 0x010c here. */
+	if (width == NL80211_CHAN_WIDTH_80)
+		b43_radio_write(dev, 0x0146, 0x0108);
 	B43_AC_BLOCK(dev, "phy_channel_setup");
 	b43_phy_ac_rev18_channel_setup(dev, e2069, channel);
 
@@ -2723,12 +2843,22 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	b43_mac_enable(dev);
 	/*
 	 * Here the stock driver stops forcing the HT clock, which it holds
-	 * since the core reset, and writes the IFSCTL1 copy and IHR 0x06c6 with
-	 * the same value.
+	 * since the core reset, and writes two IFS registers of the IHR around
+	 * the IFSCTL1 copy. 0x06c6 takes the shm value. 0x06c8 is the secondary
+	 * carrier sense, which depends on the width and the primary's position
+	 * in the block (see b43_phy_ac_seccrs_mask()). 20 MHz leaves it alone.
+	 *
+	 * The IFSCTL1 copy depends on the width alone, 0x0f0f at 20 and 80 MHz and
+	 * 0x0303 at 40, the same value in both bytes. Why 40 MHz differs is not
+	 * known.
 	 */
 	bcmn_core_set_clockmode(dev->dev->bdev, BCMN_CLKMODE_DYNAMIC);
-	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_IFSCTL1, 0x0f0f);
-	b43_write16(dev, 0x06c6, 0x0f0f);
+	seccrs = b43_phy_ac_seccrs_mask(dev->phy.ac->chanspec);
+	if (seccrs)
+		b43_write16(dev, 0x06c8, seccrs);
+	ifs = (dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_40) ? 0x0303 : 0x0f0f;
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_IFSCTL1, ifs);
+	b43_write16(dev, 0x06c6, ifs);
 	b43_phy_maskset(dev, 0x0042, (u16)~0x8000, 0x8000);
 	b43_mhf_maskset(dev, 1, (u16)~0x0020, 0x0020);
 	b43_mac_suspend(dev);
