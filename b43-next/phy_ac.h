@@ -354,6 +354,21 @@ struct b43_phy_ac_tx_limit {
 	u8 nsts1;
 };
 
+/* What the calibrations of one channel width take from the PHY revision. */
+struct b43_phy_ac_cal_parms {
+	/*
+	 * The tones of the RX IQ measurement, one pass each, by their turn per
+	 * table entry in units of 4.5 degrees.
+	 */
+	s8 tone[6];
+	u8 num_tones;
+	/* The tone of the loopback gain search and its last table entry. */
+	s8 search_tone;
+	u8 search_nsamp;
+	/* PHY 0x0272 of an RX IQ measurement, its sample count. */
+	u16 iqest_nsamp;
+};
+
 /*
  * What the code shared by the PHY revisions takes from each of them. The steps
  * of the bring-up and of the channel switch that a revision does in its own way
@@ -367,6 +382,9 @@ struct b43_phy_ac_rev {
 	/* The low byte of 0x0071 and bit 10 of 0x0070 with the TX power control on */
 	u16 txpwrctrl_0071;
 	u16 txpwrctrl_0070;
+	/* The calibration parameters of a band, by enum b43_ppr_bw */
+	const struct b43_phy_ac_cal_parms *cal_parms_2g;
+	const struct b43_phy_ac_cal_parms *cal_parms_5g;
 	/* The CRS threshold registers, in the order of the stock driver */
 	const u16 *crs_regs;
 	/* The watchdog's peek writes the tone pair 0x0554/0x0555 */
@@ -730,6 +748,7 @@ bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 	B43_PHY_AC_REQUIRE(dev, B43_PHY_AC_STATE_HELD,			\
 			   B43_PHY_AC_STATE_HELD_FORBID | (forbid))
 
+extern const struct b43_phy_ac_cal_parms b43_phy_ac_rev1_cal_parms[];
 extern const struct b43_phy_ac_rev b43_phy_ac_rev1;
 extern const struct b43_phy_ac_rev b43_phy_ac_rev18;
 extern const struct b43_phy_operations b43_phyops_ac;
