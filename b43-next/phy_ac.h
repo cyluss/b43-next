@@ -354,6 +354,21 @@ struct b43_phy_ac_tx_limit {
 	u8 nsts1;
 };
 
+/* What the calibrations of one channel width take from the PHY revision. */
+struct b43_phy_ac_cal_parms {
+	/*
+	 * The tones of the RX IQ measurement, one pass each, by their turn per
+	 * table entry in units of 4.5 degrees.
+	 */
+	s8 tone[6];
+	u8 num_tones;
+	/* The tone of the loopback gain search and its last table entry. */
+	s8 search_tone;
+	u8 search_nsamp;
+	/* PHY 0x0272 of an RX IQ measurement, its sample count. */
+	u16 iqest_nsamp;
+};
+
 /*
  * What the code shared by the PHY revisions takes from each of them. The steps
  * of the bring-up and of the channel switch that a revision does in its own way
@@ -369,6 +384,8 @@ struct b43_phy_ac_rev {
 	 * quarter dBm before the margin. 0 takes that of the locale tables.
 	 */
 	u8 target_36_48[B43_PPR_BW_NUM];
+	/* The calibration parameters on 5 GHz by width, NULL for the usual ones */
+	const struct b43_phy_ac_cal_parms *cal_parms_5g[B43_PPR_BW_NUM];
 	/* The low byte of 0x0071 and bit 10 of 0x0070 with the TX power control on */
 	u16 txpwrctrl_0071;
 	u16 txpwrctrl_0070;
