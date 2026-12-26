@@ -211,13 +211,20 @@ build/beacon_irq_test: beacon_irq_test.c build/beacon_irq.inc $(B43)/b43.h
 	awk '/^#define B43_(MMIO_MACCMD|MMIO_GEN_IRQ_REASON|MACCMD_BEACON[01]_VALID|IRQ_BEACON|SHM_SH_BTL[01])[[:space:]]/' $(B43)/b43.h > build/beacon_regs.h
 	$(CC) -Wall -Werror -Ibuild -include build/beacon_regs.h $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/core_enable_test build/txstatus_test build/dma_ring_test build/beacon_irq_test
+build/tx_report.inc: $(B43)/xmit.c | build
+	sed -n '/^static void b43_fill_txstatus_rates_ac(/,/^}/p' $< > $@
+
+build/tx_report_test: tx_report_test.c build/tx_report.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/core_enable_test build/txstatus_test build/dma_ring_test build/beacon_irq_test build/tx_report_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
 	./build/core_enable_test
 	./build/txstatus_test
 	./build/dma_ring_test
 	./build/beacon_irq_test
+	./build/tx_report_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null

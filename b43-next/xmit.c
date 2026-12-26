@@ -2612,11 +2612,13 @@ bool b43_txstatus_mpdu_acked(const struct b43_txstatus *status,
  * rates are its blocks (b43_generate_txhdr_ac()). With one block, FIX_RATE,
  * only block 0's count is attempts (b43_txstatus_read_ac()).
  *
- * The counts of an A-MPDU's status are its MPDUs' attempts: mac80211 takes
- * them as the A-MPDU's, each times ampdu_len, so they are divided by the
- * MPDUs. Its last MPDU carries the A-MPDU's figures for rate control, once
- * the block ack bits of all of them are counted; the others only their
- * acknowledgement. A status that covers one MPDU, or none, has its own.
+ * The last MPDU of an A-MPDU's status carries the figures for rate control,
+ * the others only their acknowledgement. The figures are the MPDUs sent at
+ * block 0 and those acknowledged there, as the microcode counts them. The two
+ * counts belong together, but a status can hold attempts at MPDUs of another
+ * status: they agree with status->mpdus in the sum over many A-MPDUs only.
+ *
+ * The other MPDUs get the attempts divided by the MPDUs.
  */
 static void b43_fill_txstatus_rates_ac(struct ieee80211_tx_info *report,
 				       const struct b43_txstatus *status)
@@ -2627,10 +2629,17 @@ static void b43_fill_txstatus_rates_ac(struct ieee80211_tx_info *report,
 	if (report->flags & IEEE80211_TX_CTL_AMPDU) {
 		mpdus = max_t(unsigned int, status->mpdus, 1);
 		if (status->mpdu_index + 1 == mpdus) {
+			unsigned int tries = status->rate_tries[0];
+			unsigned int acked = status->rate0_acked;
+
+			if (mpdus == 1)
+				acked = max_t(unsigned int, acked, status->acked);
 			report->flags |= IEEE80211_TX_STAT_AMPDU;
-			report->status.ampdu_len = mpdus;
-			report->status.ampdu_ack_len = mpdus > 1 ?
-				mpdus - status->mpdus_lost : status->acked;
+			report->status.ampdu_len = max(tries, 1U);
+			report->status.ampdu_ack_len = min(acked, tries);
+			rates[0].count = tries ? 1 : 0;
+			rates[1].idx = -1;
+			return;
 		}
 	}
 
