@@ -2496,6 +2496,37 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 }
 
 /*
+ * The calibration parameters macOS uses on 5 GHz at 40 and 80 MHz. The tones
+ * of the RX IQ measurement turn by 18, -18, 67.5 and -67.5 degrees per entry at
+ * 40 MHz and by 18, -18, 36, -36, 72 and -72 at 80 MHz. The loopback gain search
+ * plays 20 entries of 36 degrees at both widths. The captures have no RX IQ
+ * calibration on 5 GHz at 20 MHz, so that row is the one of rev 1.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g36-40;
+ *   359296-359443, 360816-362619]
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g36-80;
+ *   420629-425939]
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g149-80;
+ *   473582-478452]
+ */
+static const struct b43_phy_ac_cal_parms b43_phy_ac_rev18_cal_parms_5g[] = {
+	[B43_PPR_BW_20] = {
+		.tone = { 4, -4 }, .num_tones = 2,
+		.search_tone = 4, .search_nsamp = 0x27,
+		.iqest_nsamp = 0x4000,
+	},
+	[B43_PPR_BW_40] = {
+		.tone = { 4, -4, 15, -15 }, .num_tones = 4,
+		.search_tone = 8, .search_nsamp = 0x13,
+		.iqest_nsamp = 0x3000,
+	},
+	[B43_PPR_BW_80] = {
+		.tone = { 4, -4, 8, -8, 16, -16 }, .num_tones = 6,
+		.search_tone = 8, .search_nsamp = 0x13,
+		.iqest_nsamp = 0x3000,
+	},
+};
+
+/*
  * macOS writes 0x96 to the low byte of 0x0071 and keeps bit 10 of 0x0070 clear
  * in all four sta captures, on 2.4 and 5 GHz. It also writes 0x0643 of each
  * core with the TX power control. The values differ by core, 0x39, 0x3f and
@@ -2508,6 +2539,8 @@ const struct b43_phy_ac_rev b43_phy_ac_rev18 = {
 	.tx_limits		= b43_phy_ac_rev18_tx_limits,
 	.txpwrctrl_0071		= 0x0096,
 	.txpwrctrl_0070		= 0x0000,
+	.cal_parms_2g		= b43_phy_ac_rev1_cal_parms,
+	.cal_parms_5g		= b43_phy_ac_rev18_cal_parms_5g,
 	.crs_regs		= b43_phy_ac_rev18_crs_regs,
 	.cca_pulse		= b43_phy_ac_rev18_reset_cca,
 	.idle_tssi_meas		= b43_phy_ac_rev18_idle_tssi_meas,
