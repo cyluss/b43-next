@@ -970,6 +970,8 @@ which a station's scan triggers some fifteen times and which lost the keys;
 before it, the PHY reset was followed by the hot path, which keeps the other
 band's tables. gonsolo saw that on his port, 2.4 GHz after 5 GHz associating and
 receiving but sending nothing until he reloaded the 2.4 GHz tables.
+The BCM43602 does not reset the PHY here (`b43_tune_band()`): its channel
+setup writes what the band changes, as macOS does.
 
 On his MacBookAir6,1 the port faulted on every CCK frame and received
 nothing on 2.4 GHz. What the MacBook's wl does there and the port did not:
@@ -1289,9 +1291,6 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
   receive offset was measured on the board, but not for frames without PADDING
   that the hardware decrypted. The rest is assumed. Closed cell by cell, by a
   capture or a reading on the board.
-- **Channel change.** The port takes the PHY and the radio down and up at each
-  channel change, as on the other AC-PHY chips. macOS only tunes. No loss was
-  seen with it on channels 4, 6 and 10.
 - **Other boards.** The PCI ID matches only the MacBook Pro (Early 2015),
   subsystem 106b:0133, and the driver knows only its front end. Closed for a
   board by a capture of it.

@@ -25,7 +25,7 @@ is refused at the probe as an unsupported PHY.
 | HT | BCMA | rev 1 or lower, radio 2059 | b43's, retraced against wl on the BCM4331 |
 | LCN | BCMA | rev 1 or lower, radio 2064 | b43's, retraced against wl on the BCM4313 ([`test/phy_lcn`](../test/phy_lcn/README.md)) |
 | LCN40 | BCMA | rev 3, radio 2065 rev 0: the BCM43142 | partial, see [below](#the-lcn40-phy) |
-| AC | BCMA | rev 1 or lower, radio 2069 | BCM4352 and BCM4360, see [below](#the-ac-phy); rev 18 (BCM43602) at 2.4 GHz, 20 MHz only |
+| AC | BCMA | rev 1 or lower, radio 2069 | BCM4352 and BCM4360, see [below](#the-ac-phy); rev 18 (BCM43602) as a station on both bands |
 | AX | BCMA | core rev 130, AX-PHY rev 51 with two RF cores, radio 20704 | b67's driver (`b67-next/`), on bcma-next's BCA host only |
 
 ## The LP-PHY
