@@ -217,7 +217,17 @@ build/tx_report.inc: $(B43)/xmit.c | build
 build/tx_report_test: tx_report_test.c build/tx_report.inc
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/core_enable_test build/txstatus_test build/dma_ring_test build/beacon_irq_test build/tx_report_test
+build/rx_amsdu.inc: $(B43)/xmit.c $(B43)/xmit.h $(B43)/dma.h $(B43)/b43.h | build
+	sed -n '/^#define B43_PHYTYPE_\(AC\|LCN\|LCN40\)[[:space:]]/p' $(B43)/b43.h > $@
+	sed -n '/^#define B43_DMA_RX_MAX_FRAME_LEN/,/[^\\]$$/p' $(B43)/dma.h >> $@
+	sed -n -e '/^struct b43_rxhdr_fw4 {/,/^}/p' \
+	    -e '/^#define  *B43_RX_/p' $(B43)/xmit.h >> $@
+	sed -n '/^static unsigned int b43_rx_psdu_len(/,/^void b43_rx_amsdu_free(/{ /^void b43_rx_amsdu_free(/!p; }' $(B43)/xmit.c >> $@
+
+build/rx_amsdu_test: rx_amsdu_test.c build/rx_amsdu.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/core_enable_test build/txstatus_test build/dma_ring_test build/beacon_irq_test build/tx_report_test build/rx_amsdu_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
 	./build/core_enable_test
@@ -225,6 +235,7 @@ check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/core_enable_test
 	./build/dma_ring_test
 	./build/beacon_irq_test
 	./build/tx_report_test
+	./build/rx_amsdu_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null
