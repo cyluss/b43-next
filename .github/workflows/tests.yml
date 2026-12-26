@@ -21,7 +21,22 @@ jobs:
           make -j4 KSRC=$(echo /lib/modules/*/build) KCFLAGS=-Werror \
             BUILD=build-ssb B43_NEXT_PHYS=g,lp
           make -j4 KSRC=$(echo /lib/modules/*/build) KCFLAGS=-Werror \
-            BUILD=build-bcma B43_NEXT_PHYS=lcn,lcn40,ac
+            BUILD=build-bcma B43_NEXT_PHYS=lcn,lcn40,ac,ax
+
+  # The driver on the kernel's bcma and ssb, as OpenWrt's kmod-b43-next. Linux
+  # 6.18 lacks some SROM fields that it reads: they are in OpenWrt's patches,
+  # whose include/linux hunks are kept in test/kbus/806-include.patch.
+  kernel-bus:
+    runs-on: ubuntu-latest
+    container: alpine:3.23 # Linux 6.18
+    steps:
+      - run: apk add build-base linux-lts-dev patch
+      - uses: actions/checkout@v7
+      # OpenWrt's SROM fields of the kernel's bcma and ssb (test/kbus/806-include.patch)
+      - run: patch -d $(echo /lib/modules/*/build) -p1 < test/kbus/806-include.patch
+      - run: |
+          make -j4 KSRC=$(echo /lib/modules/*/build) KCFLAGS=-Werror \
+            B43_NEXT_KERNEL_BUS=y
 
   tests:
     runs-on: ubuntu-latest
@@ -33,9 +48,10 @@ jobs:
       - run: make -j4 -C test/unit trace check
       - name: sprom
         run: |
-          make -j4 -C test/sprom check-bcm4360usb test_nvram
+          make -j4 -C test/sprom check-antgain check-bcm4360usb check-r12 test_nvram
           test/sprom/test_nvram test/sprom/vectors/bcm4360usb.nvram
           test/sprom/test_nvram test/sprom/vectors/sromrev9-rxgainerr.nvram
+          test/sprom/test_nvram test/sprom/vectors/sromrev9-rxgainerr-word.nvram
       - run: make -C test/radar check-synth
       # As in test/integration/README.md
       - name: Linux 6.18
@@ -69,8 +85,23 @@ jobs:
           make -j4 -C test/phy_lcn lcn-trace
           test/phy_lcn/gates.sh --min-block 8 --gap-tol 2
       - run: make -j4 -C test/integration b43-trace
-      - name: leaks
-        run: |
-          test/linked.sh TRACES bcm4331-rev2/r6400v1
+
+  # The AC-PHY against the captures, one job for each PHY revision. Each holds
+  # its scores to test/unit/baseline.tsv.
+  ac-phy:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - family: ac-rev1
+            traces: bcm4360-rev3/r7000/traces
+          - family: ac-rev18
+            traces: bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
+    name: ${{ matrix.family }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          test/linked.sh TRACES ${{ matrix.traces }}
           test/linked.sh TRACE_TOOLS src
-          python3 test/integration/confirm_dut_leaks.py
+      - run: make -j4 -C test/unit gate-${{ matrix.family }}

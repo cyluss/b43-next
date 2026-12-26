@@ -173,7 +173,7 @@
 #define SSBN_SPROMSIZE_BYTES_R4		(SSBN_SPROMSIZE_WORDS_R4 * sizeof(u16))
 #define SSBN_SPROMSIZE_WORDS_R10		230
 #define SSBN_SPROMSIZE_WORDS_R11		234
-#define SSBN_SPROMSIZE_WORDS_R12		512	/* BCM43602 (#1539) */
+#define SSBN_SPROMSIZE_WORDS_R12		512
 #define SSBN_SPROM_BASE1			0x1000
 #define SSBN_SPROM_BASE31		0x0800
 #define SSBN_SPROM_REVISION		0x007E
@@ -516,6 +516,10 @@
 #define SSBN_SPROM8_STBCPO		0x0194
 #define SSBN_SPROM8_BW40PO		0x0196
 #define SSBN_SPROM8_BWDUPPO		0x0198
+#define SSBN_SPROM8_RXGAINERR_2G	0x019A
+#define  SSBN_SPROM8_RXGAINERR_2GA0	0x003f
+#define  SSBN_SPROM8_RXGAINERR_2GA1	0x07c0
+#define  SSBN_SPROM8_RXGAINERR_2GA2	0xf800
 
 /* SROM revision 9 and 10: power per rate, where rev 8 has the offsets above */
 #define SSBN_SPROM9_2GPO_CCKBW20	0x0140
@@ -556,9 +560,9 @@
 #define SSBN_SPROM11_GPIOA		0x009A	/* ledbh0 low byte, ledbh1 high */
 #define SSBN_SPROM11_GPIOB		0x009C	/* ledbh2 low byte, ledbh3 high */
 #define SSBN_SPROM11_ANTAVAIL		0x00A0
-#define SSBN_SPROM11_AGBG10		0x00A2	/* agbg0 low byte, agbg1 high */
-#define SSBN_SPROM11_AGBG2A0		0x00A4	/* agbg2 low byte, aga0 high */
-#define SSBN_SPROM11_AGA21		0x00A6	/* aga1 low byte, aga2 high */
+#define SSBN_SPROM11_AGBG10		0x00A2	/* agbg0 high byte, agbg1 low */
+#define SSBN_SPROM11_AGBG2A0		0x00A4	/* agbg2 high byte, aga0 low */
+#define SSBN_SPROM11_AGA21		0x00A6	/* aga1 high byte, aga2 low */
 #define SSBN_SPROM11_TXRXC		0x00A8
 /* FEM / PA control block. Layout from bcmsrom_tbl.h (SROM11_FEM_CFG1/2);
  * offsets verified on the DSL-3580L and D6220 raw dumps, where the two
@@ -656,30 +660,30 @@
 #define SSBN_SPROM11_DOT11AGDUPHRPO	0x01B2
 #define SSBN_SPROM11_DOT11AGDUPLRPO	0x01B4
 
-/*
- * BCM43602 (#1541): SROM revision 12. The header (MAC address, country code,
- * txrxc, FEM words, subband5gver) and the power-per-rate words keep their
- * rev 11 offsets. The antenna gain bytes swap within their words, and the
- * per-chain power blocks move to 0x0200 with stride 0x90. Source: the
- * bcm43602-driver rev 12 table (c-driver/bcm43602_min/sprom_rev12_table.h),
- * checked against the live SROM of the MacBook's card.
- */
-#define SSBN_SPROM12_AGBG10		0x00A2	/* agbg0 high byte, agbg1 low */
-#define SSBN_SPROM12_AGBG2A0		0x00A4	/* agbg2 high byte, aga0 low */
-#define SSBN_SPROM12_AGA21		0x00A6	/* aga1 high byte, aga2 low */
-#define SSBN_SPROM12_MCSLR5GLPO_MASK	0x0FFF
-#define SSBN_SPROM12_RXGAINS5GMH	0x03C6	/* one u16 per chain: 5gm (lo) / 5gh (hi) */
+#define SSBN_SPROM12_AGBG10		0x00A2
+#define SSBN_SPROM12_AGBG2A0		0x00A4
+#define SSBN_SPROM12_AGA21		0x00A6
 
 #define SSBN_SPROM12_PWR_INFO_CORE0	0x0200
 #define SSBN_SPROM12_PWR_INFO_CORE1	0x0290
 #define SSBN_SPROM12_PWR_INFO_CORE2	0x0320
 
-#define SSBN_SPROM12_PWR_MAXP2GA		0x0000	/* maxp2ga (lo) / maxp5gb4a (hi) */
-#define SSBN_SPROM12_PWR_RXGAINS1	0x000A	/* 2g  (lo) / 5gl (hi) */
-#define SSBN_SPROM12_PWR_MAXP5GA		0x000C	/* maxp5gb0a..b3a, 2 x u16 */
-#define SSBN_SPROM12_PWR_PA5GA		0x0010	/* 5 groups x 4 u16 */
-#define SSBN_SPROM12_PWR_PA5GA_BW80	0x0068	/* 4 u16, the 80 MHz block at ch36 */
-#define SSBN_SPROM12_PWR_PA5GA_BW80HI	0x0088	/* 4 u16, the upper 80 MHz block */
+#define SSBN_SPROM12_PDOFFSETCCK	0x03B0
+/* Five words each, one per 5 GHz sub-band */
+#define SSBN_SPROM12_PDOFFSET20IN40M5G	0x03B2
+#define SSBN_SPROM12_PDOFFSET40IN80M5G	0x03BC
+#define SSBN_SPROM12_PDOFFSET20IN80M5G	0x03D0
+
+/* A word per chain: 5gm (lo) and 5gh (hi) rx gains */
+#define SSBN_SPROM12_RXGAINS5GMH	0x03C6
+
+#define SSBN_SPROM12_PWR_MAXP2GA		0x0000
+#define SSBN_SPROM12_PWR_PA2GA		0x0002
+#define SSBN_SPROM12_PWR_RXGAINS1	0x000A
+#define SSBN_SPROM12_PWR_MAXP5GA		0x000C
+#define SSBN_SPROM12_PWR_PA5GA		0x0010
+#define SSBN_SPROM12_PWR_PA5GA_BW40	0x0040
+#define SSBN_SPROM12_PWR_PA5GA_BW80	0x0068
 
 /* Values for boardflags_lo read from SPROM */
 #define SSBN_BFL_BTCOEXIST		0x0001	/* implements Bluetooth coexistance */

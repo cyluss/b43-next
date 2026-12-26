@@ -12,6 +12,15 @@
 #error "b43-next follows the kernel's API from Linux 6.18"
 #endif
 
+/* FIELD_PREP() and FIELD_GET() of masks that are no constants, newer than 6.18 */
+#include <linux/bitfield.h>
+#ifndef field_prep
+#define field_prep(mask, val)	(((val) << __ffs(mask)) & (mask))
+#endif
+#ifndef field_get
+#define field_get(mask, reg)	(((reg) & (mask)) >> __ffs(mask))
+#endif
+
 /* Kbuild looks for the kernel's typed allocators in its slab.h */
 #ifndef B43_NEXT_HAVE_KZALLOC_OBJ
 #define __b43n_gfp(a, gfp, ...)	gfp
@@ -22,17 +31,6 @@
 	kcalloc(n, sizeof(obj), b43n_gfp(__VA_ARGS__))
 #define kzalloc_flex(obj, fam, n, ...) \
 	kzalloc(struct_size_t(typeof(obj), fam, n), b43n_gfp(__VA_ARGS__))
-#endif
-
-/*
- * The lock marks of Linux 7.0 (linux/compiler-context-analysis.h): empty here.
- * test/locks gives them to clang.
- */
-#ifndef __guarded_by
-#define __guarded_by(...)
-#endif
-#ifndef __no_context_analysis
-#define __no_context_analysis
 #endif
 
 #endif /* B43_NEXT_COMPAT_H_ */

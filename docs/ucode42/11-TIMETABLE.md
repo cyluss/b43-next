@@ -9,7 +9,7 @@ The number is how many instructions the ucode needs to finish reacting; the
   waits for them counts as a lower bound;
 - the TX engine delays are model parameters (`--tx-engine IFS,START,DONE`,
   here 20,10,30): the rows that depend on them say so;
-- the TSF advances only with `--psm-mhz` (`08`); without it, a wait on the
+- the TSF advances only with `--psm-mhz`; without it, a wait on the
   TSF never ends.
 
 ## Boot: `MAC.MCTRL` 0x04000404 then 0x04020402
@@ -96,8 +96,10 @@ family as in the 0x3A0 one (`07`, MAC suspend).
   `PSM_RUN`, that is a PSM between about 240 and 400 MHz. But between two
   TSF reads the same tracer takes up to about 45 µs per access: the real
   cost of the three accesses is not known and the bound is loose.
-- The model therefore uses the 80–200 MHz estimate of research for a
-  thesis, as a parameter (`--psm-mhz`), with one instruction per cycle.
+- **The `psmclk` probe measures 160 MHz** on corerev 42, at one instruction
+  per cycle ([`../psm-clock.md`](../psm-clock.md)). The model takes the clock
+  as a parameter (`--psm-mhz`); the tables here at 80 and 200 MHz predate the
+  measurement.
 
 ## A beacon at every TBTT
 

@@ -43,6 +43,16 @@ static u8 b43_ampdu_tx_ndelim(unsigned int mpdu, unsigned int spacing)
 	return spacing > start ? min(DIV_ROUND_UP(spacing - start, 4), 63U) : 0;
 }
 
+/* The density between the starts of the members: the peer's, and on the
+ * N-PHY at least wl's 4 us (reverbd, wl 6.37.14.126 on the RT-AC56U). */
+static u8 b43_ampdu_tx_density(struct b43_wldev *dev, struct b43_sta *bsta)
+{
+	if (dev->phy.type == B43_PHYTYPE_N)
+		return max_t(u8, bsta->ampdu_tx_density,
+			     IEEE80211_HT_MPDU_DENSITY_4);
+	return bsta->ampdu_tx_density;
+}
+
 /* Whether a frame of an aggregating TX queue may join an A-MPDU. */
 static bool b43_ampdu_tx_member(struct sk_buff *skb)
 {
@@ -95,20 +105,6 @@ static void b43_ampdu_tx_resolve(struct b43_ampdu_tx_tid *t, u16 seq)
 static u16 b43_ampdu_tx_seq(struct sk_buff *skb)
 {
 	return ieee80211_get_sn((struct ieee80211_hdr *)skb->data);
-}
-
-static bool b43_ampdu_tx_key_valid(struct b43_wldev *dev,
-				   struct ieee80211_tx_info *info)
-{
-	int i;
-
-	if (!info->control.hw_key)
-		return true;
-	for (i = 0; i < ARRAY_SIZE(dev->key); i++) {
-		if (dev->key[i].keyconf == info->control.hw_key)
-			return true;
-	}
-	return false;
 }
 
 /* Requeue a retransmission ahead of the later sequences, so A-MPDUs stay
@@ -279,10 +275,8 @@ static struct sk_buff *b43_ampdu_tx_peek(struct b43_wl *wl,
 
 	if (!skb) {
 		skb = ieee80211_tx_dequeue(wl->hw, txq);
-		if (skb) {
-			b43_tx_amsdu_note(wl, skb);	/* #22 */
+		if (skb)
 			__skb_queue_tail(&t->queue, skb);
-		}
 	}
 	return skb;
 }
@@ -337,9 +331,10 @@ int b43_ampdu_tx(struct b43_wldev *dev, struct ieee80211_txq *txq,
 	b43_tx_update_hwps(dev, skb);
 	b43_ampdu_tx_rates(wl, txq, t, skb);
 	first = IEEE80211_SKB_CB(skb);
-	if (!b43_ampdu_tx_member(skb) ||
+	if (!b43_ampdu_tx_member(skb) || !b43_tx_key_valid(dev, first) ||
 	    !(first->control.rates[0].flags & IEEE80211_TX_RC_MCS)) {
-		/* It goes out singly, outside the Block Ack window. */
+		/* It goes out singly, outside the Block Ack window.
+		 * b43_dma_tx() drops a frame whose key is gone. */
 		__skb_unlink(skb, &t->queue);
 		b43_ampdu_tx_resolve(t, b43_ampdu_tx_seq(skb));
 		if (b43_dma_tx(dev, skb))
@@ -351,7 +346,8 @@ int b43_ampdu_tx(struct b43_wldev *dev, struct ieee80211_txq *txq,
 	/* A rate-control probe goes alone. */
 	if (first->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE)
 		max_n = 1;
-	spacing = b43_ampdu_tx_spacing(dev, first, bsta->ampdu_tx_density);
+	spacing = b43_ampdu_tx_spacing(dev, first,
+				       b43_ampdu_tx_density(dev, bsta));
 
 	while (n < max_n && (skb = b43_ampdu_tx_peek(wl, txq, t))) {
 		unsigned int mpdu, next_len;
@@ -359,6 +355,7 @@ int b43_ampdu_tx(struct b43_wldev *dev, struct ieee80211_txq *txq,
 
 		info = IEEE80211_SKB_CB(skb);
 		if (n && (!b43_ampdu_tx_member(skb) ||
+			  !b43_tx_key_valid(dev, info) ||
 			  (info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE)))
 			break;
 		if (!have_start) {
@@ -388,21 +385,17 @@ int b43_ampdu_tx(struct b43_wldev *dev, struct ieee80211_txq *txq,
 		return 0;
 
 	/* Every member goes at the first member's rates. */
-	failed = n;
 	for (i = 0; i < n; i++) {
 		info = IEEE80211_SKB_CB(skbs[i]);
 		if (i)
 			memcpy(info->control.rates, first->control.rates,
 			       sizeof(info->control.rates));
-		if (failed == n && !b43_ampdu_tx_key_valid(dev, info))
-			failed = i;
 		ampdu[i].first = !i;
 		ampdu[i].last = i == n - 1;
 		ampdu[i].len = len;
 	}
 	ampdu[n - 1].ndelim = 0;
-	if (failed == n)
-		failed = b43_dma_tx_ampdu(dev, txq->ac, skbs, ampdu, n);
+	failed = b43_dma_tx_ampdu(dev, txq->ac, skbs, ampdu, n);
 	if (unlikely(failed < n)) {
 		/* The hardware got none of them; drop the failed frame and
 		 * retry the rest. */
@@ -443,7 +436,7 @@ void b43_ampdu_txstatus(struct b43_wldev *dev,
 	struct sk_buff *skb, *bar = NULL;
 	struct ieee80211_tx_info *info, rc = {};
 	struct ieee80211_tx_rate rate = { .idx = -1 };
-	unsigned int n = 0, acked = 0;
+	unsigned int n = 0, acked = 0, bytes = 0;
 	u8 tid = 0;
 
 	__skb_queue_head_init(&mpdus);
@@ -472,6 +465,8 @@ void b43_ampdu_txstatus(struct b43_wldev *dev,
 		if (bsta && bsta->vif)
 			info->control.vif = bsta->vif;
 		n++;
+		/* The MPDU with its delimiter and FCS, padded to 4 bytes. */
+		bytes += 4 + ALIGN(skb->len + FCS_LEN, 4);
 		if (b43_txstatus_mpdu_acked(status, skb)) {
 			acked++;
 			if (t)
@@ -514,6 +509,23 @@ void b43_ampdu_txstatus(struct b43_wldev *dev,
 		info->status.rates[1].idx = -1;
 		if (!skb)
 			ieee80211_tx_rate_update(wl->hw, sta, &rc);
+	}
+	/*
+	 * The A-MPDU went out once, at its rate, all its bytes. A suppressed
+	 * one did not go out, or was cut short by a TX FIFO underflow after an
+	 * unknown part of it, and is not charged.
+	 */
+	if (sta && rate.idx >= 0 &&
+	    status->supp_reason == B43_TXST_SUPP_NONE) {
+		struct ieee80211_tx_info air = { .band = rc.band };
+		u32 airtime;
+
+		air.status.rates[0] = rate;
+		air.status.rates[0].count = 1;
+		air.status.rates[1].idx = -1;
+		airtime = ieee80211_calc_tx_airtime(wl->hw, &air, bytes);
+		if (airtime)
+			ieee80211_sta_register_airtime(sta, tid, airtime, 0);
 	}
 	if (!skb_queue_empty(&retry)) {
 		while ((skb = __skb_dequeue(&retry)))
@@ -580,18 +592,6 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 			if (ok && !rx)
 				memset(&bsta->ampdu_bar[params->tid], 0,
 				       sizeof(bsta->ampdu_bar[0]));
-			/* #22: the RX session answer, without addresses. */
-			if (rx && dev && dev->dev->core_rev == 49 &&
-			    b43_bcm43602_rx_stats()) {
-				const char *why = b43_rx_ba_refuse_reason(true,
-					dev->fw.layout.ampdu,
-					b43_using_pio_transfers(dev));
-
-				wiphy_info(hw->wiphy,
-					   "BCM43602 (#22) rx ba action=start tid=%u result=%s reason=%s\n",
-					   params->tid, ok ? "accepted" : "refused",
-					   ok ? "none" : (why ? why : "other"));
-			}
 		}
 		if (!ok)
 			return -EOPNOTSUPP;
@@ -616,15 +616,6 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 					       ht_cap->ampdu_factor)) - 1;
 				bsta->ampdu_tx_density = ht_cap->ampdu_density;
 			}
-			/* #22: the peer's ADDBA response A-MSDU bit. */
-			if (dev && dev->dev->core_rev == 49 &&
-			    b43_bcm43602_rx_stats())
-				wiphy_info(hw->wiphy,
-					   "BCM43602 (#22) tx ba operational tid=%u amsdu=%u buf_size=%u max_amsdu_len=%u max_rc_amsdu_len=%u\n",
-					   params->tid, params->amsdu,
-					   params->buf_size,
-					   params->sta->deflink.agg.max_amsdu_len,
-					   params->sta->deflink.agg.max_rc_amsdu_len);
 		}
 		return 0;
 	case IEEE80211_AMPDU_TX_STOP_CONT:
@@ -651,14 +642,6 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 		}
 		return 0;
 	case IEEE80211_AMPDU_RX_STOP:
-		if (b43_bcm43602_rx_stats()) {			/* #22 */
-			guard(mutex)(&wl->mutex);
-			dev = wl->current_dev;
-			if (dev && dev->dev->core_rev == 49)
-				wiphy_info(hw->wiphy,
-					   "BCM43602 (#22) rx ba action=stop tid=%u result=accepted reason=none\n",
-					   params->tid);
-		}
 		return 0;
 	default:
 		return -EOPNOTSUPP;

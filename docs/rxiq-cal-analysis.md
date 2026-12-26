@@ -33,8 +33,9 @@ command `0x0270`, sample count `0x0272`, accumulators `0x?c0`–`0x?c5` (`ii`,
    the 5 GHz structure on both bands.
 3. **Measurement tones**, `SAMCNT = 0x4000`. Two tones up to 40 MHz, six at
    80 MHz: one 20-entry period sampled at a step of +1/−1, then +3/−3/+4/−4 at
-   80 (`b43_phy_ac_tone_steps[]`), the step being the tone frequency in units of
-   rate/20.
+   80 (`b43_phy_ac_cal_parms_def[]`), the step being the tone frequency in units
+   of rate/20. macOS on the BCM43602 uses other tones on 5 GHz at 40 and 80 MHz,
+   with `SAMCNT = 0x3000` at both (`b43_phy_ac_rev18_cal_parms()`).
 4. **Coefficients and teardown.** Two 10-bit signed coefficients per chain,
    `0x?a0` (`a`) and `0x?a1` (`b`), as on the N-PHY; then the compensation
    registers are restored and the tone engine stopped.

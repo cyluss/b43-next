@@ -3,7 +3,7 @@
 # The sources of b43-next/, for Kbuild and for the test suites.
 
 b43n-core	:= main.c beacon.c bus.c fw_layout.c sysfs.c xmit.c dma.c pio.c \
-		   rfkill.c ampdu.c fw.c
+		   rfkill.c ampdu.c fw.c psmclk.c
 # What every PHY links against
 b43n-phy	:= phy_common.c ppr.c calibrate.c
 
@@ -16,7 +16,8 @@ b43n-phy-lcn-common := tables_phy_lcn_common.c
 b43n-phy-lcn	:= phy_lcn.c tables_phy_lcn.c $(b43n-phy-lcn-common)
 b43n-phy-lcn40	:= phy_lcn40.c tables_phy_lcn40.c radio_2065.c \
 		   $(b43n-phy-lcn-common)
-b43n-phy-ac	:= phy_ac.c tables_phy_ac.c radio_2069.c radar_ac.c
+b43n-phy-ac	:= phy_ac.c phy_ac_rev18.c tables_phy_ac.c radio_2069.c \
+		   radar_ac.c
 
 b43n-leds	:= leds.c
 b43n-sdio	:= sdio.c

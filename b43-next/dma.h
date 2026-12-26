@@ -190,41 +190,6 @@ struct b43_dmadesc_generic {
 #define B43_DMA0_RX_AC_BUFSIZE		ALIGN(B43_DMA0_RX_AC_FO + \
 					      sizeof(struct b43_plcp_hdr6) + 2 + \
 					      IEEE80211_MAX_MPDU_LEN_VHT_3895, 128)
-/* BCM43602 (#1540): ucode 937 with the 598 frame offset, the same frame room */
-#define B43_DMA0_RX_AC937_BUFSIZE	(B43_DMA0_RX_FW598_FO + \
-					 sizeof(struct b43_plcp_hdr6) + 2 + \
-					 IEEE80211_MAX_MPDU_LEN_VHT_3895)
-/*
- * BCM43602 (#1542): the TX frame ID of core rev 49 (ucode 937), as our
- * daily driver writes it (bcm43602_min d11_txhdr.h, bcm43602_min_txid_make()):
- * the TX FIFO in bits 2:0, a 6-bit counter in bits 14:9.
- */
-#define B43_TXID49_FIFO			0x0007
-#define B43_TXID49_COUNTER		0x7e00
-#define B43_TXID49_COUNTERS		64
-
-/*
- * BCM43602 (#16): the counter of MPDU @k of an A-MPDU whose first MPDU has
- * counter @c0. The counters of a ring are taken in turn and run 1-63, then
- * 1 again (dma.c, dma_txid49_take()): 0 is never one.
- */
-static inline u8 b43_txid49_counter_add(u8 c0, unsigned int k)
-{
-	return (c0 - 1 + k) % (B43_TXID49_COUNTERS - 1) + 1;
-}
-
-/*
- * BCM43602 (#16): how far @slot lies past @firstused, inside the
- * @used_slots slots from @firstused on of a ring of @nr_slots; 0 when it
- * is @firstused or outside them.
- */
-static inline int b43_dma_slot_ahead(int firstused, int slot, int nr_slots,
-				     int used_slots)
-{
-	int d = (slot - firstused + nr_slots) % nr_slots;
-
-	return d < used_slots ? d : 0;
-}
 
 /* MPDUs per A-MPDU on the BCM4331 after TX FIFO underflows: at least
  * B43_AMPDU_TX_MIN_MPDUS, one more after each B43_AMPDU_TX_RECOVER clean
@@ -379,6 +344,16 @@ struct b43_dmaring {
 	struct b43_ac_tx_epoch ac_epoch;
 	/* Number of A-MPDUs awaiting TX status. */
 	u8 ampdu_pending;
+	/*
+	 * The last TX status on this ring, for dma_txstatus_stale_cookie()
+	 * (AC): its cookie and block ack start as reported, and the first slot
+	 * after its frames (-1 until all its MPDUs are handled).
+	 */
+	u16 txst_last_cookie;
+	u16 txst_last_ba_ssn;
+	int txst_last_next;
+	/* An out-of-order TX status has asked for a controller restart. */
+	bool restart_queued;
 	/* A-MPDU TX statuses so far, and their count at the last stall check
 	 * (b43_ampdu_kick_work()). */
 	u32 ampdu_done;
@@ -395,13 +370,6 @@ struct b43_dmaring {
 	/* The QOS priority assigned to this ring. Only used for TX rings.
 	 * This is the mac80211 "queue" value. */
 	u8 queue_prio;
-	/*
-	 * BCM43602 (#1542): the TX frame IDs of core rev 49, see
-	 * generate_cookie(). Per 6-bit counter 1-63 the header slot of its
-	 * frame plus 1, 0 when free; and the counter of the next frame less 1.
-	 */
-	u16 txid49_slot[B43_TXID49_COUNTERS];
-	u8 txid49_next;
 	struct b43_wldev *dev;
 #ifdef CONFIG_B43_NEXT_DEBUG
 	/* Maximum number of used slots. */
@@ -455,8 +423,6 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 
 void b43_dma_rx(struct b43_dmaring *ring);
 void b43_dma_rx_repost(struct b43_wldev *dev);
-/* BCM43602 (#1540): the RX ring state for the core rev 49 diagnostics */
-int b43_dma_rx_diag49(struct b43_wldev *dev, char *buf, size_t len);
 
 void b43_dma_direct_fifo_rx(struct b43_wldev *dev,
 			    unsigned int engine_index, bool enable);

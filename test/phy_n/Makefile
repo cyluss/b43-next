@@ -32,7 +32,6 @@ KFLAGS := -nostdinc -I$(REPO)/b43-next -I$(REPO) $(KINC) -D__KERNEL__ -DMODULE \
 AUTOCONF := $(KG)/include/config/auto.conf
 KFLAGS += $(shell sed -n 's/^CONFIG_CC_MS_EXTENSIONS=//p' $(AUTOCONF))
 KFLAGS += $(if $(shell grep -s '^CONFIG_FUNCTION_TRACER=y' $(AUTOCONF)),-DCC_USING_FENTRY)
-KFLAGS += $(if $(shell grep -s '^CONFIG_X86_KERNEL_IBT=y' $(AUTOCONF)),-fcf-protection)
 
 # As in Kbuild: the headers' own typed allocators, if they have kzalloc_flex().
 KFLAGS += $(if $(shell grep -sw 'define kzalloc_flex' $(K)/include/linux/slab.h),-DB43_NEXT_HAVE_KZALLOC_OBJ)
@@ -68,7 +67,11 @@ FNFLAGS := -finstrument-functions \
 	-finstrument-functions-exclude-function-list=b43_nphy_op_maskset,b43_nphy_op_radio_read,b43_nphy_op_radio_write,__udelay,msleep,b43_phy_read,b43_phy_write,b43_phy_mask,b43_phy_set,b43_phy_maskset,b43_radio_read,b43_radio_write,b43_radio_mask,b43_radio_set,b43_radio_maskset,b43_read,b43_write,b43_ntab_read,b43_ntab_write,bus_,agent_,core_,b43_current_band,__cyg
 endif
 
-$(B)/flows.o: flows.c n_trace.h $(REPO)/b43-next/phy_n.c | $(B)
+# flows.o again when FNFLAGS changes
+$(B)/fnflags: FORCE | $(B)
+	@echo '$(FNFLAGS)' | cmp -s - $@ || echo '$(FNFLAGS)' > $@
+
+$(B)/flows.o: flows.c n_trace.h $(REPO)/b43-next/phy_n.c $(B)/fnflags | $(B)
 	$(CC) -c $< -o $@ $(KFLAGS) $(FNFLAGS) -I.
 
 $(B)/trace.o: trace.cpp n_trace.h | $(B)
@@ -83,4 +86,5 @@ check: n-trace
 clean:
 	rm -rf $(B) n-trace
 
-.PHONY: all check clean
+.PHONY: all check clean FORCE
+FORCE:

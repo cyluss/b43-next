@@ -287,7 +287,6 @@ static int b43_try_request_fw(struct b43_request_fw_context *ctx)
 			filename = "lcn400initvals33";
 		break;
 	case B43_PHYTYPE_AC:
-		/* BCM43602 (#1539): scripts/convert-brcmsmac-ucode.py */
 		if (rev == 49)
 			filename = "ac9initvals49";
 		else if (rev == 42)
@@ -352,7 +351,6 @@ static int b43_try_request_fw(struct b43_request_fw_context *ctx)
 			filename = "lcn400bsinitvals33";
 		break;
 	case B43_PHYTYPE_AC:
-		/* BCM43602 (#1539): scripts/convert-brcmsmac-ucode.py */
 		if (rev == 49)
 			filename = "ac9bsinitvals49";
 		else if (rev == 42)

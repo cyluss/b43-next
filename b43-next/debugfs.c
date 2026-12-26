@@ -365,7 +365,9 @@ static ssize_t txstat_read_file(struct b43_wldev *dev,
 		if (i == B43_NR_LOGGED_TXSTATUS)
 			i = 0;
 		stat = &(log->log[i]);
-		if (stat->cookie) {
+		/* A cookie_fifo() can be 0 */
+		if (stat->cookie ||
+		    (dev->fw.layout.hdr->tx_cookie_fifo && stat->raw[0])) {
 			fappend("%03d | "
 				"0x%04X | 0x%04X | 0x%04X | "
 				"0x%X | 0x%X | "
@@ -849,6 +851,13 @@ void b43_debugfs_remove_device(struct b43_wldev *dev)
 
 	debugfs_remove(e->subdir);
 	b43_cal_remove(dev, e);
+	/* A reader that stopped before the end leaves its buffer. */
+	kfree(e->file_shm16read.buffer);
+	kfree(e->file_shm32read.buffer);
+	kfree(e->file_mmio16read.buffer);
+	kfree(e->file_mmio32read.buffer);
+	kfree(e->file_txstat.buffer);
+	kfree(e->file_loctls.buffer);
 	kfree(e->txstatlog.log);
 	kfree(e);
 }

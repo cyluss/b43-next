@@ -31,8 +31,6 @@ struct b43_ampdu_tx_tid {
 };
 
 bool b43_ampdu_tx_host(struct b43_wldev *dev);
-bool b43_bcm43602_rx_stats(void);
-void b43_tx_amsdu_note(struct b43_wl *wl, struct sk_buff *skb);
 int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 		     struct ieee80211_ampdu_params *params);
 struct b43_ampdu_tx_tid *b43_ampdu_txq(struct ieee80211_txq *txq);

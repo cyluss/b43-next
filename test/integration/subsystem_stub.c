@@ -113,6 +113,14 @@ struct ieee80211_hw *ieee80211_alloc_hw_nm(size_t priv_data_len,
 	return hw;
 }
 
+/* There is a single hw, and its wiphy is allocated apart from it. */
+struct ieee80211_hw *wiphy_to_ieee80211_hw(struct wiphy *wiphy)
+{
+	extern struct ieee80211_hw *b43_test_hw;
+
+	return b43_test_hw && b43_test_hw->wiphy == wiphy ? b43_test_hw : NULL;
+}
+
 void ieee80211_free_hw(struct ieee80211_hw *hw)
 {
 	if (hw)
@@ -267,11 +275,7 @@ int ieee80211_register_hw(struct ieee80211_hw *hw)
 void ieee80211_unregister_hw(struct ieee80211_hw *hw) { }
 void ieee80211_wake_queues(struct ieee80211_hw *hw) { }
 void ieee80211_stop_queue(struct ieee80211_hw *hw, int queue) { }
-int ieee80211_queue_stopped(struct ieee80211_hw *hw, int queue) { return 0; }
-void ieee80211_free_txskb(struct ieee80211_hw *hw, struct sk_buff *skb)
-{
-	consume_skb(skb);
-}
+void ieee80211_free_txskb(struct ieee80211_hw *hw, struct sk_buff *skb) { }
 void ieee80211_purge_tx_queue(struct ieee80211_hw *hw,
 			      struct sk_buff_head *skbs) { }
 void ieee80211_rx_list(struct ieee80211_hw *hw, struct ieee80211_sta *sta,
@@ -446,13 +450,6 @@ void b43_test_run_until(unsigned long until)
  */
 static struct sk_buff shim_beacon_skb;
 static u8 shim_beacon[256];
-
-/* The beacon is static, and b43's clone of it is the same skb. */
-void dev_kfree_skb_any_reason(struct sk_buff *skb, enum skb_drop_reason reason)
-{
-	if (skb != &shim_beacon_skb)
-		consume_skb(skb);
-}
 
 struct sk_buff *ieee80211_beacon_get_tim(struct ieee80211_hw *hw,
 					 struct ieee80211_vif *vif,
@@ -728,6 +725,14 @@ void ieee80211_get_tx_rates(struct ieee80211_vif *vif,
 void ieee80211_tx_rate_update(struct ieee80211_hw *hw,
 			      struct ieee80211_sta *pubsta,
 			      struct ieee80211_tx_info *info) { }
+u32 ieee80211_calc_rx_airtime(struct ieee80211_hw *hw,
+			      struct ieee80211_rx_status *status,
+			      int len) { return 0; }
+u32 ieee80211_calc_tx_airtime(struct ieee80211_hw *hw,
+			      struct ieee80211_tx_info *info,
+			      int len) { return 0; }
+void ieee80211_sta_register_airtime(struct ieee80211_sta *pubsta, u8 tid,
+				    u32 tx_airtime, u32 rx_airtime) { }
 bool ieee80211_tx_prepare_skb(struct ieee80211_hw *hw,
 			      struct ieee80211_vif *vif, struct sk_buff *skb,
 			      int band, struct ieee80211_sta **sta)

@@ -7997,15 +7997,12 @@ static void b43_nphy_band_edge_caps(struct b43_wldev *dev,
 	if (!e)
 		return;
 
-	for (i = 0; i < B43_PPR_CCK_RATES; i++)
-		ppr->cck[i] = min(ppr->cck[i], e->cck);
+	b43_ppr_cap_cck(ppr, e->cck);
 	for (m = B43_PPR_SISO; m < B43_PPR_OFDM_MODES; m++)
-		for (i = 0; i < B43_PPR_OFDM_RATES; i++)
-			ppr->ofdm[bw][m][i] = min(ppr->ofdm[bw][m][i],
-				m == B43_PPR_SISO ? e->siso : e->multi);
+		b43_ppr_cap_ofdm(ppr, bw, m,
+				 m == B43_PPR_SISO ? e->siso : e->multi);
 	for (m = B43_PPR_SISO; m < B43_PPR_MODE_NUM; m++)
-		for (i = 0; i < B43_PPR_MCS_RATES; i++)
-			ppr->mcs[bw][m][i] = min(ppr->mcs[bw][m][i],
+		b43_ppr_cap_mcs(ppr, bw, m,
 				m == B43_PPR_SISO ? e->siso : e->multi);
 }
 
@@ -8041,26 +8038,17 @@ static void b43_nphy_2057_rev9_limit_txpower(struct b43_wldev *dev,
 	u8 ofdm = edge ? 44 : 64;
 	u8 mimo = edge ? 38 : 52;
 	u8 ht40 = min_t(u8, mimo, 46);
-	unsigned int i, m;
+	unsigned int m;
 
-	for (i = 0; i < B43_PPR_CCK_RATES; i++)
-		ppr->cck[i] = min(ppr->cck[i], cck);
+	b43_ppr_cap_cck(ppr, cck);
 	for (m = B43_PPR_SISO; m < B43_PPR_OFDM_MODES; m++) {
-		for (i = 0; i < B43_PPR_OFDM_RATES; i++) {
-			ppr->ofdm[B43_PPR_BW_20][m][i] =
-				min(ppr->ofdm[B43_PPR_BW_20][m][i], ofdm);
-			ppr->ofdm[B43_PPR_BW_40][m][i] =
-				min(ppr->ofdm[B43_PPR_BW_40][m][i], ht40);
-		}
+		b43_ppr_cap_ofdm(ppr, B43_PPR_BW_20, m, ofdm);
+		b43_ppr_cap_ofdm(ppr, B43_PPR_BW_40, m, ht40);
 	}
 	for (m = B43_PPR_SISO; m < B43_PPR_MODE_NUM; m++) {
-		for (i = 0; i < B43_PPR_MCS_RATES; i++) {
-			ppr->mcs[B43_PPR_BW_20][m][i] =
-				min(ppr->mcs[B43_PPR_BW_20][m][i],
-				    m == B43_PPR_SISO ? ofdm : mimo);
-			ppr->mcs[B43_PPR_BW_40][m][i] =
-				min(ppr->mcs[B43_PPR_BW_40][m][i], ht40);
-		}
+		b43_ppr_cap_mcs(ppr, B43_PPR_BW_20, m,
+				m == B43_PPR_SISO ? ofdm : mimo);
+		b43_ppr_cap_mcs(ppr, B43_PPR_BW_40, m, ht40);
 	}
 }
 
@@ -9528,10 +9516,10 @@ B43_CAL_TABLE(b43_nphy_cal_entries) = {
 		      B43_CAL_U(core), B43_CAL_X(a, 4), B43_CAL_X(b, 4)),
 	B43_CAL_ENTRY(N_CAL_RXIQ_GAIN_PWR, RXIQ, "gain_pwr", SAMPLED, 16,
 		      B43_CAL_U(core), B43_CAL_S(gain_idx), B43_CAL_U(pwr)),
-	B43_CAL_ENTRY(N_CAL_RXIQ_GAIN_PICK, RXIQ, "gain_pick", EVALUATED, 2,
+	B43_CAL_ENTRY(N_CAL_RXIQ_GAIN_PICK, RXIQ, "gain_pick", EVALUATED, 3,
 		      B43_CAL_U(core), B43_CAL_S(gain_idx), B43_CAL_U(pwr),
 		      B43_CAL_S(delta_log2)),
-	B43_CAL_ENTRY(N_CAL_RXIQ_RXGAIN, RXIQ, "rxgain", COMPUTED, 2,
+	B43_CAL_ENTRY(N_CAL_RXIQ_RXGAIN, RXIQ, "rxgain", COMPUTED, 3,
 		      B43_CAL_U(core), B43_CAL_X(rxgain, 4)),
 	B43_CAL_ENTRY(N_CAL_RXIQ_COMP, RXIQ, "comp", READBACK, 1,
 		      B43_CAL_X(a0, 4), B43_CAL_X(b0, 4), B43_CAL_X(a1, 4),

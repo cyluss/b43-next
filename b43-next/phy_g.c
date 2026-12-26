@@ -2504,7 +2504,6 @@ static int b43_gphy_op_prepare_hardware(struct b43_wldev *dev)
 	struct b43_phy *phy = &dev->phy;
 	struct b43_phy_g *gphy = phy->g;
 	struct b43_txpower_lo_control *lo = gphy->lo_control;
-	int err;
 
 	B43_WARN_ON(phy->type != B43_PHYTYPE_G);
 
@@ -2521,14 +2520,10 @@ static int b43_gphy_op_prepare_hardware(struct b43_wldev *dev)
 		/* Workaround: Temporarly disable gmode through the early init
 		 * phase, as the gmode stuff is not needed for phy rev 1 */
 		phy->gmode = false;
-		err = b43_wireless_core_reset(dev, 0);
-		if (!err)
-			b43_phy_initg(dev);
+		b43_wireless_core_reset(dev, 0);
+		b43_phy_initg(dev);
 		phy->gmode = true;
-		if (!err)
-			err = b43_wireless_core_reset(dev, 1);
-		if (err)
-			return err;
+		b43_wireless_core_reset(dev, 1);
 	}
 
 	return 0;

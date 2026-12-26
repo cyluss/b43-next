@@ -142,10 +142,11 @@ struct ssbn_sprom_core_pwr_info {
 	u8 maxp2ga;
 	u8 maxp5ga[4];
 	u16 pa2ga[3];
-	u16 pa5ga[12];
-	/* SROM rev 12 est_pwr coefficients, as in ssbn.h */
+	u16 pa2ga_r12[4];
 	u16 pa5ga_r12[20];
-	u16 pa5ga_r12_bw80[2][4];
+	u16 pa5ga_r12_bw40[20];
+	u16 pa5ga_r12_bw80[20];
+	u16 pa5ga[12];
 };
 
 /*
@@ -186,6 +187,11 @@ struct ssbn_sprom {
 	u16 pdoffset80ma[3];
 	u8 pdoffset2g40ma[3];	/* 4 bits, signed */
 	u8 pdoffset2g40mvalid;
+	u16 pdoffsetcck;	/* SROM rev 12, the raw word */
+	/* The same, a word per 5 GHz sub-band with 5 signed bits per core */
+	u16 pdoffset20in40m5g[5];
+	u16 pdoffset40in80m5g[5];
+	u16 pdoffset20in80m5g[5];
 	u16 rpcal2g;
 	u16 rpcal5gb[4];
 	s8 antenna_gain_qdb[2];
@@ -202,6 +208,7 @@ struct ssbn_sprom {
 	/* Single-chain maxima and rate offsets of rev 8 and before (ppr.c). */
 	u8 maxpwr_bg, maxpwr_al, maxpwr_a, maxpwr_ah;
 	u16 cck2gpo;
+	u8 opo;
 	u32 ofdm2gpo, ofdm5glpo, ofdm5gpo, ofdm5ghpo;
 	u16 mcs2gpo[8], mcs5glpo[8], mcs5gpo[8], mcs5ghpo[8];
 	u16 cddpo, stbcpo, bw40po;
@@ -209,7 +216,6 @@ struct ssbn_sprom {
 	u32 legofdmbw202gpo, legofdmbw205glpo, legofdmbw205gmpo, legofdmbw205ghpo;
 
 	u8 revision;
-	u8 est_pwr_bw80;	/* SSBN_EST_PWR_* of ssbn.h */
 	u16 boardflags_lo, boardflags_hi;
 	u16 boardflags2_lo, boardflags2_hi;
 	u8 rxchain;
@@ -242,21 +248,17 @@ struct ssbn_sprom {
 	/* extend on demand */
 };
 
-struct bcmn_device;
-struct bcmn_drv_cc { struct bcmn_device *core; };
+struct bcmn_drv_cc { int _dummy; };
 struct bcmn_bus    { struct bcmn_drv_cc drv_cc; };
 struct bcmn_device { struct bcmn_bus *bus; };
 
-struct device;
-
 struct b43_bus_dev {
-	struct device *dev;	/* as in-tree (bus.h): request_firmware()'s device */
 	enum b43_bus_type bus_type;
 	u16 chip_id;
 	u16 board_type;	/* come in-tree (bus.h) */
-	u8 core_rev;	/* as in-tree; 0 here keeps the rev 49 diagnostics off */
 	struct ssbn_sprom *bus_sprom;
 	struct bcmn_device *bdev;   /* only meaningful when bus_type==BCMA */
+	struct device *dev;
 };
 
 /*
@@ -322,16 +324,9 @@ struct b43_phy {
 	bool do_full_init;
 };
 
-/* As in mac80211: only the association flag the diagnostics read. */
-struct ieee80211_vif {
-	struct { bool assoc; } cfg;
-};
-
 struct b43_wl {
 	struct mutex mutex;
 	struct ieee80211_hw *hw;
-	/* As in-tree: the interface; NULL here, no station is associated. */
-	struct ieee80211_vif *vif;
 	u8 radar_region;
 };
 
@@ -372,8 +367,6 @@ static inline int b43_status(struct b43_wldev *dev) { return B43_STAT_STARTED; }
 #define b43info(wl, fmt, ...) fprintf(stderr, "b43info: " fmt, ##__VA_ARGS__)
 #define b43warn(wl, fmt, ...) fprintf(stderr, "b43warn: " fmt, ##__VA_ARGS__)
 #define b43err(wl, fmt, ...)  fprintf(stderr, "b43err: "  fmt, ##__VA_ARGS__)
-#define wiphy_info(wiphy, fmt, ...) \
-	fprintf(stderr, "wiphy_info: " fmt, ##__VA_ARGS__)
 
 /*
  * Low-level hardware accessors -- provided by wrap.c. On real hardware
@@ -398,6 +391,11 @@ u32  b43_read32(struct b43_wldev *dev, u16 offset);
 void b43_write32(struct b43_wldev *dev, u16 offset, u32 val);
 void b43_write16(struct b43_wldev *dev, u16 offset, u16 val);
 void b43_write16f(struct b43_wldev *dev, u16 offset, u16 val);
+static inline void b43_maskset16(struct b43_wldev *dev, u16 offset, u16 mask,
+				 u16 set)
+{
+	b43_write16(dev, offset, (b43_read16(dev, offset) & mask) | set);
+}
 
 /* SHM (ucode shared memory) -- kernel: b43/main.h; the tracer emits them
  * as OBJ.RD/OBJ.WR (implementation in wrap.c). */
@@ -463,26 +461,6 @@ void bcmn_chipco_regctl_maskset(struct bcmn_drv_cc *cc, u32 offset,
 void bcmn_cc_set32(struct bcmn_drv_cc *cc, u16 offset, u32 set);
 void bcmn_cc_mask32(struct bcmn_drv_cc *cc, u16 offset, u32 mask);
 
-/*
- * The BCM43602 OTP reader of phy_ac.c (chip 0xaa52 only). Register names and
- * values are include/bcma-next/bcmn_driver_chipcommon.h's; the accessors are
- * functions in wrap.c instead of the real macros over bcmn_read32().
- */
-#define BCMN_CC_CAP			0x0004
-#define BCMN_CC_OTPC			0x0014
-#define BCMN_CC_OTPP			0x0018
-#define  BCMN_CC_OTPP_ROW_SHIFT		8
-#define  BCMN_CC_OTPP_READERR		0x10000000
-#define  BCMN_CC_OTPP_VALUE		0x20000000
-#define  BCMN_CC_OTPP_START		0x80000000
-#define  BCMN_CC_OTPP_BUSY		0x80000000
-#define BCMN_CC_OTPL			0x001C
-#define BCMN_CC_SROM_CONTROL		0x0190
-#define  BCMN_CC_SROM_CONTROL_OTPSEL	0x00000010
-u32 bcmn_cc_read32(struct bcmn_drv_cc *cc, u16 offset);
-void bcmn_cc_write32(struct bcmn_drv_cc *cc, u16 offset, u32 val);
-u32 bcmn_read16(struct bcmn_device *core, u16 offset);
-
 enum bcmn_clkmode {
 	BCMN_CLKMODE_FAST,
 	BCMN_CLKMODE_DYNAMIC,
@@ -518,6 +496,7 @@ void bcmn_core_set_clockmode(struct bcmn_device *core,
 #define B43_SHM_SH_OFDMDIRECT     0x01C0
 #define B43_SHM_SH_OFDMBASIC      0x01E0
 #define B43_SHM_SH_CCKDIRECT      0x0200
+#define B43_RT_OFDM_PCTL1         18
 
 #define B43_CCK_RATE_1MB          0x02
 #define B43_CCK_RATE_2MB          0x04
@@ -565,6 +544,9 @@ void bcmn_core_set_clockmode(struct bcmn_device *core,
 #define B43_BCMA_IOCTL_PHY_BW_40MHZ	0x00000080
 #define B43_BCMA_IOCTL_PHY_BW_80MHZ	0x000000C0
 #define B43_DMA64_TXSUSPEND       0x00000002	/* dma.h */
+#define B43_MMIO_BTCOEX_CTL       0x6B4
+#define B43_MMIO_BTCOEX_STAT      0x6B6
+#define B43_MMIO_BTCOEX_TXCTL     0x6B8
 #define B43_MMIO_MACCMD           0x124
 #define B43_MACCMD_BGNOISE        0x00000010
 

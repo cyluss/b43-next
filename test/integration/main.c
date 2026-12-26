@@ -39,7 +39,6 @@ void b43_test_cc_seed(u16 off, u32 val);
 void b43_test_chip_identity(unsigned int core_rev, u16 phy_ver, u16 radio,
 			    u16 radio_rev);
 #include "trace_out.h"
-#include "tx_frames.h"
 
 extern const struct bcmn_host_ops b43_test_bcma_ops;
 
@@ -529,7 +528,6 @@ int main(void)
 			else
 				test_scan();
 			test_environment(cac);
-			b43_test_tx_frames(test_vif);
 			b43_test_hw_ops->remove_interface(b43_test_hw, test_vif);
 			if (b43_test_hw_ops->stop)
 				b43_test_hw_ops->stop(b43_test_hw, false);

@@ -29,7 +29,6 @@
 #include <string.h>
 
 #include "chip_link.h"
-#include "../sha256_impl.h"
 
 /* The kernel's dynamic debug: silent. */
 void __dynamic_pr_debug(void *descriptor, const char *fmt, ...) { }
@@ -263,6 +262,8 @@ void *system_percpu_wq;
 /* queue_work_on() is in subsystem_stub.c: it needs struct work_struct, and
  * this file is user code without kernel headers. */
 int cancel_work_sync(void *w) { return 0; }
+int disable_work_sync(void *w) { return 0; }
+int enable_work(void *w) { return 0; }
 /* The delayed work registry is in subsystem_stub.c, with the kernel types. */
 int b43_test_dwork_cancel(void *w);
 int cancel_delayed_work_sync(void *w) { return b43_test_dwork_cancel(w); }
@@ -566,14 +567,6 @@ static struct shim_firmware *shim_fw_get(const char *name)
 {
 	struct shim_firmware *fw = shim_fw_load(name);
 
-	/*
-	 * The BCM43602's board files are never in the tree: without them in
-	 * B43_FW_DIR b43 refuses the minimal blob (its size), and the run says
-	 * here why.
-	 */
-	if (!fw && !strncmp(name, "bcm43602_min/", 13))
-		fprintf(stderr, "b43-integration: board files skipped: %s not in B43_FW_DIR\n",
-			name);
 	return fw ? fw : shim_fw_build(name);
 }
 
@@ -608,16 +601,7 @@ int request_firmware_nowait(void *mod, int uevent, const char *name,
 	return 0;
 }
 
-/* The minimal blobs are static; a file's came from shim_fw_load(). */
-void release_firmware(const void *fw)
-{
-	const struct shim_firmware *f = fw;
-
-	if (!f || (f >= shim_fw && f < shim_fw + SHIM_FW_SLOTS))
-		return;
-	free((void *)f->data);
-	free((void *)f);
-}
+void release_firmware(const void *fw) { }
 
 /* --- interrupts, skb, rng, rfkill: none of this emits ops ------------- */
 
@@ -674,6 +658,7 @@ void free_irq(unsigned int irq, void *dev)
 	irq_hard = NULL;
 	irq_thread = NULL;
 }
+void dev_kfree_skb_any_reason(void *skb, int reason) { }
 /* The only skb b43 clones is the beacon, which subsystem_stub.c holds. */
 void *skb_clone(void *skb, unsigned int gfp) { return skb; }
 void *skb_dequeue(void *list) { return NULL; }
@@ -724,37 +709,6 @@ char __this_module[512];
 char param_ops_int[64];
 char param_ops_string[64];
 char param_ops_uint[64];
-char param_ops_ushort[64];
-char param_array_ops[64];
-char param_ops_bool[64];
-
-/* --- strings and digests ---------------------------------------------- */
-
-/* The kernel's contract: the characters written, without the NUL. */
-int scnprintf(char *buf, size_t size, const char *fmt, ...)
-{
-	va_list ap;
-	int n;
-
-	if (!size)
-		return 0;
-	va_start(ap, fmt);
-	n = vsnprintf(buf, size, fmt, ap);
-	va_end(ap);
-	if (n < 0)
-		return 0;
-	return (size_t)n < size ? n : (int)(size - 1);
-}
-
-/*
- * A real digest, the one ../unit/stubs/crypto/sha2.h uses: b43 checks the
- * BCM43602 board files (rev 49) against a known SHA-256, and with the files
- * in B43_FW_DIR that check passes here as on the hardware.
- */
-void sha256(const unsigned char *data, size_t len, unsigned char out[32])
-{
-	b43_test_sha256(data, len, out);
-}
 
 #ifdef __SANITIZE_ADDRESS__
 /*
@@ -857,6 +811,11 @@ int kstrtou16(const char *s, unsigned int base, unsigned short *res)
 int kstrtouint(const char *s, unsigned int base, unsigned int *res)
 {
 	return kstrto(s, base, 0, 0xffffffffu, 0, res, 4);
+}
+
+int kstrtoint(const char *s, unsigned int base, int *res)
+{
+	return kstrto(s, base, -0x7fffffffLL - 1, 0x7fffffff, 1, res, 4);
 }
 
 char *strim(char *s)

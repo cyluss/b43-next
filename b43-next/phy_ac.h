@@ -340,7 +340,62 @@ struct b43_phy_ac_txiqlo_res {
 	u8 n;
 };
 
+/*
+ * TX limits measured on a board, for the primary channels @first to @last:
+ * the limits of the power target and of the legacy rates on one chain, in
+ * quarter dBm before the margin, and the chain masks of the OFDM and the
+ * one-stream rates. A row with @first 0 ends a table.
+ */
+struct b43_phy_ac_tx_limit {
+	u8 first, last;
+	u8 target;
+	u8 legacy;
+	u8 ofdm;
+	u8 nsts1;
+};
+
+/* What the calibrations of one channel width take from the PHY revision. */
+struct b43_phy_ac_cal_parms {
+	/*
+	 * The tones of the RX IQ measurement, one pass each, by their turn per
+	 * table entry in units of 4.5 degrees.
+	 */
+	s8 tone[6];
+	u8 num_tones;
+	/* The tone of the loopback gain search and its last table entry. */
+	s8 search_tone;
+	u8 search_nsamp;
+	/* PHY 0x0272 of an RX IQ measurement, its sample count. */
+	u16 iqest_nsamp;
+	/*
+	 * The chains whose gain ladder the first and the second TX calibration
+	 * load, a bit each, and whether the second one reads the gain curve
+	 * entries again.
+	 */
+	u8 txiqlo_ladders;
+	u8 txiq_ladders;
+	bool txiq_gaincurve;
+};
+
 struct b43_phy_ac {
+	/*
+	 * The calibration parameters of the current channel where they are not
+	 * the usual ones, set by the PHY revision. NULL otherwise.
+	 */
+	const struct b43_phy_ac_cal_parms *cal_parms;
+	/*
+	 * The TX gain table of a band where it is not the usual one, set by
+	 * the prepare_structs op of the PHY revision; NULL otherwise.
+	 */
+	const u16 (*txgain_2g)[3];
+	const u16 (*txgain_5g)[3];
+	/*
+	 * The idle-TSSI measurement of the calibration where it is not the
+	 * usual one, set as the tables above; NULL otherwise.
+	 */
+	void (*idle_tssi_meas)(struct b43_wldev *dev);
+	/* The board's own TX limits, set as the tables above; NULL otherwise. */
+	const struct b43_phy_ac_tx_limit *tx_limits;
 	/* physical core count (PHY reg 0x0b & 0x07), set by probe_cores */
 	u8 num_cores;
 	/*
@@ -436,6 +491,8 @@ struct b43_phy_ac {
 	 * starts at 41.
 	 */
 	u16 crs_low;
+	/* Rev 18: 0x0250 and 0x0261-0x0263 have the values of 40 and 80 MHz. */
+	bool bank_wide;
 	/* RX-IQ accumulators of the measurement, consumed by the solve. */
 	struct b43_phy_ac_iq_acc iq_acc[B43_PHY_AC_MAX_CORES];
 	/*
@@ -534,12 +591,6 @@ struct b43_phy_ac {
 	 */
 	u8 pa5g_grp;
 	/*
-	 * Cores whose est_pwr table the last txpwrctrl_program() built from the
-	 * SROM rev 12 coefficients (#14), one bit per core; 0 for the rev 11
-	 * path. For the log of b43_phy_ac_est_pwr_log().
-	 */
-	u8 est_pwr_r12_cores;
-	/*
 	 * Channel being programmed, cached by set_channel for the cal blocks
 	 * that run after it: b43 updates dev->phy.channel only once
 	 * ops->switch_channel has returned.
@@ -585,18 +636,6 @@ struct b43_phy_ac {
 	bool beacon_cck;
 	/* The same field for VHT MCS 0-9, by width (20, 40, 80 MHz). */
 	u16 rate_po_vht[B43_PPR_BW_NUM][B43_PPR_MCS_RATES];
-	/* Issue #2 diagnostics: bit 0 set once the field of the first long
-	 * HT/VHT frame after association is logged; the next loopmon time. */
-	unsigned long bcm43602_field_logged;
-	unsigned long bcm43602_loopmon_next;
-	/* Loopmon ticks since association; odd ticks read cores 2, 1, 0. */
-	unsigned int bcm43602_loopmon_tick;
-	/* bcm43602_649_read_point: last 0x?649 per core read after a TX
-	 * status, reads and bit-15 reads in this second, next log time. */
-	u16 bcm43602_txs_649[3];
-	unsigned int bcm43602_txs_649_reads;
-	unsigned int bcm43602_txs_649_bit15;
-	unsigned long bcm43602_txs_649_next;
 	u8 crs_subband;
 	/* Operating width of the same configuration. */
 	enum nl80211_chan_width cal_width;
@@ -664,28 +703,6 @@ struct b43_phy_ac {
 	 * reset.
 	 */
 	bool attach_preamble_done;
-	/*
-	 * BCM43602 (#1540): the board data of chip 0xaa52, loaded once at the
-	 * first op_init. Kept across prepare_structs, freed by op_free.
-	 */
-	struct b43_phy_ac_43602 *bcm43602;
-};
-
-/*
- * BCM43602 (#1540): board data that is not in this tree. Our daily driver
- * (bcm43602-driver c-driver/bcm43602_min) loads the same files and reads
- * the same OTP word.
- */
-#define B43_AC_43602_TXGAIN_ROWS	128
-#define B43_AC_43602_FEM_LEN		384	/* 256 + 64 + 64, cores 0-2 */
-#define B43_AC_43602_ROW3_TXIDX		0x40
-struct b43_phy_ac_43602 {
-	/* The 5 GHz TX gain table of radio 2069 rev 7. */
-	u16 txgain_5g[B43_AC_43602_TXGAIN_ROWS][3];
-	/* The femctrl 2 FEM control table, per core one after the other. */
-	u8 femtable[B43_AC_43602_FEM_LEN];
-	/* OTP word 0x10: it selects the PMU regctl 0 field at op_init. */
-	u16 otp_word16;
 };
 
 /*
@@ -723,6 +740,7 @@ bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			   B43_PHY_AC_STATE_HELD_FORBID | (forbid))
 
 extern const struct b43_phy_operations b43_phyops_ac;
+extern const struct b43_phy_operations b43_phyops_ac_rev18;
 
 /* The entries of the calibration statistics, see b43_phy_ac_cal_entries[] */
 enum {
@@ -738,7 +756,6 @@ enum {
 	AC_CAL_IDLE_TSSI_SUM,
 	AC_CAL_IDLE_TSSI_IDX,
 	AC_CAL_RPCAL,
-	AC_CAL_TXIQLO_RFCTL,
 	AC_CAL_TXIQLO_GAINCURVE,
 	AC_CAL_TXIQLO_COEF,
 	AC_CAL_RXIQ_COMP,
@@ -786,39 +803,7 @@ bool b43_phy_ac_radar_poll(struct b43_wldev *dev);
 #define B43_PHY_AC_TXPWR_INDEX_DEFAULT	0x40
 void b43_phy_ac_txpwr_by_index(struct b43_wldev *dev, u8 idx);
 
-/* BCM43602 (#1548) diagnostics: bcm43602_txpwr_idx and bcm43602_tx_cores. */
-void b43_phy_ac_bcm43602_txpwr_idx(struct b43_wldev *dev);
-u16 b43_phy_ac_bcm43602_tx_cores(struct b43_wldev *dev);
-/* BCM43602 TX header core routing: word-0 value, 0 = header as computed. */
-u16 b43_phy_ac_bcm43602_txant(struct b43_wldev *dev);
-/* Issue #2 diagnostics: bcm43602_txpwr_field and bcm43602_loopmon_s. */
-u16 b43_phy_ac_bcm43602_txpwr_field(struct b43_wldev *dev);
-/*
- * The HT/VHT TX power field from bcm43602_txpwr_field (@field) and
- * bcm43602_txhdr_pwr_ref (@ref): @field > 0 wins (clamped to 63), else 16
- * (the reference driver's value, #2 grid 6) when @ref, else 0 (computed).
- * Core rev 49 only.
- */
-static inline u16 b43_phy_ac_bcm43602_txpwr_field_pick(u8 core_rev, int field,
-							int ref)
-{
-	if (core_rev != 49)
-		return 0;
-	if (field > 0)
-		return field > 63 ? 63 : (u16)field;
-	return ref ? 16 : 0;
-}
-void b43_phy_ac_bcm43602_txs_649(struct b43_wldev *dev);
-void b43_phy_ac_bcm43602_assoc(struct b43_wldev *dev);
-void b43_phy_ac_bcm43602_loopmon(struct b43_wldev *dev);
-
 void b43_phy_ac_cal_restore(struct b43_wldev *dev, u16 gate);
-
-/*
- * Diagnostic log of the TX power control loop per core (target, idle TSSI,
- * current index), called by the core once after association (#14).
- */
-void b43_phy_ac_txpwr_loop_log(struct b43_wldev *dev);
 
 /*
  * One watchdog turn, once a second from the bring-up to the radio going

@@ -141,8 +141,9 @@ static int bcmn_sprom_valid(struct bcmn_bus *bus, const u16 *sprom,
 		return err;
 
 	revision = sprom[words - 1] & SSBN_SPROM_REVISION_REV;
-	/* BCM43602 (#1539): rev 12, 512 words, is accepted */
-	if (revision < 8 || revision > 12) {
+	if (revision < 8 || revision > 12 ||
+	    (revision == 12 && (words != SSBN_SPROMSIZE_WORDS_R12 ||
+				 bus->chipinfo.id != BCMN_CHIP_ID_BCM43602))) {
 		pr_err("Unsupported SPROM revision: %d\n", revision);
 		return -ENOENT;
 	}
@@ -418,6 +419,15 @@ static void bcmn_sprom_extract_r8(struct bcmn_bus *bus, const u16 *sprom)
 
 	SPEX(rawtempsense, SSBN_SPROM8_RAWTS, SSBN_SPROM8_RAWTS_RAWTEMP);
 	SPEX(measpower, SSBN_SPROM8_RAWTS, SSBN_SPROM8_RAWTS_MEASPOWER);
+
+	v = sprom[SPOFF(SSBN_SPROM8_RXGAINERR_2G)];
+	bus->sprom.rxgainerr2ga[0] =
+		sign_extend32(FIELD_GET(SSBN_SPROM8_RXGAINERR_2GA0, v), 5);
+	bus->sprom.rxgainerr2ga[1] =
+		sign_extend32(FIELD_GET(SSBN_SPROM8_RXGAINERR_2GA1, v), 4);
+	bus->sprom.rxgainerr2ga[2] =
+		sign_extend32(FIELD_GET(SSBN_SPROM8_RXGAINERR_2GA2, v), 4);
+
 	SPEX(tempsense_slope, SSBN_SPROM8_OPT_CORRX,
 	     SSBN_SPROM8_OPT_CORRX_TEMP_SLOPE);
 	SPEX(tempcorrx, SSBN_SPROM8_OPT_CORRX, SSBN_SPROM8_OPT_CORRX_TEMPCORRX);
@@ -466,6 +476,9 @@ static void bcmn_sprom_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
 
 	BUILD_BUG_ON(ARRAY_SIZE(pwr_info_offset) >
 		     ARRAY_SIZE(bus->sprom.core_pwr_info));
+
+	/* Revision 11 keeps other fields at the offset of revisions 8 to 10 */
+	memset(bus->sprom.rxgainerr2ga, 0xff, sizeof(bus->sprom.rxgainerr2ga));
 
 	/* Header: rev-11 offsets, rev-8 masks/shifts. */
 	for (i = 0; i < 3; i++) {
@@ -629,42 +642,14 @@ static void bcmn_sprom_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
 	     SSBN_SPROM8_TEMPDELTA_HYSTERESIS);
 
 	bus->sprom.antenna_gain_qdb[0] =
-		ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM11_AGBG10)] & 0xff);
+		ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM11_AGBG10)] >> 8);
 	bus->sprom.antenna_gain_qdb[1] =
-		ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM11_AGBG2A0)] >> 8);
+		ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM11_AGBG2A0)] & 0xff);
 }
 
-/*
- * BCM43602 (#1541): the five rev 12 5 GHz bands b0..b4 onto the four slots
- * that b43_ppr_sprom_r11_subband() indexes: 0 below 5210 MHz (5250 at 40 MHz),
- * 1 below 5500, 2 below 5745, 3 above. The rev 12 bands split 5 GHz at 5250,
- * 5500, 5600 and 5745, so slots 1 and 2 each span two bands. A slot takes the
- * lower maximum of its bands. A target above the vendor's drives the PA
- * harder than the board was characterised for. From sprom_fill.c
- * fill_maxp5ga() of the bcm43602-driver daily driver.
- */
-static void bcmn_sprom_r12_maxp5ga(u8 maxp5ga[4], const u8 b[5])
-{
-	maxp5ga[0] = b[0];
-	maxp5ga[1] = min(b[0], b[1]);
-	maxp5ga[2] = min(b[2], b[3]);
-	maxp5ga[3] = b[4];
-}
-
-/*
- * BCM43602 (#1541): SROM revision 12. The rev 11 extractor reads the fields
- * at the offsets rev 12 keeps: MAC address, board type and flags, country
- * code, txrxc, FEM words, subband5gver and the power-per-rate words. This
- * function then replaces the fields that moved, from the rev 12 table of the
- * bcm43602-driver daily driver (sprom_rev12_table.h, sprom_fill.c):
- * - the per-chain power blocks (maxp2ga, maxp5ga, pa5ga_r12, the 80 MHz
- *   blocks and the 2g/5gl rx gains), core 0 at word 256, stride 72 words;
- * - the 5gm/5gh rx gains, one word per chain from word 483;
- * - the antenna gains, whose bytes swap within words 81-83;
- * - the mcslr5glpo mask.
- * pa2ga[] and pa5ga[] stay 0: rev 12 has no rev 11 three-coefficient model.
- * Word 92 is not TEMPDELTA on rev 12, so phycal_tempdelta, temps_period and
- * temps_hysteresis take their unprogrammed values, as the daily driver does.
+/* The common fields retain their rev 11 offsets. In particular,
+ * bcmsrom_tbl.h includes rev 12 in the 0xfffff800 revision mask for
+ * TSSI floors and PD offsets at words 95-106.
  */
 static void bcmn_sprom_extract_r12(struct bcmn_bus *bus, const u16 *sprom)
 {
@@ -673,21 +658,63 @@ static void bcmn_sprom_extract_r12(struct bcmn_bus *bus, const u16 *sprom)
 		SSBN_SPROM12_PWR_INFO_CORE1,
 		SSBN_SPROM12_PWR_INFO_CORE2,
 	};
-	s8 g0, g1, g2;
-	u8 b[5];
+	s8 (*gain)[3] = bus->sprom.antenna_gain_r12_qdb;
 	u16 v;
 	int i, j;
 
 	BUILD_BUG_ON(ARRAY_SIZE(pwr_info_offset) >
 		     ARRAY_SIZE(bus->sprom.core_pwr_info));
 
-	bcmn_sprom_extract_r11(bus, sprom);
+	memset(bus->sprom.rxgainerr2ga, 0xff, sizeof(bus->sprom.rxgainerr2ga));
 
-	memset(bus->sprom.core_pwr_info, 0, sizeof(bus->sprom.core_pwr_info));
-	memset(&bus->sprom.rxgains_2g, 0, sizeof(bus->sprom.rxgains_2g));
-	memset(&bus->sprom.rxgains_5gl, 0, sizeof(bus->sprom.rxgains_5gl));
-	memset(&bus->sprom.rxgains_5gm, 0, sizeof(bus->sprom.rxgains_5gm));
-	memset(&bus->sprom.rxgains_5gh, 0, sizeof(bus->sprom.rxgains_5gh));
+	for (i = 0; i < 3; i++) {
+		v = sprom[SPOFF(SSBN_SPROM11_IL0MAC) + i];
+		*(((__be16 *)bus->sprom.il0mac) + i) = cpu_to_be16(v);
+	}
+
+	SPEX(board_rev, SSBN_SPROM8_BOARDREV, 0xFFFF);
+	SPEX(board_type, SSBN_SPROM1_SPID, 0xFFFF);
+	SPEX(boardflags_lo, SSBN_SPROM8_BFLLO, 0xFFFF);
+	SPEX(boardflags_hi, SSBN_SPROM8_BFLHI, 0xFFFF);
+	SPEX(boardflags2_lo, SSBN_SPROM8_BFL2LO, 0xFFFF);
+	SPEX(boardflags2_hi, SSBN_SPROM8_BFL2HI, 0xFFFF);
+	SPEX32(boardflags3, SSBN_SPROM11_BFL3, 0xFFFFFFFF);
+
+	SPEX(alpha2[0], SSBN_SPROM11_CCODE, 0xff00);
+	SPEX(alpha2[1], SSBN_SPROM11_CCODE, 0x00ff);
+	SPEX(gpio0, SSBN_SPROM11_GPIOA, SSBN_SPROM8_GPIOA_P0);
+	SPEX(gpio1, SSBN_SPROM11_GPIOA, SSBN_SPROM8_GPIOA_P1);
+	SPEX(gpio2, SSBN_SPROM11_GPIOB, SSBN_SPROM8_GPIOB_P2);
+	SPEX(gpio3, SSBN_SPROM11_GPIOB, SSBN_SPROM8_GPIOB_P3);
+	SPEX(ant_available_a, SSBN_SPROM11_ANTAVAIL, SSBN_SPROM8_ANTAVAIL_A);
+	SPEX(ant_available_bg, SSBN_SPROM11_ANTAVAIL, SSBN_SPROM8_ANTAVAIL_BG);
+	SPEX(txchain, SSBN_SPROM11_TXRXC, SSBN_SPROM8_TXRXC_TXCHAIN);
+	SPEX(rxchain, SSBN_SPROM11_TXRXC, SSBN_SPROM8_TXRXC_RXCHAIN);
+	SPEX(antswitch, SSBN_SPROM11_TXRXC, SSBN_SPROM8_TXRXC_SWITCH);
+	SPEX(subband5gver, SSBN_SPROM11_SUBBAND5GVER, 0x00ff);
+
+	SPEX(tssiposslope2g, SSBN_SPROM11_FEM_CFG1,
+	     SSBN_SPROM11_FEM_TSSIPOSSLOPE);
+	SPEX(epagain2g, SSBN_SPROM11_FEM_CFG1, SSBN_SPROM11_FEM_EPAGAIN);
+	SPEX(pdgain2g, SSBN_SPROM11_FEM_CFG1, SSBN_SPROM11_FEM_PDGAIN);
+	SPEX(tworangetssi2g, SSBN_SPROM11_FEM_CFG1,
+	     SSBN_SPROM11_FEM_TWORANGETSSI);
+	SPEX(papdcap2g, SSBN_SPROM11_FEM_CFG1, SSBN_SPROM11_FEM_PAPDCAP);
+	SPEX(femctrl, SSBN_SPROM11_FEM_CFG1, SSBN_SPROM11_FEM_CTRL);
+	SPEX(tssiposslope5g, SSBN_SPROM11_FEM_CFG2,
+	     SSBN_SPROM11_FEM_TSSIPOSSLOPE);
+	SPEX(epagain5g, SSBN_SPROM11_FEM_CFG2, SSBN_SPROM11_FEM_EPAGAIN);
+	SPEX(pdgain5g, SSBN_SPROM11_FEM_CFG2, SSBN_SPROM11_FEM_PDGAIN);
+	SPEX(tworangetssi5g, SSBN_SPROM11_FEM_CFG2,
+	     SSBN_SPROM11_FEM_TWORANGETSSI);
+	SPEX(papdcap5g, SSBN_SPROM11_FEM_CFG2, SSBN_SPROM11_FEM_PAPDCAP);
+	SPEX(gainctrlsph, SSBN_SPROM11_FEM_CFG2, SSBN_SPROM11_FEM_GAINCTRLSPH);
+
+	SPEX(tssifloor2g, SSBN_SPROM11_TSSIFLOOR_2G,
+	     SSBN_SPROM11_TSSIFLOOR_MASK);
+	for (i = 0; i < 4; i++)
+		SPEX(tssifloor5g[i], SSBN_SPROM11_TSSIFLOOR_5GL + i * 2,
+		     SSBN_SPROM11_TSSIFLOOR_MASK);
 
 	for (i = 0; i < ARRAY_SIZE(pwr_info_offset); i++) {
 		struct ssbn_sprom_core_pwr_info *p = &bus->sprom.core_pwr_info[i];
@@ -696,48 +723,141 @@ static void bcmn_sprom_extract_r12(struct bcmn_bus *bus, const u16 *sprom)
 		v = sprom[SPOFF(base + SSBN_SPROM12_PWR_MAXP2GA)];
 		p->maxp2ga = v & 0xff;
 		p->maxpwr_2g = p->maxp2ga;
-		b[4] = v >> 8;
-		v = sprom[SPOFF(base + SSBN_SPROM12_PWR_MAXP5GA)];
-		b[0] = v & 0xff;
-		b[1] = v >> 8;
-		v = sprom[SPOFF(base + SSBN_SPROM12_PWR_MAXP5GA) + 1];
-		b[2] = v & 0xff;
-		b[3] = v >> 8;
-		bcmn_sprom_r12_maxp5ga(p->maxp5ga, b);
-
-		for (j = 0; j < ARRAY_SIZE(p->pa5ga_r12); j++)
-			p->pa5ga_r12[j] =
-				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA) + j];
-		for (j = 0; j < ARRAY_SIZE(p->pa5ga_r12_bw80[0]); j++) {
-			p->pa5ga_r12_bw80[0][j] =
-				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA_BW80) + j];
-			p->pa5ga_r12_bw80[1][j] =
-				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA_BW80HI) + j];
+		/* Keep Broadcom's b0..b3 order and save b4 separately.
+		 * No channel-to-sub-band mapping is implied here.
+		 */
+		p->maxp5gb4a = v >> 8;
+		for (j = 0; j < 2; j++) {
+			v = sprom[SPOFF(base + SSBN_SPROM12_PWR_MAXP5GA) + j];
+			p->maxp5ga[2 * j] = v & 0xff;
+			p->maxp5ga[2 * j + 1] = v >> 8;
 		}
 
-		v = sprom[SPOFF(base + SSBN_SPROM12_PWR_RXGAINS1)];
-		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_2g,  i,  v       & 0xff);
-		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gl, i, (v >> 8) & 0xff);
+		for (j = 0; j < ARRAY_SIZE(p->pa2ga_r12); j++)
+			p->pa2ga_r12[j] =
+				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA2GA) + j];
+		for (j = 0; j < ARRAY_SIZE(p->pa5ga_r12); j++) {
+			p->pa5ga_r12[j] =
+				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA) + j];
+			p->pa5ga_r12_bw40[j] =
+				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA_BW40) + j];
+			p->pa5ga_r12_bw80[j] =
+				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA_BW80) + j];
+		}
+
 		v = sprom[SPOFF(SSBN_SPROM12_RXGAINS5GMH) + i];
 		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gm, i,  v       & 0xff);
 		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gh, i, (v >> 8) & 0xff);
+		v = sprom[SPOFF(base + SSBN_SPROM12_PWR_RXGAINS1)];
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_2g,  i,  v       & 0xff);
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gl, i, (v >> 8) & 0xff);
 	}
 
-	SPEX(mcslr5gpo[0], SSBN_SPROM11_MCSLR5GLPO, SSBN_SPROM12_MCSLR5GLPO_MASK);
+	SPEX(rpcal2g, SSBN_SPROM11_RPCAL_2G, 0xFFFF);
+	SPEX(rpcal5gb[0], SSBN_SPROM11_RPCAL_5GL, 0xFFFF);
+	SPEX(rpcal5gb[1], SSBN_SPROM11_RPCAL_5GM, 0xFFFF);
+	SPEX(rpcal5gb[2], SSBN_SPROM11_RPCAL_5GH, 0xFFFF);
+	SPEX(rpcal5gb[3], SSBN_SPROM11_RPCAL_5GU, 0xFFFF);
 
-	/* The highest gain of the three antennas of each band, as sprom_fill.c */
-	g0 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGBG10)] >> 8);
-	g1 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGBG10)] & 0xff);
-	g2 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGBG2A0)] >> 8);
-	bus->sprom.antenna_gain_qdb[0] = max3(g0, g1, g2);
-	g0 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGBG2A0)] & 0xff);
-	g1 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGA21)] >> 8);
-	g2 = ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM12_AGA21)] & 0xff);
-	bus->sprom.antenna_gain_qdb[1] = max3(g0, g1, g2);
+	SPEX(pdoffset2g40ma[0], SSBN_SPROM11_PDOFFSET2G40M,
+	     SSBN_SPROM11_PDOFFSET2G40M_MA0);
+	SPEX(pdoffset2g40ma[1], SSBN_SPROM11_PDOFFSET2G40M,
+	     SSBN_SPROM11_PDOFFSET2G40M_MA1);
+	SPEX(pdoffset2g40ma[2], SSBN_SPROM11_PDOFFSET2G40M,
+	     SSBN_SPROM11_PDOFFSET2G40M_MA2);
+	SPEX(pdoffset2g40mvalid, SSBN_SPROM11_PDOFFSET2G40M,
+	     SSBN_SPROM11_PDOFFSET2G40M_VALID);
 
-	bus->sprom.phycal_tempdelta = 255;
-	bus->sprom.temps_period = 0xf;
-	bus->sprom.temps_hysteresis = 0;
+	for (i = 0; i < 3; i++) {
+		bus->sprom.pdoffset40ma[i] =
+			sprom[SPOFF(SSBN_SPROM11_PDOFFSET40MA) + i];
+		bus->sprom.pdoffset80ma[i] =
+			sprom[SPOFF(SSBN_SPROM11_PDOFFSET80MA) + i];
+	}
+
+	SPEX(cckbw202gpo, SSBN_SPROM11_CCKBW202GPO, 0xFFFF);
+	SPEX(cckbw20ul2gpo, SSBN_SPROM11_CCKBW20UL2GPO, 0xFFFF);
+	SPEX32(mcsbw202gpo, SSBN_SPROM11_MCSBW202GPO, 0xFFFFFFFF);
+	SPEX32(mcsbw402gpo, SSBN_SPROM11_MCSBW402GPO, 0xFFFFFFFF);
+	SPEX(dot11agofdmhrbw202gpo, SSBN_SPROM11_DOT11AGOFDMHRBW202GPO, 0xFFFF);
+	SPEX(ofdmlrbw202gpo, SSBN_SPROM11_OFDMLRBW202GPO, 0xFFFF);
+	SPEX32(mcsbw205glpo, SSBN_SPROM11_MCSBW205GLPO, 0xFFFFFFFF);
+	SPEX32(mcsbw405glpo, SSBN_SPROM11_MCSBW405GLPO, 0xFFFFFFFF);
+	SPEX32(mcsbw805glpo, SSBN_SPROM11_MCSBW805GLPO, 0xFFFFFFFF);
+	SPEX32(mcsbw205gmpo, SSBN_SPROM11_MCSBW205GMPO, 0xFFFFFFFF);
+	SPEX32(mcsbw405gmpo, SSBN_SPROM11_MCSBW405GMPO, 0xFFFFFFFF);
+	SPEX32(mcsbw805gmpo, SSBN_SPROM11_MCSBW805GMPO, 0xFFFFFFFF);
+	SPEX32(mcsbw205ghpo, SSBN_SPROM11_MCSBW205GHPO, 0xFFFFFFFF);
+	SPEX32(mcsbw405ghpo, SSBN_SPROM11_MCSBW405GHPO, 0xFFFFFFFF);
+	SPEX32(mcsbw805ghpo, SSBN_SPROM11_MCSBW805GHPO, 0xFFFFFFFF);
+
+	SPEX(mcslr5gpo[0], SSBN_SPROM11_MCSLR5GLPO, 0xFFFF);
+	SPEX(mcslr5gpo[1], SSBN_SPROM11_MCSLR5GMPO, 0xFFFF);
+	SPEX(mcslr5gpo[2], SSBN_SPROM11_MCSLR5GHPO, 0xFFFF);
+	SPEX(sb20in40hrpo, SSBN_SPROM11_SB20IN40HRPO, 0xFFFF);
+	SPEX(sb20in40lrpo, SSBN_SPROM11_SB20IN40LRPO, 0xFFFF);
+	SPEX(sb20in80and160hr5gpo[0], SSBN_SPROM11_SB20IN80AND160HR5GLPO,
+	     0xFFFF);
+	SPEX(sb20in80and160hr5gpo[1], SSBN_SPROM11_SB20IN80AND160HR5GMPO,
+	     0xFFFF);
+	SPEX(sb20in80and160hr5gpo[2], SSBN_SPROM11_SB20IN80AND160HR5GHPO,
+	     0xFFFF);
+	SPEX(sb20in80and160lr5gpo[0], SSBN_SPROM11_SB20IN80AND160LR5GLPO,
+	     0xFFFF);
+	SPEX(sb20in80and160lr5gpo[1], SSBN_SPROM11_SB20IN80AND160LR5GMPO,
+	     0xFFFF);
+	SPEX(sb20in80and160lr5gpo[2], SSBN_SPROM11_SB20IN80AND160LR5GHPO,
+	     0xFFFF);
+	SPEX(sb40and80hr5gpo[0], SSBN_SPROM11_SB40AND80HR5GLPO, 0xFFFF);
+	SPEX(sb40and80hr5gpo[1], SSBN_SPROM11_SB40AND80HR5GMPO, 0xFFFF);
+	SPEX(sb40and80hr5gpo[2], SSBN_SPROM11_SB40AND80HR5GHPO, 0xFFFF);
+	SPEX(sb40and80lr5gpo[0], SSBN_SPROM11_SB40AND80LR5GLPO, 0xFFFF);
+	SPEX(sb40and80lr5gpo[1], SSBN_SPROM11_SB40AND80LR5GMPO, 0xFFFF);
+	SPEX(sb40and80lr5gpo[2], SSBN_SPROM11_SB40AND80LR5GHPO, 0xFFFF);
+	SPEX(dot11agduphrpo, SSBN_SPROM11_DOT11AGDUPHRPO, 0xFFFF);
+	SPEX(dot11agduplrpo, SSBN_SPROM11_DOT11AGDUPLRPO, 0xFFFF);
+
+	SPEX(tempthresh, SSBN_SPROM11_THERMAL, SSBN_SPROM8_THERMAL_TRESH);
+	SPEX(tempoffset, SSBN_SPROM11_THERMAL, SSBN_SPROM8_THERMAL_OFFSET);
+	SPEX(rawtempsense, SSBN_SPROM11_RAWTS, SSBN_SPROM8_RAWTS_RAWTEMP);
+	SPEX(measpower, SSBN_SPROM11_RAWTS, SSBN_SPROM8_RAWTS_MEASPOWER);
+	SPEX(tempsense_slope, SSBN_SPROM11_OPT_CORRX,
+	     SSBN_SPROM8_OPT_CORRX_TEMP_SLOPE);
+	SPEX(tempcorrx, SSBN_SPROM11_OPT_CORRX,
+	     SSBN_SPROM8_OPT_CORRX_TEMPCORRX);
+	SPEX(tempsense_option, SSBN_SPROM11_OPT_CORRX,
+	     SSBN_SPROM8_OPT_CORRX_TEMP_OPTION);
+	SPEX(phycal_tempdelta, SSBN_SPROM11_TEMPDELTA,
+	     SSBN_SPROM8_TEMPDELTA_PHYCAL);
+	SPEX(temps_period, SSBN_SPROM11_TEMPDELTA,
+	     SSBN_SPROM8_TEMPDELTA_PERIOD);
+	SPEX(temps_hysteresis, SSBN_SPROM11_TEMPDELTA,
+	     SSBN_SPROM8_TEMPDELTA_HYSTERESIS);
+
+	SPEX(pdoffsetcck, SSBN_SPROM12_PDOFFSETCCK, 0xFFFF);
+	for (i = 0; i < ARRAY_SIZE(bus->sprom.pdoffset20in40m5g); i++) {
+		bus->sprom.pdoffset20in40m5g[i] =
+			sprom[SPOFF(SSBN_SPROM12_PDOFFSET20IN40M5G) + i];
+		bus->sprom.pdoffset40in80m5g[i] =
+			sprom[SPOFF(SSBN_SPROM12_PDOFFSET40IN80M5G) + i];
+		bus->sprom.pdoffset20in80m5g[i] =
+			sprom[SPOFF(SSBN_SPROM12_PDOFFSET20IN80M5G) + i];
+	}
+
+	/* Words 81-83 store agbg0..2 then aga0..2, high byte first. */
+	v = sprom[SPOFF(SSBN_SPROM12_AGBG10)];
+	gain[0][0] = ssbn_sprom_antgain_qdb(v >> 8);
+	gain[0][1] = ssbn_sprom_antgain_qdb(v & 0xff);
+	v = sprom[SPOFF(SSBN_SPROM12_AGBG2A0)];
+	gain[0][2] = ssbn_sprom_antgain_qdb(v >> 8);
+	gain[1][0] = ssbn_sprom_antgain_qdb(v & 0xff);
+	v = sprom[SPOFF(SSBN_SPROM12_AGA21)];
+	gain[1][1] = ssbn_sprom_antgain_qdb(v >> 8);
+	gain[1][2] = ssbn_sprom_antgain_qdb(v & 0xff);
+
+	/* Existing PHY users take chain zero per band. */
+	bus->sprom.antenna_gain_qdb[0] = gain[0][0];
+	bus->sprom.antenna_gain_qdb[1] = gain[1][0];
 }
 
 /*
@@ -848,7 +968,7 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 		SSBN_SPROMSIZE_WORDS_R4,
 		SSBN_SPROMSIZE_WORDS_R10,
 		SSBN_SPROMSIZE_WORDS_R11,
-		SSBN_SPROMSIZE_WORDS_R12,	/* BCM43602 (#1539) */
+		SSBN_SPROMSIZE_WORDS_R12,
 	};
 	int i, err = 0;
 
@@ -888,6 +1008,10 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 	for (i = 0; i < ARRAY_SIZE(sprom_sizes); i++) {
 		size_t words = sprom_sizes[i];
 
+		if (words == SSBN_SPROMSIZE_WORDS_R12 &&
+		    bus->chipinfo.id != BCMN_CHIP_ID_BCM43602)
+			break;
+
 		sprom = kzalloc_objs(*sprom, words);
 		if (!sprom)
 			return -ENOMEM;
@@ -908,7 +1032,6 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 		bcmn_warn(bus, "Invalid SPROM read from the PCIe card, trying to use fallback SPROM\n");
 		err = bcmn_fill_sprom_with_fallback(bus, &bus->sprom);
 	} else {
-		/* BCM43602 (#1541): rev 12 has its own extractor. */
 		if (bus->sprom.revision == 12)
 			bcmn_sprom_extract_r12(bus, sprom);
 		else if (bus->sprom.revision == 11)

@@ -208,8 +208,10 @@ static int bcmn_host_pci_probe(struct pci_dev *dev,
 
 	/* Scan bus to find out generation of PCIe core */
 	err = bcmn_bus_scan(bus);
-	if (err)
+	if (err) {
+		bcmn_unregister_cores(bus);
 		return err;
+	}
 
 	if (bcmn_find_core(bus, BCMN_CORE_PCIE2))
 		bus->host_is_pcie2 = true;
@@ -272,7 +274,9 @@ static const struct pci_device_id bcmn_pci_bridge_tbl[] = {
 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x43aa) },
 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x43b1) },
 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x43b3) },
-	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x43ba) },	/* BCM43602 (#1539) */
+#ifdef CONFIG_BCMN_BCM43602
+	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_BROADCOM, 0x43ba, PCI_VENDOR_ID_APPLE, 0x0133) },
+#endif
 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x4727) },
 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 43227) },	/* 0xa8db, BCM43217 (sic!) */
 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 43228) },	/* 0xa8dc */
