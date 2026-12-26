@@ -2057,24 +2057,34 @@ static int b43_rx_rate_ht(const u8 *p, struct ieee80211_rx_status *status)
  * its frame type and channel, as the HT path does for its later MPDUs.
  * NULL when there is none. Legacy frames get their own bytes.
  */
-const u8 *b43_rx_ac_sig(struct b43_wldev *dev, const u8 *plcp, u16 phystat0,
-			u16 channel)
+static struct b43_plcp_hdr6 *b43_rx_ac_sig(struct b43_wldev *dev,
+					   struct b43_plcp_hdr6 *plcp,
+					   const struct sk_buff *skb,
+					   const struct ieee80211_rx_status *status,
+					   u16 mactime, bool *rate_unknown)
 {
-	u16 ftype = phystat0 & B43_RX_PHYST0_FTYPE;
+	const struct ieee80211_hdr *hdr = (const void *)skb->data;
 
-	if (ftype != B43_RX_PHYST0_HT && ftype != B43_RX_PHYST0_VHT)
-		return plcp;
-	if (get_unaligned_le32(plcp) || get_unaligned_le16(plcp + 4)) {
-		memcpy(dev->rx_ac_sig, plcp, sizeof(dev->rx_ac_sig));
-		dev->rx_ac_sig_ftype = ftype;
-		dev->rx_ac_sig_channel = channel;
-		dev->rx_ac_sig_valid = true;
+	if (skb->len < offsetofend(struct ieee80211_hdr, addr2) + FCS_LEN) {
+		dev->rx_ac_sig_valid = false;
 		return plcp;
 	}
-	if (!dev->rx_ac_sig_valid || dev->rx_ac_sig_ftype != ftype ||
-	    dev->rx_ac_sig_channel != channel)
-		return NULL;
-	return dev->rx_ac_sig;
+	if (get_unaligned_le32(plcp->raw) || get_unaligned_le16(plcp->raw + 4)) {
+		dev->rx_ac_sig_valid = !(status->flag & (RX_FLAG_FAILED_FCS_CRC |
+							 RX_FLAG_FAILED_PLCP_CRC));
+		if (dev->rx_ac_sig_valid) {
+			memcpy(dev->rx_ac_sig, plcp->raw,
+			       sizeof(dev->rx_ac_sig));
+			ether_addr_copy(dev->rx_ac_sig_ta, hdr->addr2);
+			dev->rx_ac_sig_mactime = mactime;
+		}
+		return plcp;
+	}
+	if (dev->rx_ac_sig_valid && dev->rx_ac_sig_mactime == mactime &&
+	    ether_addr_equal(dev->rx_ac_sig_ta, hdr->addr2))
+		return (struct b43_plcp_hdr6 *)dev->rx_ac_sig;
+	*rate_unknown = true;
+	return plcp;
 }
 
 static int b43_rx_rate_ac(struct b43_plcp_hdr6 *plcp, u16 phystat0,

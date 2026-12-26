@@ -170,12 +170,6 @@ MODULE_PARM_DESC(bcm43602_r08ec_macos, "BCM43602 (#148) test arm: at the chanspe
 #define B43_R08EC_FIELD_MASK	0x0070
 #define B43_R08EC_BIT0		0x0001
 
-/* True when the #148 arm applies: enable bit set, chip 0xaa52, PHY rev 18. */
-static bool b43_phy_ac_r08ec_on(unsigned int param, u16 chip_id, u8 phy_rev)
-{
-	return (param & B43_R08EC_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
-}
-
 /* The set bits of the first read-modify-write (bits 6:4). */
 static u16 b43_phy_ac_r08ec_field(unsigned int param)
 {
@@ -210,12 +204,6 @@ static bool b43_phy_ac_r33_on(unsigned int param, u16 chip_id, u8 phy_rev)
 	return (param & B43_R33_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
 }
 
-/* Field [15:12] of the pre-init write: the parameter's when on, else @dflt. */
-static u16 b43_phy_ac_r33_hi(unsigned int param, bool on, u16 dflt)
-{
-	return on ? (u16)(param & B43_R33_HI_MASK) : dflt;
-}
-
 /* Bits 8, 7:4 and 0 of the core transition write (mask B43_R33_LO_MASK). */
 static u16 b43_phy_ac_r33_lo(unsigned int param)
 {
@@ -242,14 +230,6 @@ MODULE_PARM_DESC(bcm43602_clip_macos, "BCM43602 (#145) test arm: PHY 0x02f7 and 
 static bool b43_phy_ac_clip_on(unsigned int param, u16 chip_id, u8 phy_rev)
 {
 	return (param & B43_CLIP_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
-}
-
-/* Low-byte clip mask of 0x02f7 and 0x02f3: bits 4:3 from @param when on. */
-static u16 b43_phy_ac_clip_lo(unsigned int param, bool on, u16 dflt)
-{
-	if (!on)
-		return dflt;
-	return (u16)((dflt & ~B43_CLIP_BITS_MASK) | (param & B43_CLIP_BITS_MASK));
 }
 
 /*
@@ -335,12 +315,6 @@ MODULE_PARM_DESC(bcm43602_radio_init_3c, "BCM43602 (#178) test arm: set bit 1 of
 
 #define B43_RADIO_INIT_3C_ENABLE	0x0001
 
-/* True when the #178 arm applies: enable bit set, chip 0xaa52, PHY rev 18. */
-static bool b43_phy_ac_radio_init_3c_on(unsigned int param, u16 chip_id, u8 phy_rev)
-{
-	return (param & B43_RADIO_INIT_3C_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
-}
-
 /*
  * Test arm of #179 (chip 0xaa52, PHY rev 18, 2.4 GHz). Off by default.
  *
@@ -377,13 +351,6 @@ MODULE_PARM_DESC(bcm43602_reset_init_macos, "BCM43602 (#166) test arm: run the P
 
 #define B43_RESET_INIT_ENABLE	0x0001
 
-/* True when the 0x0026 write runs: always on PHY rev 1, else with the #166 arm on chip 0xaa52 PHY rev 18. */
-static bool b43_phy_ac_reset_init_on(unsigned int param, u16 chip_id, u8 phy_rev)
-{
-	return phy_rev == 1 ||
-	       ((param & B43_RESET_INIT_ENABLE) && chip_id == 0xaa52 && phy_rev == 18);
-}
-
 /*
  * Test arm of #167 (chip 0xaa52, PHY rev 18). Off by default.
  *
@@ -396,12 +363,6 @@ module_param_named(bcm43602_phy0020_macos, modparam_bcm43602_phy0020_macos, uint
 MODULE_PARM_DESC(bcm43602_phy0020_macos, "BCM43602 (#167) test arm: write PHY 0x0020 in the reset register block; N bit 0 = enable; 0 = off (default)");
 
 #define B43_PHY0020_ENABLE	0x0001
-
-/* True when the #167 arm applies: enable bit set, chip 0xaa52, PHY rev 18. */
-static bool b43_phy_ac_phy0020_on(unsigned int param, u16 chip_id, u8 phy_rev)
-{
-	return (param & B43_PHY0020_ENABLE) && chip_id == 0xaa52 && phy_rev == 18;
-}
 
 /*
  * Test arm of #163 (chip 0xaa52, PHY rev 18). Off by default.
@@ -701,12 +662,6 @@ static bool b43_phy_ac_chan_setup_on(unsigned int count, u16 groups, u16 group,
 {
 	return count == B43_CHSET_W_NUM && (groups & group) &&
 	       chip_id == 0xaa52 && phy_rev == 18;
-}
-
-/* The 0x0d32 word of a channel width. */
-static enum b43_phy_ac_chset_word b43_phy_ac_chan_setup_0d32(enum nl80211_chan_width width)
-{
-	return B43_CHSET_W_0D32_20 + b43_ppr_bw(width);
 }
 
 /*
@@ -5635,15 +5590,6 @@ MODULE_PARM_DESC(
 #define B43_AVVMID_MACOS_ENABLE 0x0001
 #define B43_AVVMID_RESET 0x0c02
 #define B43_AVVMID_MACOS 0x03c2
-
-/* The AvVmid cell for a board with no value: the reset one, or macOS's. */
-static u16 b43_phy_ac_avvmid_none(unsigned int param, u16 chip_id, u8 phy_rev)
-{
-	if ((param & B43_AVVMID_MACOS_ENABLE) && chip_id == 0xaa52 &&
-	    phy_rev == 18)
-		return B43_AVVMID_MACOS;
-	return B43_AVVMID_RESET;
-}
 
 static const u8 b43_phy_ac_avvmid_set[24][5][2][3] = {
 	/*  0 */ {

@@ -1698,8 +1698,9 @@ static void b43_op_update_tkip_key(struct ieee80211_hw *hw,
 	if (B43_WARN_ON(!modparam_hwtkip))
 		return;
 
-	/* Only from the RX path through mac80211: b43_rx_deliver() */
-	lockdep_assert_held(&wl->mutex);
+	/* This is only called from the RX path through mac80211, where
+	 * our mutex is already locked. */
+	B43_WARN_ON(!mutex_is_locked(&wl->mutex));
 	dev = wl->current_dev;
 	B43_WARN_ON(!dev || b43_status(dev) < B43_STAT_INITIALIZED);
 
@@ -2094,7 +2095,7 @@ static void b43_bcma_phy_reset(struct b43_wldev *dev)
 	b43_phy_take_out_of_reset(dev);
 }
 
-static int b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
+static void b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 {
 	u32 req = B43_BCMA_CLKCTLST_80211_PLL_REQ |
 		  B43_BCMA_CLKCTLST_PHY_PLL_REQ;
@@ -2106,14 +2107,6 @@ static int b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 	if (gmode)
 		flags |= B43_BCMA_IOCTL_GMODE;
 	b43_device_enable(dev, flags);
-	/*
-	 * #215: bcma only logs a reset that timed out. A read of a core that
-	 * is still in reset can stall the PCIe host, so do not touch it.
-	 */
-	if (!b43_device_is_enabled(dev)) {
-		b43err(dev->wl, "The wireless core did not come out of reset\n");
-		return -EIO;
-	}
 
 	/*
 	 * wl on the BCM43142 turns the MAC's side of the PHY clock on at every
@@ -2160,7 +2153,6 @@ static int b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 	else if (!b43_is_ac_core(dev) ||
 		 (bcmn_read32(dev->dev->bdev, BCMN_CLKCTLST) & status) != status)
 		bcmn_core_pll_ctl(dev->dev->bdev, req, status, true);
-	return 0;
 }
 #endif
 
@@ -7306,13 +7298,10 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #endif
 #ifdef CONFIG_B43_NEXT_PHY_AC
 	case B43_PHYTYPE_AC:
-		/*
-		 * BCM43602 (#1539, #1540): rev 18 on core rev 49. The PHY
-		 * ops have the rev 18 / radio 2069 rev 7 branches of our
-		 * daily driver (phy_ac.c).
-		 */
-		if (phy_rev > 1 && !(phy_rev == 18 && core_rev == 49))
-			unsupported = 1;
+		if (core_rev == 49)
+			unsupported = phy_rev != 18;
+		else
+			unsupported = phy_rev > 1;
 		break;
 #endif
 	default:
@@ -9621,10 +9610,14 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 	/* channel switch announcements: the beacon countdown, beacon.c */
 	if (IS_ENABLED(CONFIG_B43_NEXT_CSA))
 		hw->wiphy->flags |= WIPHY_FLAG_HAS_CHANNEL_SWITCH;
-	if (IS_ENABLED(CONFIG_B43_NEXT_DFS))
-		hw->wiphy->reg_notifier = b43_reg_notifier;
+	hw->wiphy->reg_notifier = b43_reg_notifier;
 
 	wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_CQM_RSSI_LIST);
+	/* Every TX status charges its station the airtime (b43_tx_charge_airtime(),
+	 * b43_ampdu_txstatus()), and mac80211 schedules the stations by it.
+	 */
+	wiphy_ext_feature_set(hw->wiphy,
+			      NL80211_EXT_FEATURE_AIRTIME_FAIRNESS);
 
 	wl->hw_registered = false;
 	hw->max_rates = 2;
