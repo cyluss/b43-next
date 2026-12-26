@@ -374,6 +374,9 @@ void b43_beacon_irq(struct b43_wldev *dev)
 
 	if (!b43_beacon_mode(wl))
 		return;
+	/* A restart frees the beacon before it gets a new one. */
+	if (!wl->current_beacon)
+		return;
 
 	/* This is the bottom half of the asynchronous beacon update. */
 
@@ -547,8 +550,14 @@ void b43_beacon_stop(struct b43_wl *wl)
 
 void b43_beacon_release(struct b43_wl *wl)
 {
-	if (wl->current_beacon) {
-		dev_kfree_skb_any(wl->current_beacon);
+	struct sk_buff *beacon;
+
+	/* mac80211 can call .set_tim() meanwhile, without wl->mutex. */
+	scoped_guard(spinlock_irqsave, &wl->beacon_lock) {
+		beacon = wl->current_beacon;
 		wl->current_beacon = NULL;
 	}
+
+	if (beacon)
+		dev_kfree_skb_any(beacon);
 }

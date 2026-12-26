@@ -4903,11 +4903,8 @@ b43_op_release_buffered_frames(struct ieee80211_hw *hw,
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	struct b43_sta *bsta = (struct b43_sta *)sta->drv_priv;
-	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
 	u32 req = B43_PS_RELEASE_VALID;
 
-	if (!dev || !b43_ampdu_tx_host(dev))
-		return;
 	req |= FIELD_PREP(B43_PS_RELEASE_TIDS, tids);
 	req |= FIELD_PREP(B43_PS_RELEASE_FRAMES, min(nframes, 255));
 	if (reason == IEEE80211_FRAME_RELEASE_UAPSD)
@@ -4966,6 +4963,8 @@ static void b43_ps_release_sta(void *data, struct ieee80211_sta *sta)
 	skb_queue_walk(&frames, skb) {
 		info = IEEE80211_SKB_CB(skb);
 		hdr = (struct ieee80211_hdr *)skb->data;
+		/* The AC would put it in an A-MPDU. */
+		info->flags &= ~IEEE80211_TX_CTL_AMPDU;
 		info->control.flags |= IEEE80211_TX_CTRL_PS_RESPONSE;
 		skb_set_queue_mapping(skb, IEEE80211_AC_VO);
 		if (!skb_queue_is_last(&frames, skb) || more_data)
@@ -7671,6 +7670,18 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 	wl->vif = vif;
 	wl->if_type = vif->type;
 	ether_addr_copy(wl->mac_addr, vif->addr);
+
+	/*
+	 * handle_irq_tbtt_indication() masks the interrupt for a station. When
+	 * the device's mask reads 0, the interrupt thread is about to write it.
+	 */
+	if (vif->type != NL80211_IFTYPE_STATION &&
+	    !(dev->irq_mask & B43_IRQ_TBTT_INDI)) {
+		guard(spinlock_irq)(&wl->hardirq_lock);
+		dev->irq_mask |= B43_IRQ_TBTT_INDI;
+		if (b43_read32(dev, B43_MMIO_GEN_IRQ_MASK))
+			b43_write32(dev, B43_MMIO_GEN_IRQ_MASK, dev->irq_mask);
+	}
 
 	b43_adjust_opmode(dev);
 	b43_set_pretbtt(dev);
