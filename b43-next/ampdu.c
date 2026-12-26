@@ -107,20 +107,6 @@ static u16 b43_ampdu_tx_seq(struct sk_buff *skb)
 	return ieee80211_get_sn((struct ieee80211_hdr *)skb->data);
 }
 
-static bool b43_ampdu_tx_key_valid(struct b43_wldev *dev,
-				   struct ieee80211_tx_info *info)
-{
-	int i;
-
-	if (!info->control.hw_key)
-		return true;
-	for (i = 0; i < ARRAY_SIZE(dev->key); i++) {
-		if (dev->key[i].keyconf == info->control.hw_key)
-			return true;
-	}
-	return false;
-}
-
 /* Requeue a retransmission ahead of the later sequences, so A-MPDUs stay
  * in sequence order when completions of overlapping A-MPDUs return
  * members. */
@@ -345,9 +331,10 @@ int b43_ampdu_tx(struct b43_wldev *dev, struct ieee80211_txq *txq,
 	b43_tx_update_hwps(dev, skb);
 	b43_ampdu_tx_rates(wl, txq, t, skb);
 	first = IEEE80211_SKB_CB(skb);
-	if (!b43_ampdu_tx_member(skb) ||
+	if (!b43_ampdu_tx_member(skb) || !b43_tx_key_valid(dev, first) ||
 	    !(first->control.rates[0].flags & IEEE80211_TX_RC_MCS)) {
-		/* It goes out singly, outside the Block Ack window. */
+		/* It goes out singly, outside the Block Ack window.
+		 * b43_dma_tx() drops a frame whose key is gone. */
 		__skb_unlink(skb, &t->queue);
 		b43_ampdu_tx_resolve(t, b43_ampdu_tx_seq(skb));
 		if (b43_dma_tx(dev, skb))
@@ -368,6 +355,7 @@ int b43_ampdu_tx(struct b43_wldev *dev, struct ieee80211_txq *txq,
 
 		info = IEEE80211_SKB_CB(skb);
 		if (n && (!b43_ampdu_tx_member(skb) ||
+			  !b43_tx_key_valid(dev, info) ||
 			  (info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE)))
 			break;
 		if (!have_start) {
@@ -397,21 +385,17 @@ int b43_ampdu_tx(struct b43_wldev *dev, struct ieee80211_txq *txq,
 		return 0;
 
 	/* Every member goes at the first member's rates. */
-	failed = n;
 	for (i = 0; i < n; i++) {
 		info = IEEE80211_SKB_CB(skbs[i]);
 		if (i)
 			memcpy(info->control.rates, first->control.rates,
 			       sizeof(info->control.rates));
-		if (failed == n && !b43_ampdu_tx_key_valid(dev, info))
-			failed = i;
 		ampdu[i].first = !i;
 		ampdu[i].last = i == n - 1;
 		ampdu[i].len = len;
 	}
 	ampdu[n - 1].ndelim = 0;
-	if (failed == n)
-		failed = b43_dma_tx_ampdu(dev, txq->ac, skbs, ampdu, n);
+	failed = b43_dma_tx_ampdu(dev, txq->ac, skbs, ampdu, n);
 	if (unlikely(failed < n)) {
 		/* The hardware got none of them; drop the failed frame and
 		 * retry the rest. */
