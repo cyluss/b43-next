@@ -2067,6 +2067,9 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 		}
 		if (head->len + skb->len > b43_rx_amsdu_len(head, first))
 			goto drop;
+	} else if (head->len + skb->len > 2 + B43_DMA_RX_MAX_FRAME_LEN) {
+		/* These pieces do not tell the length of the whole. */
+		goto drop;
 	}
 	dev->rx_amsdu_err |= macstat & err;
 	need = skb->len - skb_tailroom(head);
