@@ -152,10 +152,21 @@ build/beacon_tpl_test: beacon_tpl_test.c build/beacon_tpl_types.inc build/beacon
 	awk '/^#define[[:space:]]+B43_(MMIO_MACCTL|MMIO_RAM_CONTROL|MMIO_RAM_DATA|MACCTL_BE)[[:space:]]/' $(B43)/b43.h > build/beacon_tpl_regs.h
 	$(CC) -Wall -Werror -Ibuild -include build/beacon_tpl_regs.h $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test
+build/rx_amsdu.inc: $(B43)/xmit.c $(B43)/xmit.h $(B43)/dma.h $(B43)/b43.h | build
+	sed -n '/^#define B43_PHYTYPE_\(AC\|LCN\|LCN40\)[[:space:]]/p' $(B43)/b43.h > $@
+	sed -n '/^#define B43_DMA_RX_MAX_FRAME_LEN/,/[^\\]$$/p' $(B43)/dma.h >> $@
+	sed -n -e '/^struct b43_rxhdr_fw4 {/,/^}/p' \
+	    -e '/^#define  *B43_RX_/p' $(B43)/xmit.h >> $@
+	sed -n '/^static unsigned int b43_rx_psdu_len(/,/^void b43_rx_amsdu_free(/{ /^void b43_rx_amsdu_free(/!p; }' $(B43)/xmit.c >> $@
+
+build/rx_amsdu_test: rx_amsdu_test.c build/rx_amsdu.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test build/rx_amsdu_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
 	./build/beacon_tpl_test
+	./build/rx_amsdu_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null
