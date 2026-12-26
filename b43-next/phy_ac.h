@@ -356,10 +356,11 @@ struct b43_phy_ac_tx_limit {
 
 struct b43_phy_ac {
 	/*
-	 * The 2.4 GHz TX gain table where it is not the usual one, set by
+	 * The TX gain table of a band where it is not the usual one, set by
 	 * the prepare_structs op of the PHY revision; NULL otherwise.
 	 */
 	const u16 (*txgain_2g)[3];
+	const u16 (*txgain_5g)[3];
 	/*
 	 * The idle-TSSI measurement of the calibration where it is not the
 	 * usual one, set as the tables above; NULL otherwise.

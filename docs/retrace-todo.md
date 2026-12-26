@@ -1295,7 +1295,13 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
 - **Other boards.** The PCI ID matches only the MacBook Pro (Early 2015),
   subsystem 106b:0133, and the driver knows only its front end. Closed for a
   board by a capture of it.
-- **Not written yet.** 5 GHz, 40 and 80 MHz, channel 14, TX A-MPDUs.
+- **Calibration on 5 GHz at 20 MHz.** The captures have only the channel setups
+  of scans at this width, so the calibration after a join has no reference.
+  Closed by a capture of a join on a 5 GHz network at 20 MHz.
+- **TX power on 5 GHz.** The port runs with the limits that `phy_ac.c` has for
+  the other AC-PHY chips, so the target differs from that of macOS.
+- **Not written yet.** Channels 52 to 165, 40 and 80 MHz, channel 14, TX
+  A-MPDUs.
 - **Not tested.** Access point mode, beamforming, a weak signal, and transfers
   longer than one hour.
 

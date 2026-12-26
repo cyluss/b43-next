@@ -8360,17 +8360,25 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_AQL);
 		hw->max_tx_aggregation_subframes = IEEE80211_MAX_AMPDU_BUF_HT;
 		hw->max_rx_aggregation_subframes = IEEE80211_MAX_AMPDU_BUF_HT;
-		/*
-		 * The BCM43602 offers no 5 GHz band yet. set_channel refuses
-		 * 5 GHz there only after mac80211 has switched the band. The
-		 * init then fails, and the restart of the controller can fail.
-		 */
-		if (have_5ghz_phy && !bcm43602) {
+		if (have_5ghz_phy) {
 			struct ieee80211_supported_band *band =
 				&dev->wl->band_5ghz_ac;
 
 			*band = b43_band_5GHz_acphy;
 			b43_ac_set_ht_vht_cap(dev, band);
+			/*
+			 * The BCM43602 offers channels 36 to 48 at 20 MHz.
+			 * set_channel refuses the others only after mac80211
+			 * has switched the band, and then the init fails.
+			 */
+			if (bcm43602) {
+				band->n_channels = 4;
+				band->ht_cap.cap &=
+					~(IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
+					  IEEE80211_HT_CAP_SGI_40);
+				memset(&band->vht_cap, 0,
+				       sizeof(band->vht_cap));
+			}
 			hw->wiphy->bands[NL80211_BAND_5GHZ] = band;
 		}
 	} else
