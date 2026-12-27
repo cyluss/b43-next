@@ -321,4 +321,10 @@ rev1-hot-5g20: SEG = build/sweep/hot-5g20/01-up-ch36-bw20.txt
 gate-ac-rev1: rev1-cold-2g20 rev1-hot-2g20 rev1-cold-5g20 rev1-cold-5g40 \
 	      rev1-cold-5g80 rev1-hot-5g20
 
-.PHONY: gate-ac-rev1
+# The same for the BCM43602 (PHY rev 18).
+BCM43602 := $(TRACES)/bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
+gate-ac-rev18: $(BIN)
+	../integration/bcm43602_sta.py $(BCM43602)/vfio-sta-redacted-ops.txt.gz
+	../integration/bcm43602_sta.py $(BCM43602)/vfio-boot-redacted-ops.txt.gz
+
+.PHONY: gate-ac-rev1 gate-ac-rev18
