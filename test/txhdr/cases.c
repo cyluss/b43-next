@@ -236,6 +236,7 @@ struct tx_case {
 	bool cts_prot, short_preamble;
 	u16 ht_op;
 	u32 key_cipher;
+	bool key_gone;		/* removed after the frame was queued */
 	const struct b43_txhdr_ampdu *ampdu;
 	u8 ampdu_win;
 	u8 txbf_slot;
@@ -302,6 +303,8 @@ static void run(const struct tx_case *c)
 		dev.key[5].keyconf = &key.conf;
 		dev.key[5].algorithm = tkip ? B43_SEC_ALGO_TKIP :
 					      B43_SEC_ALGO_AES;
+		if (c->key_gone)
+			memset(&dev.key[5], 0, sizeof(dev.key[5]));
 		info->control.hw_key = &key.conf;
 		hdr->frame_control |= cpu_to_le16(IEEE80211_FCTL_PROTECTED);
 		memcpy(frame + hdrlen, "\x01\x02\x00\x20\x05\x06\x07\x08", 8);
@@ -437,6 +440,8 @@ static void ht_frames(void)
 		  .key_cipher = WLAN_CIPHER_SUITE_CCMP },
 		{ "ht tkip", { { m, MCS }, { 3, MCS } },
 		  .key_cipher = WLAN_CIPHER_SUITE_TKIP },
+		{ "ht key-gone", { { m, MCS }, { 3, MCS } },
+		  .key_cipher = WLAN_CIPHER_SUITE_CCMP, .key_gone = true },
 		{ "ht ampdu-first", { { m, MCS | SGI }, { 3, MCS } },
 		  .ampdu = &first, .ampdu_win = 64 },
 		{ "ht ampdu-inter", { { m, MCS }, { 3, MCS } }, .ampdu = &inter,
