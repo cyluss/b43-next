@@ -1417,6 +1417,53 @@ static void b43_phy_ac_rev18_channel_setup(struct b43_wldev *dev,
 }
 
 /*
+ * The calibration parameters macOS uses on 5 GHz at 40 and 80 MHz. The tones
+ * of the RX IQ measurement turn by 18, -18, 67.5 and -67.5 degrees per entry at
+ * 40 MHz and by 18, -18, 36, -36, 72 and -72 at 80 MHz. The loopback gain search
+ * plays 20 entries of 36 degrees at both widths. The captures have no RX IQ
+ * calibration on 5 GHz at 20 MHz, so that keeps the common parameters.
+ *
+ * The first TX calibration loads the gain ladder of each of the three chains
+ * before it measures the chain. The second one loads none, and it uses the gain
+ * curve entries the first one read from table 0x20.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g36-40;
+ *   347346-347369, 348414, 348816, 349222, 354201-354429, 359296-359443,
+ *   360816-362619]
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g36-80;
+ *   408431-408453, 409666, 410046, 410430, 415382-415777, 420629-425939]
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g149-80;
+ *   461369-461391, 462604, 462991, 463374, 473582-478452]
+ */
+static const struct b43_phy_ac_cal_parms b43_phy_ac_rev18_cal_parms_40 = {
+	.tone = { 4, -4, 15, -15 }, .num_tones = 4,
+	.search_tone = 8, .search_nsamp = 0x13,
+	.iqest_nsamp = 0x3000,
+	.txiqlo_ladders = 0x7,
+};
+
+static const struct b43_phy_ac_cal_parms b43_phy_ac_rev18_cal_parms_80 = {
+	.tone = { 4, -4, 8, -8, 16, -16 }, .num_tones = 6,
+	.search_tone = 8, .search_nsamp = 0x13,
+	.iqest_nsamp = 0x3000,
+	.txiqlo_ladders = 0x7,
+};
+
+static const struct b43_phy_ac_cal_parms *
+b43_phy_ac_rev18_cal_parms(struct b43_wldev *dev)
+{
+	if (b43_current_band(dev->wl) != NL80211_BAND_5GHZ)
+		return NULL;
+	switch (dev->phy.ac->cal_width) {
+	case NL80211_CHAN_WIDTH_40:
+		return &b43_phy_ac_rev18_cal_parms_40;
+	case NL80211_CHAN_WIDTH_80:
+		return &b43_phy_ac_rev18_cal_parms_80;
+	default:
+		return NULL;
+	}
+}
+
+/*
  * As b43_phy_ac_post_switch_calibrations(), but macOS on the BCM43602 does not
  * calibrate in the attach. It calibrates after the scan.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
@@ -2602,6 +2649,7 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	dev->phy.ac->tuned = false;
 	dev->phy.ac->cal_channel = channel->hw_value;
 	dev->phy.ac->cal_width = width;
+	dev->phy.ac->cal_parms = b43_phy_ac_rev18_cal_parms(dev);
 	dev->phy.ac->cal_freq = freq;
 	B43_AC_BLOCK(dev, "channel_state");
 	b43_phy_ac_crs_note_channel(dev);
