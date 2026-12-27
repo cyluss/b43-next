@@ -139,8 +139,8 @@ MODULE_PARM_DESC(btcoex, "Enable Bluetooth coexistence (default on)");
  * 0 keeps the BCM43602 silent: no frame goes to the chip. For a run that
  * must only receive, for example beside another radio under test.
  */
-static bool modparam_bcm43602_tx = true;
-module_param_named(bcm43602_tx, modparam_bcm43602_tx, bool, 0444);
+static int modparam_bcm43602_tx = 1;
+module_param_named(bcm43602_tx, modparam_bcm43602_tx, int, 0444);
 MODULE_PARM_DESC(bcm43602_tx, "BCM43602 (core rev 49): allow transmit (default on)");
 
 static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
