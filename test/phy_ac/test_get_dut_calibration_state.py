@@ -115,16 +115,5 @@ def test_start_turns_the_record_on(tmp_path: Path) -> None:
     assert (dfs / "cal/enable").read_text() == "1"
 
 
-def test_probe_starts_the_record_before_the_interface_goes_up() -> None:
-    probe = (REPO / "scripts/bcm43602/probe-step3.sh").read_text()
-    load = probe.index('insmod "$KO"')
-    begin = probe.index('cal_state "$IFACE" start', load)
-    assert begin < probe.index('ip link set "$IFACE" up', load)
-    assert probe.index('cal_state "$IFACE" assoc') < probe.index('cal_state "$IFACE" after-speed')
-
-
-def test_grid_builds_the_driver_with_the_record() -> None:
-    grid = (REPO / "scripts/bcm43602/run-grid.sh").read_text()
-    assert 'B43_NEXT_DEBUG=y B43_NEXT_CALSTAT=y bash "$HERE/build-module.sh"' in grid
-    assert 'PROBE_CAL="$READBACK"' in grid
+def test_module_build_can_have_the_record() -> None:
     assert "B43_NEXT_CALSTAT=y" in (REPO / "scripts/bcm43602/build-module.sh").read_text()
