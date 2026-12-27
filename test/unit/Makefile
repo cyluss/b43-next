@@ -18,7 +18,8 @@ B43     := ../../b43-next
 include $(B43)/files.mk
 SCRATCH := build/b43
 STUBS   := stubs
-AC_HDRS := $(addprefix $(SCRATCH)/,phy_ac.h tables_phy_ac.h radio_2069.h \
+AC_HDRS := $(addprefix $(SCRATCH)/,phy_ac.h phy_ac_common.h tables_phy_ac.h \
+            radio_2069.h \
             ppr.h radar_ac.h fw_layout.h calstat.h \
             calibrate.h)
 AC_HDRS += $(SCRATCH)/rates.h
@@ -136,6 +137,7 @@ check: $(BIN) build/mac_suspend_test build/tx_cookie_test
 	./build/tx_cookie_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
+	./$(BIN) tx-limits bcm43602 > /dev/null
 
 clean:
 	rm -rf build $(BIN) trace.*.out
