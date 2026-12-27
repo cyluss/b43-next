@@ -101,4 +101,10 @@ jobs:
           test/linked.sh TRACES bcm4360-rev3/r7000/traces
           test/linked.sh TRACE_TOOLS src
           make -j4 -O -C test/unit gate-ac-rev1
+      - name: phy_ac_rev18
+        run: |
+          test/linked.sh TRACES \
+            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
+          test/linked.sh TRACE_TOOLS src
+          test/integration/bcm43602_sta.py
       - run: make -j4 -C test/integration b43-trace
