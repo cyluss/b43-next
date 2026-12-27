@@ -2872,7 +2872,6 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 	struct b43_dma_ampdu_sta a = {};
 	struct b43_dmaring *ring;
 
-	mpdu.mpdus_lost = 0;
 	__skb_queue_head_init(&a.resend);
 	rcu_read_lock();
 	for (mpdu.mpdu_index = 0; ; mpdu.mpdu_index++) {
