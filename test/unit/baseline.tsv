@@ -1,5 +1,5 @@
-# Scores of the AC-PHY against the captures, to hold (`make gate-ac-rev1` and
-# `make gate-ac-rev18`): the raw line of cmp_skip.py, --min-block 8
+# Scores of the AC-PHY against the captures, to hold (`make gate-ac-rev1
+# gate-ac-rev18 BASELINE=baseline.tsv`): the raw line of cmp_skip.py, --min-block 8
 # --gap-tol 2. A change that raises a score raises its row in the same commit.
 score_key	score_match_min_count	score_wrong_max_count
 r7000-2g/cold06-ch6-bw20	6860	2804

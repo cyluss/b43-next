@@ -40,6 +40,10 @@ where it is.
 port's 2.4 GHz delta with the one the MacBookAir6,1 and the archer-t5e share;
 see `../../docs/retrace-todo.md`, "2.4 GHz".
 
+`make gate-ac-rev1` prints the score of one segment for each R7000 sweep in
+`b43-next-traces`, cold and hot, 2.4 and 5 GHz, and `make gate-ac-rev18` those
+of the BCM43602. CI runs both. A score does not fail them, a harness that crashes does (`gates.sh --score`).
+
 Run the periodic gate after **every** change: it is the only
 position-by-position comparison at `MATCH`, the most sensitive regression
 detector there is.
@@ -196,13 +200,11 @@ MAC races or scheduling.
 ## The score baseline
 
 ```
-make gate-ac-rev1 gate-ac-rev18
+make gate-ac-rev1 gate-ac-rev18 BASELINE=baseline.tsv
 ```
 
-scores the port against the captures of one PHY family and exits non-zero when
-a segment has fewer equal pairs or more wrong values than its row of
-`baseline.tsv` allows. `.github/workflows/tests.yml` runs one job for each
-family. A row holds the least equal pairs and the most wrong values of
+prints the same scores and exits non-zero when a segment has fewer equal pairs or more wrong values than its row of
+`baseline.tsv` allows. CI runs it as the job `ac-baseline`, apart from the scores. A row holds the least equal pairs and the most wrong values of
 `cmp_skip.py`'s `raw` line, which `cmp_skip.py --baseline` compares. Port
 accesses that the capture does not have lower the percentage, but do not fail
 the gate. A change that raises a score raises its row in the same commit.

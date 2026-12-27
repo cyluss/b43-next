@@ -66,9 +66,12 @@
 # counts the equal pairs of blocks of at least N pairs, with at most M
 # non-corresponding ops between one run and the next (see its score()).
 #
-# --baseline FILE holds each segment's raw score to the row BOARD/SEGMENT of
-# FILE, see baseline.tsv: the exit status is then that check's, and the
-# position-by-position comparison, which fails at any divergence, is left out.
+# --score prints the score and leaves out the position-by-position comparison,
+# which fails at any divergence. The exit status then tells only whether the
+# flow and the scorer ran.
+#
+# --baseline FILE does the same and also fails when a segment's raw score is
+# worse than the row BOARD/SEGMENT of FILE, see baseline.tsv.
 #
 # Environment: COLD, HOT override the segment directories; GATE_TMP keeps the
 # working files (seg, merged, full, cmp) in that directory instead of a
@@ -94,6 +97,7 @@ HOT=${HOT:-/tmp/hot/segmenti}
 COND=cold
 FLOW=
 TABLE=0
+SCORE=0
 BOARD=d6220
 BASELINE=
 while [ $# -gt 0 ]; do
@@ -102,10 +106,11 @@ while [ $# -gt 0 ]; do
 	--hot)  COND=hot;  shift ;;
 	--flow) FLOW=$2;   shift 2 ;;
 	--table) TABLE=1;  shift ;;
+	--score) SCORE=1;  shift ;;
+	--baseline) SCORE=1; BASELINE=$2; shift 2 ;;
 	--board) BOARD=$2;  shift 2 ;;
 	--min-block) MIN_BLOCK=$2; shift 2 ;;
 	--gap-tol) GAP_TOL=$2; shift 2 ;;
-	--baseline) BASELINE=$2; shift 2 ;;
 	--) shift; break ;;
 	-*) echo "unknown option: $1" >&2; exit 2 ;;
 	*) break ;;
@@ -354,8 +359,8 @@ PY
 		${BASELINE:+--baseline "$BASELINE" --baseline-key "$BOARD/$base"} \
 		> "$TMP/skip" || fail=1
 	grep -E '^raw |^baseline |^moved |^in perimeter|^WITH exceptions|outside the perimeter|ops skipped|wrong value|wl ops missing|^vendor only|^port only|^bulk expanded|blocks too short' \
-		"$TMP/skip" || fail=1
-	[ -z "$BASELINE" ] || continue
+		"$TMP/skip" || { echo "  the scorer failed"; fail=1; continue; }
+	[ "$SCORE" = 0 ] || continue
 	echo "  --- compare ---"
 	python3 "$HERE/compare.py" "$TMP/merged" "$TMP/full" \
 		--range "$from:$last" --auto-align --led-pins "$LED_PINS" \
