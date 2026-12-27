@@ -2329,10 +2329,8 @@ void b43_txstatus_poll_ac(struct b43_wldev *dev)
 {
 	struct b43_txstatus stat = {};
 
-	while (b43_txstatus_read_ac(dev, &stat)) {
+	while (b43_txstatus_read_ac(dev, &stat))
 		b43_handle_txstatus(dev, &stat);
-		b43_txstatus_649(dev);
-	}
 }
 
 void b43_txstatus_poll_fw4(struct b43_wldev *dev)
@@ -5266,12 +5264,6 @@ static void b43_op_tx(struct ieee80211_hw *hw,
 		ieee80211_free_txskb(hw, skb);
 		return;
 	}
-	/* BCM43602 (#1540): see modparam_bcm43602_tx. */
-	if (unlikely(b43_bcm43602_tx_blocked(READ_ONCE(wl->current_dev)))) {
-		b43dbg(wl, "BCM43602: TX dropped, bcm43602_tx=0\n");
-		ieee80211_free_txskb(hw, skb);
-		return;
-	}
 	B43_WARN_ON(skb_shinfo(skb)->nr_frags);
 	if (unlikely(!b43_tx_rates_ok(wl->current_dev, IEEE80211_SKB_CB(skb)))) {
 		const struct ieee80211_tx_rate *r =
@@ -6841,11 +6833,8 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	int err;
 	static const u8 bcast_addr[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 
-	if (modparam_nohwcrypt) {
-		/* #1547: grid 2 checks this line to see the key stayed in software. */
-		wiphy_info(hw->wiphy, "BCM43602 (#1547) set_key: software crypto (nohwcrypt)\n");
+	if (modparam_nohwcrypt)
 		return -ENOSPC; /* User disabled HW-crypto */
-	}
 
 	if ((vif->type == NL80211_IFTYPE_ADHOC ||
 	     vif->type == NL80211_IFTYPE_MESH_POINT) &&
@@ -6870,9 +6859,6 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	if (dev->fw.pcm_request_failed || !dev->hwcrypto_enabled) {
 		/* We don't have firmware for the crypto engine.
 		 * Must use software-crypto. */
-		if (dev->dev->core_rev == 49)
-			wiphy_info(hw->wiphy, "BCM43602 (#1547) set_key: software crypto (pcm_failed=%d hwcrypto=%d)\n",
-				   dev->fw.pcm_request_failed, dev->hwcrypto_enabled);
 		return -EOPNOTSUPP;
 	}
 
@@ -6943,11 +6929,6 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 			err = b43_key_write(dev, index, algorithm,
 					    key->key, key->keylen, NULL, key);
 		}
-		/* #1547: which crypto the fork uses on rev 49 (no key bytes). */
-		if (dev->dev->core_rev == 49)
-			wiphy_info(hw->wiphy, "BCM43602 (#1547) set_key: hardware cipher=%#x pairwise=%d keyidx=%u err=%d\n",
-				   key->cipher, !!(key->flags & IEEE80211_KEY_FLAG_PAIRWISE),
-				   index, err);
 		if (err)
 			return err;
 
