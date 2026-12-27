@@ -8517,12 +8517,7 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_AQL);
 		hw->max_tx_aggregation_subframes = IEEE80211_MAX_AMPDU_BUF_HT;
 		hw->max_rx_aggregation_subframes = IEEE80211_MAX_AMPDU_BUF_HT;
-		/*
-		 * The BCM43602 offers no 5 GHz band yet. set_channel refuses
-		 * 5 GHz there only after mac80211 has switched the band. The
-		 * init then fails, and the restart of the controller can fail.
-		 */
-		if (have_5ghz_phy && !bcm43602) {
+		if (have_5ghz_phy) {
 			struct ieee80211_supported_band *band =
 				&dev->wl->band_5ghz_ac;
 

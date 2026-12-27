@@ -77,10 +77,11 @@ static void kfree(const void *buf)
 }
 
 /* The cookie of this test is the slot. */
-static struct b43_dmaring *parse_cookie(struct b43_wldev *dev, u16 cookie,
+static struct b43_dmaring *parse_cookie(struct b43_wldev *dev,
+					const struct b43_txstatus *status,
 					int *slot)
 {
-	*slot = cookie;
+	*slot = status->cookie;
 	return ring;
 }
 
