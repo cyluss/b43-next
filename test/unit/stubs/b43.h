@@ -202,6 +202,7 @@ struct ssbn_sprom {
 	/* Single-chain maxima and rate offsets of rev 8 and before (ppr.c). */
 	u8 maxpwr_bg, maxpwr_al, maxpwr_a, maxpwr_ah;
 	u16 cck2gpo;
+	u8 opo;
 	u32 ofdm2gpo, ofdm5glpo, ofdm5gpo, ofdm5ghpo;
 	u16 mcs2gpo[8], mcs5glpo[8], mcs5gpo[8], mcs5ghpo[8];
 	u16 cddpo, stbcpo, bw40po;
@@ -518,6 +519,7 @@ void bcmn_core_set_clockmode(struct bcmn_device *core,
 #define B43_SHM_SH_OFDMDIRECT     0x01C0
 #define B43_SHM_SH_OFDMBASIC      0x01E0
 #define B43_SHM_SH_CCKDIRECT      0x0200
+#define B43_RT_OFDM_PCTL1         18
 
 #define B43_CCK_RATE_1MB          0x02
 #define B43_CCK_RATE_2MB          0x04

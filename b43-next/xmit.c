@@ -493,6 +493,35 @@ static u8 b43_tx_ref_rate(const struct b43_tx_rate *r)
 	       r->ofdm->legacy : r->rate;
 }
 
+/*
+ * The rate a frame at @rate is answered at: the highest basic rate not above
+ * it of its own modulation class or, with none, a mandatory one of the class.
+ */
+u8 b43_response_rate(const struct ieee80211_supported_band *sband,
+		     u32 basic_rates, u8 rate)
+{
+	u8 response = 0;
+	int i;
+
+	for (i = 0; i < sband->n_bitrates; i++) {
+		u8 candidate = sband->bitrates[i].hw_value;
+
+		if ((basic_rates & BIT(i)) &&
+		    b43_is_ofdm_rate(candidate) == b43_is_ofdm_rate(rate) &&
+		    candidate <= rate && candidate > response)
+			response = candidate;
+	}
+	if (response)
+		return response;
+	if (b43_is_cck_rate(rate))
+		return rate;
+	if (rate >= B43_OFDM_RATE_24MB)
+		return B43_OFDM_RATE_24MB;
+	if (rate >= B43_OFDM_RATE_12MB)
+		return B43_OFDM_RATE_12MB;
+	return B43_OFDM_RATE_6MB;
+}
+
 static u8 b43_tx_response_rate(struct b43_wldev *dev,
 			       struct ieee80211_tx_info *info,
 			       const struct b43_tx_rate *r, bool protection)
@@ -758,6 +787,7 @@ struct b43_txhdr_ctl {
 };
 
 static void b43_txhdr_ctl_get(struct b43_wldev *dev,
+			      const struct ieee80211_hdr *hdr,
 			      struct ieee80211_tx_info *info,
 			      struct b43_txhdr_ctl *c)
 {
@@ -765,8 +795,15 @@ static void b43_txhdr_ctl_get(struct b43_wldev *dev,
 	struct ieee80211_rate *rts_cts_rate;
 
 	c->ack = !(info->flags & IEEE80211_TX_CTL_NO_ACK);
-	/* use hardware sequence counter as the non-TID counter */
-	c->hwseq = info->flags & IEEE80211_TX_CTL_ASSIGN_SEQ;
+	/*
+	 * Use the hardware sequence counter as the non-TID counter. mac80211
+	 * numbers no QoS null frame, and they would all go out with sequence
+	 * number 0: a receiver that filters duplicates in hardware (the
+	 * MT7612U) drops a retry of one as a duplicate of the last, PM bit
+	 * and all, and still acknowledges it.
+	 */
+	c->hwseq = info->flags & IEEE80211_TX_CTL_ASSIGN_SEQ ||
+		   ieee80211_is_qos_nullfunc(hdr->frame_control);
 	c->first_frag = info->flags & IEEE80211_TX_CTL_FIRST_FRAGMENT;
 
 	/* Overwrite rates[0].count to make the retry calculation
@@ -1284,7 +1321,7 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	BUILD_BUG_ON(sizeof(struct b43_txhdr_ac) != 128);
 	BUILD_BUG_ON(B43_TXH_AC_RATES > IEEE80211_TX_MAX_RATES);
 
-	b43_txhdr_ctl_get(dev, info, &ctl);
+	b43_txhdr_ctl_get(dev, wlhdr, info, &ctl);
 
 	if (key)
 		len += key->icv_len;
@@ -1475,7 +1512,7 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 	/* Only the first A-MPDU member's protection precedes the PPDU. */
 	if (protect)
 		b43_tx_ht_protect(dev, info);
-	b43_txhdr_ctl_get(dev, info, &c);
+	b43_txhdr_ctl_get(dev, wlhdr, info, &c);
 
 	memset(txhdr, 0, sizeof(*txhdr));
 

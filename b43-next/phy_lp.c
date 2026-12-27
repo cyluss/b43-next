@@ -24,7 +24,6 @@
 static const char *const lpphy_cal_rccal_fails[] = {
 	"iq_est", "rx_timeout", "tx_timeout",
 };
-static const char *const lpphy_cal_rxiq_fails[] = { "iq_est", "power", "div" };
 
 /* The entries of the calibration statistics, see lpphy_cal_entries[] */
 enum {
@@ -35,9 +34,6 @@ enum {
 	LP_CAL_RCCAL_CAP,
 	LP_CAL_RCCAL_TRIM,
 	LP_CAL_RXIQ_SEED,
-	LP_CAL_RXIQ_EST,
-	LP_CAL_RXIQ_FAIL,
-	LP_CAL_RXIQ_COEF,
 	LP_CAL_VCO,
 };
 
@@ -89,9 +85,7 @@ static void lpphy_read_band_sprom(struct b43_wldev *dev)
 {
 	struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	struct b43_phy_lp *lpphy = dev->phy.lp;
-	u16 cckpo, maxpwr;
-	u32 ofdmpo;
-	int i;
+	enum b43_band band;
 
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
 		lpphy->tx_isolation_med_band = sprom->tri2g;
@@ -103,29 +97,9 @@ static void lpphy_read_band_sprom(struct b43_wldev *dev)
 		lpphy->txpa[0] = sprom->pa0b0;
 		lpphy->txpa[1] = sprom->pa0b1;
 		lpphy->txpa[2] = sprom->pa0b2;
-		maxpwr = sprom->maxpwr_bg;
-		lpphy->max_tx_pwr_med_band = maxpwr;
-		cckpo = sprom->cck2gpo;
-		if (cckpo) {
-			ofdmpo = sprom->ofdm2gpo;
-			for (i = 0; i < 4; i++) {
-				lpphy->tx_max_rate[i] =
-					maxpwr - (ofdmpo & 0xF) * 2;
-				ofdmpo >>= 4;
-			}
-			ofdmpo = sprom->ofdm2gpo;
-			for (i = 4; i < 15; i++) {
-				lpphy->tx_max_rate[i] =
-					maxpwr - (ofdmpo & 0xF) * 2;
-				ofdmpo >>= 4;
-			}
-		} else {
-			u8 opo = sprom->opo;
-			for (i = 0; i < 4; i++)
-				lpphy->tx_max_rate[i] = maxpwr;
-			for (i = 4; i < 15; i++)
-				lpphy->tx_max_rate[i] = maxpwr - opo;
-		}
+		b43_ppr_load_sprom_legacy(&lpphy->tx_max_ppr[B43_BAND_2G],
+					  sprom, B43_BAND_2G,
+					  B43_PPR_LEGACY_OPO);
 	} else { /* 5GHz */
 		lpphy->tx_isolation_low_band = sprom->tri5gl;
 		lpphy->tx_isolation_med_band = sprom->tri5g;
@@ -144,27 +118,9 @@ static void lpphy_read_band_sprom(struct b43_wldev *dev)
 		lpphy->txpah[0] = sprom->pa1hib0;
 		lpphy->txpah[1] = sprom->pa1hib1;
 		lpphy->txpah[2] = sprom->pa1hib2;
-		maxpwr = sprom->maxpwr_al;
-		ofdmpo = sprom->ofdm5glpo;
-		lpphy->max_tx_pwr_low_band = maxpwr;
-		for (i = 4; i < 12; i++) {
-			lpphy->tx_max_ratel[i] = maxpwr - (ofdmpo & 0xF) * 2;
-			ofdmpo >>= 4;
-		}
-		maxpwr = sprom->maxpwr_a;
-		ofdmpo = sprom->ofdm5gpo;
-		lpphy->max_tx_pwr_med_band = maxpwr;
-		for (i = 4; i < 12; i++) {
-			lpphy->tx_max_rate[i] = maxpwr - (ofdmpo & 0xF) * 2;
-			ofdmpo >>= 4;
-		}
-		maxpwr = sprom->maxpwr_ah;
-		ofdmpo = sprom->ofdm5ghpo;
-		lpphy->max_tx_pwr_hi_band = maxpwr;
-		for (i = 4; i < 12; i++) {
-			lpphy->tx_max_rateh[i] = maxpwr - (ofdmpo & 0xF) * 2;
-			ofdmpo >>= 4;
-		}
+		for (band = B43_BAND_5G_LO; band <= B43_BAND_5G_HI; band++)
+			b43_ppr_load_sprom_legacy(&lpphy->tx_max_ppr[band],
+						  sprom, band, 0);
 	}
 }
 
@@ -1728,18 +1684,14 @@ static int lpphy_calc_rx_iq_comp(struct b43_wldev *dev, u16 samples)
 	b43_phy_mask(dev, B43_LPPHY_RX_COMP_COEFF_S, 0x00FF);
 
 	ret = lpphy_rx_iq_est(dev, samples, 32, &iq_est);
-	if (!ret) {
-		b43_cal_report(dev, LP_CAL_RXIQ_FAIL, 0);
+	if (!ret)
 		goto out;
-	}
 
 	prod = iq_est.iq_prod;
 	ipwr = iq_est.i_pwr;
 	qpwr = iq_est.q_pwr;
-	b43_cal_report(dev, LP_CAL_RXIQ_EST, ipwr, qpwr, prod);
 
 	if (ipwr + qpwr < 2) {
-		b43_cal_report(dev, LP_CAL_RXIQ_FAIL, 1);
 		ret = 0;
 		goto out;
 	}
@@ -1752,7 +1704,6 @@ static int lpphy_calc_rx_iq_comp(struct b43_wldev *dev, u16 samples)
 	div4 = tmp2 >= 0 ? ipwr >> tmp2 : ipwr << -tmp2;
 
 	if (!div3 || !div4) {
-		b43_cal_report(dev, LP_CAL_RXIQ_FAIL, 2);
 		ret = 0;
 		goto out;
 	}
@@ -1771,7 +1722,6 @@ static int lpphy_calc_rx_iq_comp(struct b43_wldev *dev, u16 samples)
 	c1 = tmp4 >> 4;
 
 out:
-	b43_cal_report(dev, LP_CAL_RXIQ_COEF, (u8)c0, (u8)c1);
 	b43_phy_maskset(dev, B43_LPPHY_RX_COMP_COEFF_S, 0xFF00, c1);
 	b43_phy_maskset(dev, B43_LPPHY_RX_COMP_COEFF_S, 0x00FF, c0 << 8);
 	return ret;
@@ -2720,12 +2670,6 @@ B43_CAL_TABLE(lpphy_cal_entries) = {
 	B43_CAL_ENTRY(LP_CAL_RCCAL_TRIM, RCCAL, "trim", READBACK, 1,
 		      B43_CAL_X(rx_bb_sp8, 2), B43_CAL_X(tx_bb_sp3, 2)),
 	B43_CAL_ENTRY(LP_CAL_RXIQ_SEED, RXIQ, "seed", EVALUATED, 1,
-		      B43_CAL_X(c0, 2), B43_CAL_X(c1, 2)),
-	B43_CAL_ENTRY(LP_CAL_RXIQ_EST, RXIQ, "est", SAMPLED, 4,
-		      B43_CAL_S(ii), B43_CAL_S(qq), B43_CAL_S(iq)),
-	B43_CAL_ENTRY(LP_CAL_RXIQ_FAIL, RXIQ, "fail", EVALUATED, 4,
-		      B43_CAL_E(reason, lpphy_cal_rxiq_fails)),
-	B43_CAL_ENTRY(LP_CAL_RXIQ_COEF, RXIQ, "coef", COMPUTED, 4,
 		      B43_CAL_X(c0, 2), B43_CAL_X(c1, 2)),
 	B43_CAL_ENTRY(LP_CAL_VCO, VCOCAL, "lock", SAMPLED, 2,
 		      B43_CAL_U(try), B43_CAL_U(unlocked)),

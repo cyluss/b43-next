@@ -3783,6 +3783,35 @@ static void b43_set_phytxctl_defaults(struct b43_wldev *dev)
 }
 
 /*
+ * brcms_upd_ofdm_pctl1_table(): PHY control word 1 of the OFDM rate blocks,
+ * which the microcode sends its ACKs, CTSs and Block Acks with, rewritten
+ * with the STF mode. wl writes SISO on every chip captured. The initvals
+ * already hold it on the LCN-, LCN40- and HT-PHY; the BCM43217's hold CDD
+ * (0x000a, 0x020a, ... 0x1a0a), with which the microcode sends on both
+ * cores, at 40 MHz as a CDD duplicate. The AC-PHY's word has another
+ * layout, and wl writes it back as read.
+ * [capture-ref: bcm43217-rev0/rt-ac56u/traces/mmio-cold/cold-2g6l-40-ops.txt.gz;
+ *   8541-8585]
+ * [capture-ref: bcm4313-rev1/compaq-cq57/traces/mmio-attach/attach.txt.gz;
+ *   31469-31513]
+ */
+void b43_ofdm_pctl1_update(struct b43_wldev *dev)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(b43_ofdm_hw_rates); i++) {
+		u16 cell = b43_rate_block(dev, b43_ofdm_hw_rates[i]) +
+			   B43_RT_OFDM_PCTL1;
+		u16 val = b43_shm_read16(dev, B43_SHM_SHARED, cell);
+
+		if (dev->phy.type != B43_PHYTYPE_AC)
+			val = (val & ~B43_TXH_PHY1_MODE) |
+			      B43_TXH_PHY1_MODE_SISO;
+		b43_shm_write16(dev, B43_SHM_SHARED, cell, val);
+	}
+}
+
+/*
  * The HT microcode's TX core table, a word per class: CCK, OFDM, one, two
  * and three streams. It replaces a frame's core mask in PHY control word 0
  * with bits 7:0 and its spatial expansion in word 1 with bits 12:8 (ucode29
@@ -4502,6 +4531,8 @@ static void b43_bsinit_ac(struct b43_wldev *dev)
 	}
 }
 
+static void b43_set_synth_pu_delay(struct b43_wldev *dev, bool idle);
+
 static int b43_bsinit(struct b43_wldev *dev)
 {
 	unsigned int slot;
@@ -4516,10 +4547,17 @@ static int b43_bsinit(struct b43_wldev *dev)
 		for (slot = 0; slot < ARRAY_SIZE(b43_hostf_regs); slot++)
 			b43_mhf_write(dev, slot);
 	err = b43_upload_initvals_band(dev);
+	if (err)
+		return err;
+	/*
+	 * The band's initvals have their own SPUWKUP, so set it again, as
+	 * brcms_b_bsinit() does after them.
+	 */
+	b43_set_synth_pu_delay(dev, !dev->wl->operating);
 
-	if (!err && dev->phy.type == B43_PHYTYPE_AC)
+	if (dev->phy.type == B43_PHYTYPE_AC)
 		b43_bsinit_ac(dev);
-	return err;
+	return 0;
 }
 
 /* This is the opposite of b43_chip_init() */
@@ -6622,6 +6660,7 @@ static void b43_update_basic_rates(struct b43_wldev *dev, u32 brates)
 	const struct ieee80211_rate *rate;
 	int i;
 	u16 basic, direct, offset, basic_offset, rateptr;
+	u8 response;
 
 	for (i = 0; i < sband->n_bitrates; i++) {
 		rate = &sband->bitrates[i];
@@ -6638,15 +6677,12 @@ static void b43_update_basic_rates(struct b43_wldev *dev, u32 brates)
 			offset &= 0xF;
 		}
 
-		rate = ieee80211_get_response_rate(sband, brates, rate->bitrate);
-
-		if (b43_is_cck_rate(rate->hw_value)) {
-			basic_offset = b43_plcp_get_ratecode_cck(rate->hw_value);
-			basic_offset &= 0xF;
-		} else {
-			basic_offset = b43_plcp_get_ratecode_ofdm(rate->hw_value);
-			basic_offset &= 0xF;
-		}
+		response = b43_response_rate(sband, brates, rate->hw_value);
+		if (b43_is_cck_rate(response))
+			basic_offset = b43_plcp_get_ratecode_cck(response);
+		else
+			basic_offset = b43_plcp_get_ratecode_ofdm(response);
+		basic_offset &= 0xF;
 
 		/*
 		 * Get the pointer that we need to point to
@@ -7588,7 +7624,7 @@ static void b43_set_synth_pu_delay(struct b43_wldev *dev, bool idle)
 	/* With less, the BCM43227's microcode wakes up too late for most
 	 * beacons in power save.
 	 */
-	if (dev->phy.nphy_ht)
+	if (b43_ps_core(dev))
 		pu_delay = 2048;
 
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_SPUWKUP, pu_delay);
@@ -7674,7 +7710,8 @@ static bool b43_txfifo_set(struct b43_wldev *dev,
 
 		b43_write16(dev, B43_MMIO_XMTFIFOCMD, command);
 		b43_write16(dev, B43_MMIO_XMTFIFODEF, definition[i][0]);
-		b43_write16(dev, B43_MMIO_XMTFIFODEF1, definition[i][1]);
+		if (dev->dev->core_rev >= 16)
+			b43_write16(dev, B43_MMIO_XMTFIFODEF1, definition[i][1]);
 		b43_write16(dev, B43_MMIO_XMTFIFOCMD, command);
 	}
 	for (i = 0; i < 4; i++)
@@ -7685,8 +7722,9 @@ static bool b43_txfifo_set(struct b43_wldev *dev,
 		valid &= b43_read16(dev, B43_MMIO_XMTFIFOCMD) == (i << 8);
 		valid &= b43_read16(dev, B43_MMIO_XMTFIFODEF) ==
 			 definition[i][0];
-		valid &= b43_read16(dev, B43_MMIO_XMTFIFODEF1) ==
-			 definition[i][1];
+		if (dev->dev->core_rev >= 16)
+			valid &= b43_read16(dev, B43_MMIO_XMTFIFODEF1) ==
+				 definition[i][1];
 	}
 	for (i = 0; i < 4; i++)
 		valid &= b43_shm_read16(dev, B43_SHM_SHARED,
@@ -7714,6 +7752,7 @@ static const u8 b43_txfifo_blocks_nphy[6] = { 9, 98, 22, 14, 14, 5 };
 static const u8 b43_txfifo_blocks_rev17[6] = { 20, 192, 192, 21, 17, 5 };
 static const u8 b43_txfifo_blocks_htphy[6] = { 150, 223, 223, 21, 17, 5 };
 static const u8 b43_txfifo_blocks_lcn[6] = { 9, 58, 22, 14, 14, 5 };
+static const u8 b43_txfifo_blocks_lp[6] = { 10, 14, 11, 9, 14, 2 };
 
 static int b43_txfifo_init_ht(struct b43_wldev *dev)
 {
@@ -7725,9 +7764,19 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 	int i;
 
 	dev->txfifo_blocks = NULL;
-	if (!b43_bus_is_bcma(dev->dev) || dev->use_pio)
+	if (dev->use_pio)
 		return 0;
-	if (b43_nphy_ht_enabled(dev) && dev->dev->core_rev == 17)
+	if (!b43_bus_is_bcma(dev->dev) && dev->phy.type != B43_PHYTYPE_LP)
+		return 0;
+#ifdef CONFIG_B43_NEXT_SSB
+	/* The checks below read the 64-bit DMA engines */
+	if (dev->dev->bus_type == B43_BUS_SSB &&
+	    !(ssbn_read32(dev->dev->sdev, SSBN_TMSHIGH) & SSBN_TMSHIGH_DMA64))
+		return 0;
+#endif
+	if (dev->phy.type == B43_PHYTYPE_LP)
+		blocks = b43_txfifo_blocks_lp;
+	else if (b43_nphy_ht_enabled(dev) && dev->dev->core_rev == 17)
 		blocks = b43_txfifo_blocks_rev17;
 	else if (b43_nphy_ht_enabled(dev))
 		blocks = b43_txfifo_blocks_nphy;
@@ -7776,7 +7825,8 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 		b43_write16(dev, B43_MMIO_XMTFIFOCMD, i << 8);
 		valid &= b43_read16(dev, B43_MMIO_XMTFIFOCMD) == (i << 8);
 		old_definition[i][0] = b43_read16(dev, B43_MMIO_XMTFIFODEF);
-		old_definition[i][1] = b43_read16(dev, B43_MMIO_XMTFIFODEF1);
+		old_definition[i][1] = dev->dev->core_rev >= 16 ?
+			b43_read16(dev, B43_MMIO_XMTFIFODEF1) : 0;
 	}
 	for (i = 0; i < 4; i++)
 		old_sizes[i] = b43_shm_read16(dev, B43_SHM_SHARED,
@@ -9598,10 +9648,14 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 	/* channel switch announcements: the beacon countdown, beacon.c */
 	if (IS_ENABLED(CONFIG_B43_NEXT_CSA))
 		hw->wiphy->flags |= WIPHY_FLAG_HAS_CHANNEL_SWITCH;
-	if (IS_ENABLED(CONFIG_B43_NEXT_DFS))
-		hw->wiphy->reg_notifier = b43_reg_notifier;
+	hw->wiphy->reg_notifier = b43_reg_notifier;
 
 	wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_CQM_RSSI_LIST);
+	/* Every TX status charges its station the airtime (b43_tx_charge_airtime(),
+	 * b43_ampdu_txstatus()), and mac80211 schedules the stations by it.
+	 */
+	wiphy_ext_feature_set(hw->wiphy,
+			      NL80211_EXT_FEATURE_AIRTIME_FAIRNESS);
 
 	wl->hw_registered = false;
 	hw->max_rates = 2;
