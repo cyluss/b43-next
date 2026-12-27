@@ -101,3 +101,17 @@ jobs:
           test/linked.sh TRACE_TOOLS src
           make -j4 -O -C test/unit gate-ac-rev1 gate-ac-rev18
       - run: make -j4 -C test/integration b43-trace
+
+  # Fails when an AC-PHY score is worse than its row of test/unit/baseline.tsv.
+  # The tests job prints the same scores and does not fail on them.
+  ac-baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          test/linked.sh TRACES bcm4360-rev3/r7000/traces \
+            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
+          test/linked.sh TRACE_TOOLS src
+      - run: |
+          make -j4 -O -C test/unit gate-ac-rev1 gate-ac-rev18 \
+            BASELINE=baseline.tsv
