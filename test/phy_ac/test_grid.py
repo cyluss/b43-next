@@ -102,11 +102,6 @@ def test_binary_without_execute_bit_is_copied_with_it(tmp_path):
     assert subprocess.run([run_grid.executable_copy(tmp_path / 'in', tmp_path)], check=False).returncode == 3
 
 
-def test_srom_words_uses_byte_offsets():
-    text = "0x000: 0001 0002 0003 0004 0005 0006 0007 0008\n0x010: 0009 000a 000b 000c 000d 000e 000f 0010\n"
-    assert run_grid.srom_words(text) == {i: i + 1 for i in range(16)}
-
-
 DOWN = 'MAC.MCTRL val=0x00000000 mask=0x00100000'
 FF = 0xffff
 

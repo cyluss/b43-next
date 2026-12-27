@@ -3,8 +3,7 @@
   python3 run_grid.py BOARD_DIR [--bin AC_TRACE] [--out DIR] [--fw DIR]
 
 BOARD_DIR is bcm43602-rev1/macbook-pro-2015 of a b43-next-traces checkout. It
-has srom.txt (words 0-255, MAC words 0) and the captures. Words 256-511 come
-from the chipcommon reads of the first boot phase. AC_TRACE is ../unit/ac_trace, see
+has the captures. AC_TRACE is ../unit/ac_trace, see
 build_ac_trace.py. --fw is B43_FW_DIR, empty by default.
 
 The port runs once on channel 1 at 20 MHz for the init stage, and once for
@@ -17,29 +16,18 @@ import argparse
 import collections
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
 
 import equiv
 import grid
-import srom_public
 
 # folder, channel, width, chanspec
 CELLS = (('vfio-sta-2g6-20', 6, 20, 0x1006), ('vfio-sta-5g36-40', 40, 40, 0xd926),
          ('vfio-sta-5g36-80', 36, 80, 0xe02a), ('vfio-sta-5g149-80', 149, 80, 0xe09b))
 GROUPS = {'5 GHz': {c[0] for c in CELLS if c[1] > 14}, '80 MHz': {c[0] for c in CELLS if c[2] == 80}}
 HERE = pathlib.Path(__file__).resolve().parent
-
-
-def srom_words(text):
-    """{word: value} of the srom.txt of the traces repository (0xBYTE_OFFSET: 8 words)."""
-    words = {}
-    for m in re.finditer(r'^0x([0-9a-f]+):((?:\s+[0-9a-f]{4})+)\s*$', text, re.M):
-        for i, w in enumerate(m[2].split()):
-            words[int(m[1], 16) // 2 + i] = int(w, 16)
-    return words
 
 
 def phase_file(board, cell, phase):
@@ -71,7 +59,7 @@ def executable_copy(binary, out):
 
 
 def run_port(a, *, name, channel, width, oracle):
-    env = dict(os.environ, B43_FW_DIR=a.fw, B43_SROM=str(a.out / 'srom.txt'), AC_READ_ORACLE=str(oracle),
+    env = dict(os.environ, B43_FW_DIR=a.fw, AC_READ_ORACLE=str(oracle),
                AC_CHANNEL=str(channel), AC_BW=str(width), AC_FIRST_INIT='1')
     raw, cut = a.out / f'{name}.full.trace', a.out / f'{name}.trace'
     with open(raw, 'w') as out, open(a.out / f'{name}.err', 'w') as err:
@@ -120,12 +108,6 @@ def main(argv=None):
         return 2
     a.out.mkdir(parents=True, exist_ok=True)
     a.bin = executable_copy(a.bin, a.out)
-    words =srom_words((a.board / 'srom.txt').read_text())
-    words |= srom_public.public_words(equiv._lines(phase_file(a.board, CELLS[0][0], 'boot')))
-    print(f'srom words {len(words)}')
-    if len(words) != srom_public.WORDS:
-        return 1
-    (a.out / 'srom.txt').write_text(srom_public.image(words))
     failed = 0
 
     oracle = a.out / 'init.ops'

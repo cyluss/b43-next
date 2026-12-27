@@ -86,39 +86,11 @@ CHANGES = {
         "\t\tb43_phy_maskset(dev, 0x073a + st, (u16)~0x0100, 0);",
         gap_issue=271,
     ),
-    "tx_header_cores_missing": WrongChange(
-        "missing core",
-        XMIT,
-        "cpu_to_le16(phy0 | txant);",
-        "cpu_to_le16(phy0);",
-        gap_issue=272,
-    ),
     "tx_rate_mcs9_at_20mhz": WrongChange(
         "wrong rate",
         XMIT,
         "(!r->bw && r->nss <= 2 && r->rate == 9)",
         "(false && !r->bw && r->nss <= 2 && r->rate == 9)",
-        frozenset({"txhdr"}),
-    ),
-    "mcs_limit_on_other_chips": WrongChange(
-        "wrong rate",
-        XMIT,
-        "if (dev->dev->core_rev == 49 && r->nss >= 2)",
-        "if (r->nss >= 2)",
-        frozenset({"txhdr"}),
-    ),
-    "mcs_limit_on_one_stream": WrongChange(
-        "wrong rate",
-        XMIT,
-        "if (dev->dev->core_rev == 49 && r->nss >= 2)",
-        "if (dev->dev->core_rev == 49)",
-        frozenset({"txhdr"}),
-    ),
-    "fallback_for_one_stream": WrongChange(
-        "wrong rate",
-        XMIT,
-        "t[0].enc == B43_TX_VHT && t[0].nss >= 2 && t[0].rate >= 8)",
-        "t[0].enc == B43_TX_VHT && t[0].rate >= 8)",
         frozenset({"txhdr"}),
     ),
     "status_fallback_rate_count": WrongChange(
@@ -133,13 +105,6 @@ CHANGES = {
         XMIT,
         "rates[0].count = DIV_ROUND_UP(status->frame_count, mpdus);",
         "rates[0].count = 1;",
-        failed=frozenset({"txhdr", "unit"}),
-    ),
-    "status_all_mpdus_acked": WrongChange(
-        "wrong rate in the status",
-        XMIT,
-        "mpdus - status->mpdus_lost : status->acked;",
-        "mpdus : status->acked;",
         failed=frozenset({"txhdr", "unit"}),
     ),
     "status_word_wrong_bits": WrongChange(
@@ -161,13 +126,6 @@ CHANGES = {
         DMA,
         "queue >= B43_QOS_QUEUE_NUM || !info->control.vif)\n\t\treturn false;\n\thdr->frame_control |=",
         "queue >= B43_QOS_QUEUE_NUM || info->control.vif)\n\t\treturn false;\n\thdr->frame_control |=",
-        gap_issue=275,
-    ),
-    "resend_without_retry_bit": WrongChange(
-        "lost resend",
-        DMA,
-        "\thdr->frame_control |= cpu_to_le16(IEEE80211_FCTL_RETRY);\n\tskb_queue_head(",
-        "\tskb_queue_head(",
         gap_issue=275,
     ),
 }

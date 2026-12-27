@@ -15,7 +15,7 @@ T=$RUN/decode; mkdir -p "$T"
 if [ -n "${MAC_OPS:-}" ] && [ ! -s "$T/mac.ops" ]; then ln -s "$MAC_OPS" "$T/mac.ops"; fi
 if [ ! -s "$T/mac.ops" ]; then
   # the macOS capture is not in the traces repo on this host: MAC_TRACE names it
-  MAC=${MAC_TRACE:-/home/kang/qemu-macos/vfio-trace.log}
+  MAC=${MAC_TRACE:?compare_chip_reads.sh: give MAC_OPS (decoded ops) or MAC_TRACE (raw capture)}
   # some lines of the raw capture carry a timestamp without fraction, which
   # the qemu-vfio parser does not take: give them .000000.
   sed -E 's/(T[0-9]{2}:[0-9]{2}:[0-9]{2})Z/\1.000000Z/' "$MAC" > "$T/mac.log"
