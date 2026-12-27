@@ -5264,6 +5264,12 @@ static void b43_op_tx(struct ieee80211_hw *hw,
 		ieee80211_free_txskb(hw, skb);
 		return;
 	}
+	/* BCM43602 (#1540): see modparam_bcm43602_tx. */
+	if (unlikely(b43_bcm43602_tx_blocked(READ_ONCE(wl->current_dev)))) {
+		b43dbg(wl, "BCM43602: TX dropped, bcm43602_tx=0\n");
+		ieee80211_free_txskb(hw, skb);
+		return;
+	}
 	B43_WARN_ON(skb_shinfo(skb)->nr_frags);
 	if (unlikely(!b43_tx_rates_ok(wl->current_dev, IEEE80211_SKB_CB(skb)))) {
 		const struct ieee80211_tx_rate *r =
