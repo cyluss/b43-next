@@ -1563,8 +1563,8 @@ static void b43_phy_ht_clip_thresholds(struct b43_wldev *dev)
 
 /*
  * The gain control setup wl runs at the end of the channel setup, as its
- * captures show it on every 2.4 GHz channel at 20 and 40 MHz. The reads
- * are wl's; b43 has no use for their values yet.
+ * captures show it on every 2.4 GHz channel at 20 and 40 MHz. Its reads
+ * give each core's gain at the init gain code, in dB.
  */
 static void b43_phy_ht_gain_ctl_setup(struct b43_wldev *dev,
 				      struct ieee80211_channel *channel)

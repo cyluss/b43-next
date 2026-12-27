@@ -2049,13 +2049,15 @@ static int b43_rx_rate_ht(const u8 *p, struct ieee80211_rx_status *status)
 }
 
 /*
- * The SIG bytes to decode the rate of an AC microcode frame from (#35).
- * On core rev 49 the MPDUs of an A-MPDU after the first carry all-zero SIG
- * bytes (the reference driver: 100% of the frames that decode as VHT MCS 0
- * had bytes 0-3 zero), and zeros decode as VHT MCS 0, 1 stream, 20 MHz. An
- * HT or VHT frame with a SIG keeps it; one without takes the last kept SIG of
- * its frame type and channel, as the HT path does for its later MPDUs.
- * NULL when there is none. Legacy frames get their own bytes.
+ * On the AC only the first MPDU of an A-MPDU carries its HT-SIG or
+ * VHT-SIG-A; the six PLCP bytes of the others are zeros (egc112's BCM4360
+ * uploads in issue 87: 97-98% of the MPDUs), which decode as MCS 0, one
+ * stream, 20 MHz. A real one is never all zeros: the HT-SIG has a reserved
+ * bit that is one, the VHT-SIG-A has two, bits 2 and 23. Keep the first
+ * MPDU's for the others of its PPDU, known by the same receive time and
+ * sender, so that they report their real rate and are charged the airtime
+ * they took. Without the first MPDU the rate of the others is not known, and
+ * @rate_unknown is set.
  */
 const u8 *b43_rx_ac_sig(struct b43_wldev *dev, const u8 *plcp, u16 phystat0,
 			u16 channel)

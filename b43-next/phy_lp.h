@@ -855,15 +855,15 @@ struct b43_phy_lp {
 	/* TSSI transmit count */
 	u16 tssi_tx_count;
 	/* TSSI index */
-	u16 tssi_idx; /* FIXME initial value? */
+	u16 tssi_idx;
 	/* TSSI npt */
-	u16 tssi_npt; /* FIXME initial value? */
+	u16 tssi_npt;
 
 	/* Target TX frequency */
-	u16 tgt_tx_freq; /* FIXME initial value? */
+	u16 tgt_tx_freq;
 
 	/* Transmit power index override */
-	s8 tx_pwr_idx_over; /* FIXME initial value? */
+	s8 tx_pwr_idx_over;
 
 	/* RSSI vf */
 	u8 rssi_vf;
@@ -882,7 +882,7 @@ struct b43_phy_lp {
 
 	/* Transmit iqlocal best coeffs */
 	bool tx_iqloc_best_coeffs_valid;
-	u8 tx_iqloc_best_coeffs[11];
+	u16 tx_iqloc_best_coeffs[11];
 
 	/* Used for "Save/Restore Dig Filt State" */
 	u16 dig_flt_state[9];

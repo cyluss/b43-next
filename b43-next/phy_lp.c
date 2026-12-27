@@ -2746,6 +2746,5 @@ const struct b43_phy_operations b43_phyops_lp = {
 	.recalc_txpower		= b43_lpphy_op_recalc_txpower,
 	.adjust_txpower		= b43_lpphy_op_adjust_txpower,
 	.pwork_15sec		= b43_lpphy_op_pwork_15sec,
-	.pwork_60sec		= lpphy_calibration,
 	B43_CAL_OPS(lpphy_cal_entries)
 };

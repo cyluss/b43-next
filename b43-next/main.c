@@ -609,10 +609,8 @@ static struct ieee80211_supported_band b43_band_2ghz_no_ch14 = {
 };
 
 static void b43_wireless_core_exit(struct b43_wldev *dev);
-static int b43_wireless_core_init(struct b43_wldev *dev)
-	__must_hold(&dev->wl->mutex);
-static struct b43_wldev * b43_wireless_core_stop(struct b43_wldev *dev)
-	__must_hold(&dev->wl->mutex);
+static int b43_wireless_core_init(struct b43_wldev *dev);
+static struct b43_wldev * b43_wireless_core_stop(struct b43_wldev *dev);
 static int b43_wireless_core_start(struct b43_wldev *dev);
 static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 				    struct ieee80211_vif *vif,
@@ -1601,7 +1599,6 @@ static void key_write(struct b43_wldev *dev,
 }
 
 static void keymac_write(struct b43_wldev *dev, u8 index, const u8 *addr)
-	__must_hold(&dev->wl->mutex)
 {
 	u8 pairwise_keys_start = B43_NR_GROUP_KEYS * 2;
 
@@ -1650,7 +1647,6 @@ static void keymac_write(struct b43_wldev *dev, u8 index, const u8 *addr)
  */
 static void rx_tkip_phase1_write(struct b43_wldev *dev, u8 index, u32 iv32,
 		u16 *phase1key)
-	__must_hold(&dev->wl->mutex)
 {
 	unsigned int i;
 	u32 offset;
@@ -1716,7 +1712,6 @@ static void b43_op_update_tkip_key(struct ieee80211_hw *hw,
 static void do_key_write(struct b43_wldev *dev,
 			 u8 index, u8 algorithm,
 			 const u8 *key, size_t key_len, const u8 *mac_addr)
-	__must_hold(&dev->wl->mutex)
 {
 	u8 buf[B43_SEC_KEYSIZE] = { 0, };
 	u8 pairwise_keys_start = B43_NR_GROUP_KEYS * 2;
@@ -1763,7 +1758,6 @@ static int b43_key_write(struct b43_wldev *dev,
 			 const u8 *key, size_t key_len,
 			 const u8 *mac_addr,
 			 struct ieee80211_key_conf *keyconf)
-	__must_hold(&dev->wl->mutex)
 {
 	int i;
 	int pairwise_keys_start;
@@ -1823,7 +1817,6 @@ static int b43_key_write(struct b43_wldev *dev,
 }
 
 static int b43_key_clear(struct b43_wldev *dev, int index)
-	__must_hold(&dev->wl->mutex)
 {
 	if (B43_WARN_ON((index < 0) || (index >= ARRAY_SIZE(dev->key))))
 		return -EINVAL;
@@ -1839,7 +1832,6 @@ static int b43_key_clear(struct b43_wldev *dev, int index)
 }
 
 static void b43_clear_keys(struct b43_wldev *dev)
-	__must_hold(&dev->wl->mutex)
 {
 	int i, count;
 
@@ -1866,7 +1858,6 @@ static struct b43_key *b43_keys_save(struct b43_wldev *dev)
 }
 
 static void b43_keys_restore(struct b43_wldev *dev, struct b43_key *saved)
-	__must_hold(&dev->wl->mutex)
 {
 	unsigned int i;
 
@@ -3087,7 +3078,7 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
  * interrupt thread is the only caller, so the RX calls stay serialized as
  * mac80211 requires.
  */
-static void __no_context_analysis b43_rx_deliver(struct b43_wl *wl)
+static void b43_rx_deliver(struct b43_wl *wl)
 {
 	struct sk_buff *skb;
 	LIST_HEAD(list);
@@ -5026,7 +5017,6 @@ error:
 }
 
 static void b43_security_init(struct b43_wldev *dev)
-	__must_hold(&dev->wl->mutex)
 {
 	dev->ktp = b43_shm_read16(dev, B43_SHM_SHARED, B43_SHM_SH_KTP);
 	/* KTP is a word address, but we address SHM bytewise.
@@ -5121,7 +5111,7 @@ static int b43_ps_timeout(struct b43_wl *wl)
  * with PM announces power save, and in dynamic power save any other frame
  * wakes the station up and restarts the timeout. In static power save,
  * frames keep PM and the AP sends a buffered frame after a PS-Poll. Only
- * the N-PHY cores with HT (phy.nphy_ht) run power save.
+ * the cores of b43_ps_core() run power save.
  */
 void b43_tx_update_hwps(struct b43_wldev *dev, struct sk_buff *skb)
 {
@@ -7007,7 +6997,6 @@ static void b43_op_configure_filter(struct ieee80211_hw *hw,
  * Returns the current dev. This might be different from the passed in dev,
  * because the core might be gone away while we unlocked the mutex. */
 static struct b43_wldev * b43_wireless_core_stop(struct b43_wldev *dev)
-	__must_hold(&dev->wl->mutex)
 {
 	struct b43_wl *wl;
 	struct b43_wldev *orig_dev;
@@ -7716,7 +7705,9 @@ static bool b43_txfifo_set(struct b43_wldev *dev,
  * BK/BE/VI/VO/BCMC/ATIM: the BCM43227's, the BCM4331's as wl 7.14 sizes
  * them on the R6400 v1 (mmio-cold), and the BCM43142's as wl sizes them on
  * the HP 2230 (mmio-attach), the same as wl 6.30 writes for the BCM4313 on
- * the compaq-cq57, brcmsmac's for core 24.
+ * the compaq-cq57, brcmsmac's for core 24; the LP-PHY's as wl sizes them on
+ * the HP 550's BCM4312 (mmio-attach), where its initvals define the FIFOs
+ * but leave the sizes in shared memory to the driver.
  */
 static const u8 b43_txfifo_blocks_nphy[6] = { 9, 98, 22, 14, 14, 5 };
 /* Core rev 17, as brcmsmac sizes them */
@@ -7829,7 +7820,6 @@ static void b43_rx_lazy_init(struct b43_wldev *dev)
 
 /* Initialize a wireless core */
 static int b43_wireless_core_init(struct b43_wldev *dev)
-	__must_hold(&dev->wl->mutex)
 {
 	struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	struct b43_phy *phy = &dev->phy;
@@ -9531,7 +9521,8 @@ static void b43_wireless_exit(struct b43_bus_dev *dev, struct b43_wl *wl)
 
 /*
  * cfg80211 calls this when the wiphy registers and on every change of the
- * regulatory domain: the radar types to match follow its DFS region.
+ * regulatory domain: the HT-PHY's 40 MHz pairs are restricted again, and
+ * the radar types to match follow its DFS region.
  */
 static void b43_reg_notifier(struct wiphy *wiphy,
 			     struct regulatory_request *request)
