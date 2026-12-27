@@ -141,9 +141,8 @@ static int bcmn_sprom_valid(struct bcmn_bus *bus, const u16 *sprom,
 		return err;
 
 	revision = sprom[words - 1] & SSBN_SPROM_REVISION_REV;
-	if (revision < 8 || revision > 12 ||
-	    (revision == 12 && (words != SSBN_SPROMSIZE_WORDS_R12 ||
-				 bus->chipinfo.id != BCMN_CHIP_ID_BCM43602))) {
+	/* BCM43602 (#1539): rev 12, 512 words, is accepted */
+	if (revision < 8 || revision > 12) {
 		pr_err("Unsupported SPROM revision: %d\n", revision);
 		return -ENOENT;
 	}
@@ -849,7 +848,7 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 		SSBN_SPROMSIZE_WORDS_R4,
 		SSBN_SPROMSIZE_WORDS_R10,
 		SSBN_SPROMSIZE_WORDS_R11,
-		SSBN_SPROMSIZE_WORDS_R12,
+		SSBN_SPROMSIZE_WORDS_R12,	/* BCM43602 (#1539) */
 	};
 	int i, err = 0;
 
@@ -889,10 +888,6 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 	for (i = 0; i < ARRAY_SIZE(sprom_sizes); i++) {
 		size_t words = sprom_sizes[i];
 
-		if (words == SSBN_SPROMSIZE_WORDS_R12 &&
-		    bus->chipinfo.id != BCMN_CHIP_ID_BCM43602)
-			break;
-
 		sprom = kzalloc_objs(*sprom, words);
 		if (!sprom)
 			return -ENOMEM;
@@ -913,6 +908,7 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 		bcmn_warn(bus, "Invalid SPROM read from the PCIe card, trying to use fallback SPROM\n");
 		err = bcmn_fill_sprom_with_fallback(bus, &bus->sprom);
 	} else {
+		/* BCM43602 (#1541): rev 12 has its own extractor. */
 		if (bus->sprom.revision == 12)
 			bcmn_sprom_extract_r12(bus, sprom);
 		else if (bus->sprom.revision == 11)

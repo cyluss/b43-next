@@ -1698,9 +1698,8 @@ static void b43_op_update_tkip_key(struct ieee80211_hw *hw,
 	if (B43_WARN_ON(!modparam_hwtkip))
 		return;
 
-	/* This is only called from the RX path through mac80211, where
-	 * our mutex is already locked. */
-	B43_WARN_ON(!mutex_is_locked(&wl->mutex));
+	/* Only from the RX path through mac80211: b43_rx_deliver() */
+	lockdep_assert_held(&wl->mutex);
 	dev = wl->current_dev;
 	B43_WARN_ON(!dev || b43_status(dev) < B43_STAT_INITIALIZED);
 
@@ -2095,7 +2094,7 @@ static void b43_bcma_phy_reset(struct b43_wldev *dev)
 	b43_phy_take_out_of_reset(dev);
 }
 
-static void b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
+static int b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 {
 	u32 req = B43_BCMA_CLKCTLST_80211_PLL_REQ |
 		  B43_BCMA_CLKCTLST_PHY_PLL_REQ;
@@ -2107,6 +2106,14 @@ static void b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 	if (gmode)
 		flags |= B43_BCMA_IOCTL_GMODE;
 	b43_device_enable(dev, flags);
+	/*
+	 * #215: bcma only logs a reset that timed out. A read of a core that
+	 * is still in reset can stall the PCIe host, so do not touch it.
+	 */
+	if (!b43_device_is_enabled(dev)) {
+		b43err(dev->wl, "The wireless core did not come out of reset\n");
+		return -EIO;
+	}
 
 	/*
 	 * wl on the BCM43142 turns the MAC's side of the PHY clock on at every
@@ -2153,6 +2160,7 @@ static void b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 	else if (!b43_is_ac_core(dev) ||
 		 (bcmn_read32(dev->dev->bdev, BCMN_CLKCTLST) & status) != status)
 		bcmn_core_pll_ctl(dev->dev->bdev, req, status, true);
+	return 0;
 }
 #endif
 
@@ -2175,14 +2183,15 @@ static void b43_ssb_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 #endif
 
 /* On an error the core is not usable: the caller must not access it. */
-void b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
+int b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 {
 	u32 macctl;
+	int err = 0;
 
 	switch (dev->dev->bus_type) {
 #ifdef CONFIG_B43_NEXT_BCMA
 	case B43_BUS_BCMA:
-		b43_bcma_wireless_core_reset(dev, gmode);
+		err = b43_bcma_wireless_core_reset(dev, gmode);
 		break;
 #endif
 #ifdef CONFIG_B43_NEXT_SSB
@@ -2191,6 +2200,8 @@ void b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 		break;
 #endif
 	}
+	if (err)
+		return err;
 
 	/* Turn Analog ON, but only if we already know the PHY-type.
 	 * This protects against very early setup where we don't know the
@@ -2212,6 +2223,7 @@ void b43_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 	if (b43_is_ac_core(dev))
 		macctl |= B43_MACCTL_AWAKE;
 	b43_macctl_write(dev, macctl);
+	return 0;
 }
 
 #define B43_TXST_AC_INTERMEDIATE	0x00000004
@@ -2657,9 +2669,6 @@ u16 b43_antenna_to_phyctl(struct b43_wldev *dev, int antenna)
 		/* brcmsmac's _brcms_c_stf_phy_txant_upd(), as wl writes it */
 		if (dev->phy.type == B43_PHYTYPE_LCN)
 			return B43_TXH_PHY_ANT_LCN_LAST;
-		/* wl's TX headers and ACK/CTS words on the HP 550: antenna 0 */
-		if (dev->phy.type == B43_PHYTYPE_LP && dev->phy.rev < 2)
-			return B43_TXH_PHY_ANT0;
 		return B43_TXH_PHY_ANT01AUTO;
 	}
 	B43_WARN_ON(1);
@@ -4512,17 +4521,10 @@ static int b43_bsinit(struct b43_wldev *dev)
 		for (slot = 0; slot < ARRAY_SIZE(b43_hostf_regs); slot++)
 			b43_mhf_write(dev, slot);
 	err = b43_upload_initvals_band(dev);
-	if (err)
-		return err;
-	/*
-	 * The band's initvals have their own SPUWKUP, so set it again, as
-	 * brcms_b_bsinit() does after them.
-	 */
-	b43_set_synth_pu_delay(dev, !dev->wl->operating);
 
-	if (dev->phy.type == B43_PHYTYPE_AC)
+	if (!err && dev->phy.type == B43_PHYTYPE_AC)
 		b43_bsinit_ac(dev);
-	return 0;
+	return err;
 }
 
 /* This is the opposite of b43_chip_init() */
@@ -6626,7 +6628,6 @@ static void b43_update_basic_rates(struct b43_wldev *dev, u32 brates)
 	const struct ieee80211_rate *rate;
 	int i;
 	u16 basic, direct, offset, basic_offset, rateptr;
-	u8 response;
 
 	for (i = 0; i < sband->n_bitrates; i++) {
 		rate = &sband->bitrates[i];
@@ -6643,12 +6644,15 @@ static void b43_update_basic_rates(struct b43_wldev *dev, u32 brates)
 			offset &= 0xF;
 		}
 
-		response = b43_response_rate(sband, brates, rate->hw_value);
-		if (b43_is_cck_rate(response))
-			basic_offset = b43_plcp_get_ratecode_cck(response);
-		else
-			basic_offset = b43_plcp_get_ratecode_ofdm(response);
-		basic_offset &= 0xF;
+		rate = ieee80211_get_response_rate(sband, brates, rate->bitrate);
+
+		if (b43_is_cck_rate(rate->hw_value)) {
+			basic_offset = b43_plcp_get_ratecode_cck(rate->hw_value);
+			basic_offset &= 0xF;
+		} else {
+			basic_offset = b43_plcp_get_ratecode_ofdm(rate->hw_value);
+			basic_offset &= 0xF;
+		}
 
 		/*
 		 * Get the pointer that we need to point to
@@ -7298,10 +7302,13 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #endif
 #ifdef CONFIG_B43_NEXT_PHY_AC
 	case B43_PHYTYPE_AC:
-		if (core_rev == 49)
-			unsupported = phy_rev != 18;
-		else
-			unsupported = phy_rev > 1;
+		/*
+		 * BCM43602 (#1539, #1540): rev 18 on core rev 49. The PHY
+		 * ops have the rev 18 / radio 2069 rev 7 branches of our
+		 * daily driver (phy_ac.c).
+		 */
+		if (phy_rev > 1 && !(phy_rev == 18 && core_rev == 49))
+			unsupported = 1;
 		break;
 #endif
 	default:
@@ -7505,12 +7512,10 @@ static void b43_bluetooth_coext_enable(struct b43_wldev *dev)
 	 * setup and the MAC's BTCX registers, none of which b43 programs: the
 	 * flag alone would run the microcode's coexistence engine on
 	 * unconfigured inputs. The AC microcodes also take the host flags
-	 * from the PHY's shadow, which this write would bypass. wl leaves it
-	 * off on the HP 550's LP-PHY too, whose boardflags have BTCOEXIST.
+	 * from the PHY's shadow, which this write would bypass.
 	 */
 	if (dev->phy.type == B43_PHYTYPE_AC ||
-	    dev->phy.type == B43_PHYTYPE_LCN40 ||
-	    dev->phy.type == B43_PHYTYPE_LP)
+	    dev->phy.type == B43_PHYTYPE_LCN40)
 		return;
 	/*
 	 * The BCM4313's wl adds HOSTF3 0x0100 and the wires: the 3 wire only
@@ -7591,7 +7596,7 @@ static void b43_set_synth_pu_delay(struct b43_wldev *dev, bool idle)
 	/* With less, the BCM43227's microcode wakes up too late for most
 	 * beacons in power save.
 	 */
-	if (b43_ps_core(dev))
+	if (dev->phy.nphy_ht)
 		pu_delay = 2048;
 
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_SPUWKUP, pu_delay);
@@ -7726,19 +7731,9 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 	int i;
 
 	dev->txfifo_blocks = NULL;
-	if (dev->use_pio)
+	if (!b43_bus_is_bcma(dev->dev) || dev->use_pio)
 		return 0;
-	if (!b43_bus_is_bcma(dev->dev) && dev->phy.type != B43_PHYTYPE_LP)
-		return 0;
-#ifdef CONFIG_B43_NEXT_SSB
-	/* The checks below read the 64-bit DMA engines */
-	if (dev->dev->bus_type == B43_BUS_SSB &&
-	    !(ssbn_read32(dev->dev->sdev, SSBN_TMSHIGH) & SSBN_TMSHIGH_DMA64))
-		return 0;
-#endif
-	if (dev->phy.type == B43_PHYTYPE_LP)
-		blocks = b43_txfifo_blocks_lp;
-	else if (b43_nphy_ht_enabled(dev) && dev->dev->core_rev == 17)
+	if (b43_nphy_ht_enabled(dev) && dev->dev->core_rev == 17)
 		blocks = b43_txfifo_blocks_rev17;
 	else if (b43_nphy_ht_enabled(dev))
 		blocks = b43_txfifo_blocks_nphy;
@@ -7787,8 +7782,7 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 		b43_write16(dev, B43_MMIO_XMTFIFOCMD, i << 8);
 		valid &= b43_read16(dev, B43_MMIO_XMTFIFOCMD) == (i << 8);
 		old_definition[i][0] = b43_read16(dev, B43_MMIO_XMTFIFODEF);
-		old_definition[i][1] = dev->dev->core_rev >= 16 ?
-			b43_read16(dev, B43_MMIO_XMTFIFODEF1) : 0;
+		old_definition[i][1] = b43_read16(dev, B43_MMIO_XMTFIFODEF1);
 	}
 	for (i = 0; i < 4; i++)
 		old_sizes[i] = b43_shm_read16(dev, B43_SHM_SHARED,
@@ -9387,7 +9381,9 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 	}
 
 	dev->phy.gmode = have_2ghz_phy;
-	b43_wireless_core_reset(dev, dev->phy.gmode);
+	err = b43_wireless_core_reset(dev, dev->phy.gmode);
+	if (err)
+		goto err_powerdown;
 
 	/* Get the PHY type. */
 	err = b43_phy_versioning(dev);
@@ -9418,7 +9414,9 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 		goto err_powerdown;
 
 	dev->phy.gmode = have_2ghz_phy;
-	b43_wireless_core_reset(dev, dev->phy.gmode);
+	err = b43_wireless_core_reset(dev, dev->phy.gmode);
+	if (err)
+		goto err_phy_free;
 
 	err = b43_validate_chipaccess(dev);
 	if (err)
@@ -9610,14 +9608,10 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 	/* channel switch announcements: the beacon countdown, beacon.c */
 	if (IS_ENABLED(CONFIG_B43_NEXT_CSA))
 		hw->wiphy->flags |= WIPHY_FLAG_HAS_CHANNEL_SWITCH;
-	hw->wiphy->reg_notifier = b43_reg_notifier;
+	if (IS_ENABLED(CONFIG_B43_NEXT_DFS))
+		hw->wiphy->reg_notifier = b43_reg_notifier;
 
 	wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_CQM_RSSI_LIST);
-	/* Every TX status charges its station the airtime (b43_tx_charge_airtime(),
-	 * b43_ampdu_txstatus()), and mac80211 schedules the stations by it.
-	 */
-	wiphy_ext_feature_set(hw->wiphy,
-			      NL80211_EXT_FEATURE_AIRTIME_FAIRNESS);
 
 	wl->hw_registered = false;
 	hw->max_rates = 2;
