@@ -970,6 +970,8 @@ which a station's scan triggers some fifteen times and which lost the keys;
 before it, the PHY reset was followed by the hot path, which keeps the other
 band's tables. gonsolo saw that on his port, 2.4 GHz after 5 GHz associating and
 receiving but sending nothing until he reloaded the 2.4 GHz tables.
+The BCM43602 does not reset the PHY here (`b43_tune_band()`): its channel
+setup writes what the band changes, as macOS does.
 
 On his MacBookAir6,1 the port faulted on every CCK frame and received
 nothing on 2.4 GHz. What the MacBook's wl does there and the port did not:
@@ -1289,13 +1291,23 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
   receive offset was measured on the board, but not for frames without PADDING
   that the hardware decrypted. The rest is assumed. Closed cell by cell, by a
   capture or a reading on the board.
-- **Channel change.** The port takes the PHY and the radio down and up at each
-  channel change, as on the other AC-PHY chips. macOS only tunes. No loss was
-  seen with it on channels 4, 6 and 10.
 - **Other boards.** The PCI ID matches only the MacBook Pro (Early 2015),
   subsystem 106b:0133, and the driver knows only its front end. Closed for a
   board by a capture of it.
-- **Not written yet.** 5 GHz, 40 and 80 MHz, channel 14, TX A-MPDUs.
+- **Calibration on 5 GHz at 20 MHz.** The captures have only the channel setups
+  of scans at this width, so the calibration after a join has no reference.
+  Closed by a capture of a join on a 5 GHz network at 20 MHz.
+- **The primary channel in a wide block.** The captures have channel 36 at
+  80 MHz and channel 40 at 40 MHz. The bits 14 and 15 of `0x030f` for the
+  primaries 40, 44 and 48 at 80 MHz, and `0x0d32` for channel 36 at 40 MHz, are
+  taken from these two. Closed by a capture of one of them.
+- **Channels 149 to 165.** The captures have the five channels at 20 MHz and
+  channel 149 at 80 MHz. 40 MHz and the primaries 153, 157 and 161 at 80 MHz
+  follow from channels 36 to 48. Closed by a capture.
+- **TX power on 5 GHz.** The port runs with the limits that `phy_ac.c` has for
+  the other AC-PHY chips, so the target differs from that of macOS.
+- **Not written yet.** Channels 52 to 144, 40 MHz on 2.4 GHz, channel 14, TX
+  A-MPDUs.
 - **Not tested.** Access point mode, beamforming, a weak signal, and transfers
   longer than one hour.
 

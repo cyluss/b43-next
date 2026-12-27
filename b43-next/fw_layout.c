@@ -248,6 +248,9 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * (bcm43602-rev1/macbook-pro-2015, #59645 of vfio-sta-2g6-20/vfio-boot). No
  * test shows that the chip needs it.
  * ampdu, txbf: off, not tested with this code.
+ * tune_only: macOS starts the radio once, with the interface, and not at the
+ * channel changes after it. The microcode has no part in this, so both rows
+ * have it.
  * unknown: the rest is assumed to be as on ucode42. The template and shared
  * memory offsets are not known.
  */
@@ -257,8 +260,8 @@ static const struct b43_fw_range b43_fw_revs_ucode49[] = {
 		      .new_kidx_api = true, .g_chanid_number = true,
 		      .kidx_empty_zero = true, .sec_algo_d11 = true,
 		      .dfq_valid = true, .amt_bssid_ta = true,
-		      .unknown = true } },
-	{ 0, 0xffff, { B43_FW_AC, .unknown = true } },
+		      .tune_only = true, .unknown = true } },
+	{ 0, 0xffff, { B43_FW_AC, .tune_only = true, .unknown = true } },
 };
 
 B43_FW_FAMILY(ucode49, b43_fw_revs_ucode49);

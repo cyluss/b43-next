@@ -122,6 +122,7 @@ struct b43_fw_layout {
 	bool ampdu;		/* aggregates the frames flagged A-MPDU */
 	bool txbf;		/* transmit beamforming block */
 	bool amt_bssid_ta;	/* B43_AMT_F_TA on BSSID rows (937) */
+	bool tune_only;		/* a channel change leaves the radio on */
 	bool deprecated;	/* warned about at load */
 	bool unknown;		/* in part assumed, warned about at load */
 };
