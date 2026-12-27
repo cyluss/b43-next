@@ -296,11 +296,13 @@ build/sweep/hot-%: $(R7000)/hot-$$*/hot-$$*.txt.gz | build
 	mv $@.part $@
 
 rev1-%: $(BIN)
-	COLD=$(dir $(SEG)) HOT=$(dir $(SEG)) ./gates.sh $(COND) --score \
+	COLD=$(dir $(SEG)) HOT=$(dir $(SEG)) ./gates.sh $(COND) --score $(HOLD) \
 		--board $(BOARD) --min-block 8 --gap-tol 2 $(SEG)
 
-BOARD = r7000-5g
-COND  = --cold
+# BASELINE=baseline.tsv also fails on a score worse than its row.
+HOLD   = $(if $(BASELINE),--baseline $(BASELINE))
+BOARD  = r7000-5g
+COND   = --cold
 rev1-cold-2g20: build/sweep/cold-2g20
 rev1-cold-2g20: BOARD = r7000-2g
 rev1-cold-2g20: SEG = build/sweep/cold-2g20/cold06-ch6-bw20.txt
@@ -324,7 +326,7 @@ gate-ac-rev1: rev1-cold-2g20 rev1-hot-2g20 rev1-cold-5g20 rev1-cold-5g40 \
 # The same for the BCM43602 (PHY rev 18).
 BCM43602 := $(TRACES)/bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
 gate-ac-rev18: $(BIN)
-	../integration/bcm43602_sta.py $(BCM43602)/vfio-sta-redacted-ops.txt.gz
-	../integration/bcm43602_sta.py $(BCM43602)/vfio-boot-redacted-ops.txt.gz
+	../integration/bcm43602_sta.py $(HOLD) $(BCM43602)/vfio-sta-redacted-ops.txt.gz
+	../integration/bcm43602_sta.py $(HOLD) $(BCM43602)/vfio-boot-redacted-ops.txt.gz
 
 .PHONY: gate-ac-rev1 gate-ac-rev18
