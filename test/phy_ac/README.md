@@ -177,35 +177,13 @@ Limits:
 - A difference from macOS is not by itself a fault. A fix needs a measurement on the device.
 - The captures hold no values for the redacted accesses, so those are not compared.
 
-## Arm module arguments on the device (`load_arm_args.py`, #157)
+## Register checks on the chip (`load_arm_args.py`)
 
-In `scripts/bcm43602/run-grid.sh`, an arm item `make:NAME` names a maker.
-NAME is one of `tpc80`, `r08ec`, `r33`, `clip`, `lpf49`, `afe728`, `ana`, `regrst`, `r176`, `chset1`, `chset2`, `chset4`, `r3c`.
-Example: `GRID='a=/b=make:tpc80'`.
+`python3 test/phy_ac/load_arm_args.py --dfs-dir DIR` reads registers through the debugfs files of the driver.
 
-- At load time on mbp, `probe-step3.sh` runs `make_NAME_arg.py` on the public captures.
-- It adds the printed `name=value` to the `insmod` line. No file or log line holds the value.
-- `module_args.txt` and `grid.txt` show only the maker names.
-- After the load, the tool reads `/sys/module/b43_next/parameters/<name>`.
-- `speed.txt` gets `arm_arg <name>: pass` or `fail`. A fail adds `arm_valid: no`, and the run is invalid.
-- After association and after the speed test, the tool reads the registers of all arms on the chip. `speed.txt` gets one `arm_chip <name> on|off` line for each arm.
-- `arm_chip lpf49 off ...: note` means that radio 0x0049, 0x0249 and 0x0449 already have the capture value without the arm. It does not make the run of another arm invalid. Such a run is not an arm A of #143. With `afe728` on, the note means that the radio registers follow PHY 0x0728, 0x0928 and 0x0b28 bits 13:11.
-- `ana` (#175) is an array argument of 18 words. The check compares each element, because sysfs shows them in decimal. `arm_chip ana off ...: note` means that the chip already has the 13 words without the arm.
-- `run_trace_match.py --ana-reset` runs the trace match with this arm on.
-- `regrst` (#176) is an array argument of 10 words, one for each register. `arm_chip regrst off ...: note` means that the chip already has the 10 words without the arm.
-- `r176` (#176) is an array argument of 2 words of PHY 0x0176. The chip check compares bits 1 and 5 with the 5 GHz 80 MHz word, so it needs a 5 GHz 80 MHz link.
-- `run_trace_match.py --reg-reset` and `--r176` run the trace match with these arms on.
-- `chset1` (PHY 0x1749), `chset2` (0x0363 and 0x16db) and `chset4` (0x0d32) are the groups of one array argument (#177). An arm can have more than one, for example `GRID='a=/b=make:chset1,make:chset2,make:chset4'`. `make_chset_arg.py` runs once for them, and the argument has the group bits 1, 2 and 4 first.
-- The chip check of `chset2` and `chset4` compares with the words of 5 GHz and 80 MHz, so it needs a 5 GHz 80 MHz link. `arm_chip chset... off ...: note` means that the chip already has the words without the arm.
-- `run_trace_match.py --chan-setup` runs the trace match with the three groups on, `--chan-setup 4` with one group.
-- `r3c` (#178) sets bit 1 of radio 0x003c, 0x023c and 0x043c. The argument is 1 and holds no captured word. `arm_chip r3c off ...: note` means that the chip already has the three bits without the arm.
-- `run_trace_match.py --radio-3c` runs the trace match with this arm on.
-- The #179 arm has no maker. Use `bcm43602_txpwr_radio_65d=1` in the grid and `run_trace_match.py --radio-65d`. It sets radio 0x065d bits 13:12 on 2.4 GHz only, as macOS does, so it has no effect at 80 MHz.
-- The #166 arm has no maker. Use `bcm43602_reset_init_macos=1` in the grid and `run_trace_match.py --reset-init`. It runs the PHY rev 1 write of 0x0026.
-- The #167 arm has no maker. Use `bcm43602_phy0020_macos=1` in the grid and `run_trace_match.py --phy0020`. It writes PHY 0x0020 in the reset register block.
-
-- `speed.txt` also gets `chip_clear phy_0460` and `chip_clear phy_0410` at the same two times (#146). `pass` means that no bit of the register is set. `fail` means that a bit is set.
-- The `chip_clear` lines do not depend on the arms. A `fail` is a finding about the register and does not make the run invalid. `note (no read)` means that the tool did not get a value.
+- `chip_clear phy_0460` and `chip_clear phy_0410` (#146): `pass` means that no bit of the register is set. `fail` means that a bit is set.
+- `chip_word phy_0026` and `chip_word phy_0020`: `equal` means that the chip has the word that the driver writes.
+- `note (no read)` means that the tool did not get a value. No line holds a value.
 
 ## Registers with a read side effect (`probe_read_effect.py`, #227)
 
