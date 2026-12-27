@@ -135,19 +135,6 @@ static int modparam_btcoex = 1;
 module_param_named(btcoex, modparam_btcoex, int, 0444);
 MODULE_PARM_DESC(btcoex, "Enable Bluetooth coexistence (default on)");
 
-/*
- * 0 keeps the BCM43602 silent: no frame goes to the chip. For a run that
- * must only receive, for example beside another radio under test.
- */
-static int modparam_bcm43602_tx = 1;
-module_param_named(bcm43602_tx, modparam_bcm43602_tx, int, 0444);
-MODULE_PARM_DESC(bcm43602_tx, "BCM43602 (core rev 49): allow transmit (default on)");
-
-static bool b43_bcm43602_tx_blocked(struct b43_wldev *dev)
-{
-	return dev && dev->dev->core_rev == 49 && !modparam_bcm43602_tx;
-}
-
 int b43_modparam_verbose = B43_VERBOSITY_DEFAULT;
 
 module_param_named(verbose, b43_modparam_verbose, int, 0644);
@@ -4709,10 +4696,6 @@ static void b43_op_tx(struct ieee80211_hw *hw,
 		ieee80211_free_txskb(hw, skb);
 		return;
 	}
-	if (unlikely(b43_bcm43602_tx_blocked(dev))) {
-		ieee80211_free_txskb(hw, skb);
-		return;
-	}
 	B43_WARN_ON(skb_shinfo(skb)->nr_frags);
 	if (unlikely(!b43_tx_rates_ok(dev, IEEE80211_SKB_CB(skb)))) {
 		const struct ieee80211_tx_rate *r =
@@ -5270,9 +5253,6 @@ static void b43_op_wake_tx_queue(struct ieee80211_hw *hw,
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 
-	/* The frames stay queued. */
-	if (unlikely(b43_bcm43602_tx_blocked(READ_ONCE(wl->current_dev))))
-		return;
 	if (b43_tx_pulls(READ_ONCE(wl->current_dev)))
 		ieee80211_queue_work(hw, &wl->tx_work);
 	else
