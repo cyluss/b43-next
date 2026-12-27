@@ -124,8 +124,10 @@ end of each core reset and its release before the disable
   channel 14, and channels 36 to 48 and 149 to 165 at 20, 40 and 80 MHz. A
   MacBook Pro (Early 2015) with `ucode49.fw` 937 joins a WPA2 network. TCP on
   channels 1 and 6 gives 37 to 42 Mbit/s down and 30 to 38 Mbit/s up, with the
-  country KR and without TX A-MPDUs. Access point mode and beamforming are not
-  tested.
+  country KR and without TX A-MPDUs. As an open access point on channel 40 at
+  20 MHz it sent 288 to 289 of 293 beacons, and a station joined in 3 of 3
+  starts and passed pings both ways. Access point mode with a key, at 40 and
+  80 MHz and on 2.4 GHz, and beamforming are not tested.
   See [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).
 - `op_switch_channel()` returns `-ESRCH` when the radio is not 2069 rev 4 or
   the channel table has no row for the frequency.

@@ -46,6 +46,23 @@ static const struct b43_tpl_layout b43_tpl_layout_ac_832 = {
 };
 
 /*
+ * bcn_base, ram_base: macOS writes the two templates at 0x14200 and 0x14480
+ * (bcm43602-rev1/macbook-pro-2015, #12977 and #12996 of
+ * vfio-sta-5g36-80/vfio-boot). Without ram_base the card sent no beacon.
+ * hdr_len, plcp_off: as on 832; with them the beacons on channel 40 were
+ * received. plcp_off_cck is assumed to be as on 832 too, not tested.
+ */
+static const struct b43_tpl_layout b43_tpl_layout_ac_937 = {
+	.bcn_base	= { B43_SHM_SH_BT_BASE0_AC832,
+			    B43_SHM_SH_BT_BASE1_AC832 },
+	.bcn_size	= 0x0280,
+	.hdr_len	= 12,
+	.plcp_off	= 3,
+	.plcp_off_cck	= 6,
+	.ram_base	= 0x00014000,
+};
+
+/*
  * 784 is the microcode of 6.30 on the DSL-3580L, 832 of the x86 hybrid
  * 6.30.223, 928 of 7.14; each layout is what that driver writes
  * (router-data/dsl3580l, router-data/archer-t5e, router-data/d6220).
@@ -260,11 +277,12 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * rx_lazy: the captures write B43_MMIO_RX_LAZY with 32 frames or 100 us. b43
  * writes its default of 300 us, with which a download was faster.
  * txbf: off, not tested here.
- * unknown: the rest is assumed to be as on ucode42. The template and shared
- * memory offsets are not known.
+ * unknown: the rest is assumed to be as on ucode42. The shared memory offsets
+ * are not known.
  */
 static const struct b43_fw_range b43_fw_revs_ucode49[] = {
 	{ 937, 937, { .hdr = &b43_ac_hdr_937,
+		      .tpl = &b43_tpl_layout_ac_937,
 		      .keyidxblock = B43_SHM_SH_KEYIDXBLOCK_AC,
 		      .new_kidx_api = true, .g_chanid_number = true,
 		      .kidx_empty_zero = true, .sec_algo_d11 = true,
