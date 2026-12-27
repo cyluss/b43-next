@@ -1698,8 +1698,9 @@ static void b43_op_update_tkip_key(struct ieee80211_hw *hw,
 	if (B43_WARN_ON(!modparam_hwtkip))
 		return;
 
-	/* Only from the RX path through mac80211: b43_rx_deliver() */
-	lockdep_assert_held(&wl->mutex);
+	/* This is only called from the RX path through mac80211, where
+	 * our mutex is already locked. */
+	B43_WARN_ON(!mutex_is_locked(&wl->mutex));
 	dev = wl->current_dev;
 	B43_WARN_ON(!dev || b43_status(dev) < B43_STAT_INITIALIZED);
 
@@ -2669,6 +2670,9 @@ u16 b43_antenna_to_phyctl(struct b43_wldev *dev, int antenna)
 		/* brcmsmac's _brcms_c_stf_phy_txant_upd(), as wl writes it */
 		if (dev->phy.type == B43_PHYTYPE_LCN)
 			return B43_TXH_PHY_ANT_LCN_LAST;
+		/* wl's TX headers and ACK/CTS words on the HP 550: antenna 0 */
+		if (dev->phy.type == B43_PHYTYPE_LP && dev->phy.rev < 2)
+			return B43_TXH_PHY_ANT0;
 		return B43_TXH_PHY_ANT01AUTO;
 	}
 	B43_WARN_ON(1);
@@ -7302,13 +7306,10 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #endif
 #ifdef CONFIG_B43_NEXT_PHY_AC
 	case B43_PHYTYPE_AC:
-		/*
-		 * BCM43602 (#1539, #1540): rev 18 on core rev 49. The PHY
-		 * ops have the rev 18 / radio 2069 rev 7 branches of our
-		 * daily driver (phy_ac.c).
-		 */
-		if (phy_rev > 1 && !(phy_rev == 18 && core_rev == 49))
-			unsupported = 1;
+		if (core_rev == 49)
+			unsupported = phy_rev != 18;
+		else
+			unsupported = phy_rev > 1;
 		break;
 #endif
 	default:
@@ -7512,10 +7513,12 @@ static void b43_bluetooth_coext_enable(struct b43_wldev *dev)
 	 * setup and the MAC's BTCX registers, none of which b43 programs: the
 	 * flag alone would run the microcode's coexistence engine on
 	 * unconfigured inputs. The AC microcodes also take the host flags
-	 * from the PHY's shadow, which this write would bypass.
+	 * from the PHY's shadow, which this write would bypass. wl leaves it
+	 * off on the HP 550's LP-PHY too, whose boardflags have BTCOEXIST.
 	 */
 	if (dev->phy.type == B43_PHYTYPE_AC ||
-	    dev->phy.type == B43_PHYTYPE_LCN40)
+	    dev->phy.type == B43_PHYTYPE_LCN40 ||
+	    dev->phy.type == B43_PHYTYPE_LP)
 		return;
 	/*
 	 * The BCM4313's wl adds HOSTF3 0x0100 and the wires: the 3 wire only
@@ -9381,9 +9384,7 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 	}
 
 	dev->phy.gmode = have_2ghz_phy;
-	err = b43_wireless_core_reset(dev, dev->phy.gmode);
-	if (err)
-		goto err_powerdown;
+	b43_wireless_core_reset(dev, dev->phy.gmode);
 
 	/* Get the PHY type. */
 	err = b43_phy_versioning(dev);
@@ -9414,9 +9415,7 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 		goto err_powerdown;
 
 	dev->phy.gmode = have_2ghz_phy;
-	err = b43_wireless_core_reset(dev, dev->phy.gmode);
-	if (err)
-		goto err_phy_free;
+	b43_wireless_core_reset(dev, dev->phy.gmode);
 
 	err = b43_validate_chipaccess(dev);
 	if (err)

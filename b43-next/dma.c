@@ -1941,7 +1941,6 @@ static void b43_dma_ampdu_sta(struct b43_dma_ampdu_sta *a,
 	a->vif = info->control.vif;
 	memcpy(a->ra, hdr->addr1, ETH_ALEN);
 	a->bsta = (struct b43_sta *)sta->drv_priv;
-	a->sta = sta;
 }
 
 /*
@@ -2199,8 +2198,7 @@ bool b43_dma_tx_room(struct b43_wldev *dev, u8 queue_prio)
 
 	/* Not while B43_AMPDU_TX_MAX_PENDING A-MPDUs await their status. */
 	return !ring->stopped && free_slots(ring) >= TX_SLOTS_MAX &&
-	       ring->ampdu_pending < B43_AMPDU_TX_MAX_PENDING &&
-	       !dma_txid49_full(ring);	/* BCM43602 (#1542) */
+	       ring->ampdu_pending < B43_AMPDU_TX_MAX_PENDING;
 }
 
 int b43_dma_tx(struct b43_wldev *dev, struct sk_buff *skb)
@@ -2264,8 +2262,7 @@ int b43_dma_tx(struct b43_wldev *dev, struct sk_buff *skb)
 		b43err(dev->wl, "DMA tx mapping failure\n");
 		goto out;
 	}
-	/* BCM43602 (#1542): also when 63 frames wait for their status. */
-	if ((free_slots(ring) < TX_SLOTS_MAX) || dma_txid49_full(ring) ||
+	if ((free_slots(ring) < TX_SLOTS_MAX) ||
 	    should_inject_overflow(ring)) {
 		/* This TX ring is full. */
 		unsigned int skb_mapping = skb_get_queue_mapping(skb);
@@ -2331,7 +2328,6 @@ static void dma_tx_unwind(struct b43_dmaring *ring, int old_used_slots)
 	struct b43_dmadesc_meta *meta;
 
 	while (ring->used_slots > old_used_slots) {
-		dma_txid49_put(ring, ring->current_slot);	/* BCM43602 (#1542) */
 		ops->idx2desc(ring, ring->current_slot, &meta);
 		unmap_descbuffer(ring, meta->dmaaddr, meta->len, 1);
 		kfree(meta->bounce);
@@ -2527,7 +2523,6 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 		ops->idx2desc(ring, slot, &meta);
 		unmap_descbuffer(ring, meta->dmaaddr, meta->len, 1);
 		meta->len = 0;
-		dma_txid49_put(ring, slot);	/* BCM43602 (#1542) */
 		ring->used_slots -= 2;
 		slot = next_slot(ring, next_slot(ring, slot));
 		n++;
