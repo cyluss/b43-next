@@ -70,6 +70,9 @@
 # which fails at any divergence. The exit status then tells only whether the
 # flow and the scorer ran.
 #
+# --baseline FILE does the same and also fails when a segment's raw score is
+# worse than the row BOARD/SEGMENT of FILE, see baseline.tsv.
+#
 # Environment: COLD, HOT override the segment directories; GATE_TMP keeps the
 # working files (seg, merged, full, cmp) in that directory instead of a
 # temporary one.
@@ -96,6 +99,7 @@ FLOW=
 TABLE=0
 SCORE=0
 BOARD=d6220
+BASELINE=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--cold) COND=cold; shift ;;
@@ -103,6 +107,7 @@ while [ $# -gt 0 ]; do
 	--flow) FLOW=$2;   shift 2 ;;
 	--table) TABLE=1;  shift ;;
 	--score) SCORE=1;  shift ;;
+	--baseline) SCORE=1; BASELINE=$2; shift 2 ;;
 	--board) BOARD=$2;  shift 2 ;;
 	--min-block) MIN_BLOCK=$2; shift 2 ;;
 	--gap-tol) GAP_TOL=$2; shift 2 ;;
@@ -351,9 +356,10 @@ PY
 	python3 "$HERE/cmp_skip.py" "$TMP/merged" "$TMP/full" \
 		"$from:$last" --board "$BOARD" --led-pins "$LED_PINS" \
 		--min-block "$MIN_BLOCK" --gap-tol "$GAP_TOL" \
-		> "$TMP/skip" || { echo "  the scorer failed"; fail=1; continue; }
-	grep -E '^raw |^moved |^in perimeter|^WITH exceptions|outside the perimeter|ops skipped|wrong value|wl ops missing|^vendor only|^port only|^bulk expanded|blocks too short' \
-		"$TMP/skip"
+		${BASELINE:+--baseline "$BASELINE" --baseline-key "$BOARD/$base"} \
+		> "$TMP/skip" || fail=1
+	grep -E '^raw |^baseline |^moved |^in perimeter|^WITH exceptions|outside the perimeter|ops skipped|wrong value|wl ops missing|^vendor only|^port only|^bulk expanded|blocks too short' \
+		"$TMP/skip" || { echo "  the scorer failed"; fail=1; continue; }
 	[ "$SCORE" = 0 ] || continue
 	echo "  --- compare ---"
 	python3 "$HERE/compare.py" "$TMP/merged" "$TMP/full" \
