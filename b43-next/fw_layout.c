@@ -19,6 +19,7 @@
 #define B43_SHM_SH_MACCFG_AC784		0x0894	/* AC ucode 784 */
 #define B43_SHM_SH_MACCFG_AC832		0x08F4	/* AC ucode 832 */
 #define B43_SHM_SH_MACCFG_AC928		0x08EC	/* AC ucode 928 */
+#define B43_SHM_SH_MACCFG_AC937		0x0908	/* AC ucode 937 */
 #define B43_SHM_SH_MACCFG_LCN832	0x00E4	/* LCN ucode 832 */
 
 static const struct b43_tpl_layout b43_tpl_layout_legacy = {
@@ -93,6 +94,20 @@ static const struct b43_shm_layout b43_shm_layout_ac_928 = {
 	.mac_cfg_16	= true,
 	.cts_duration	= 29000,
 	.txerr		= B43_SHM_SH_TXERR_AC928,
+};
+
+/*
+ * What macOS writes on the BCM43602 at each chip start, on all channels
+ * (bcm43602-rev1/macbook-pro-2015, #27967-#28019 of
+ * vfio-sta-2g6-20/vfio-boot). It also lowers 0x0020, the longest RX frame,
+ * from the 2352 bytes of the initvals to 2044. b43 does not: mac80211 takes
+ * MSDUs of 2304 bytes. The CTS-to-self and the TX fault latch are not known.
+ */
+static const struct b43_shm_layout b43_shm_layout_ac_937 = {
+	.mac_cfg	= B43_SHM_SH_MACCFG_AC937,
+	.mac_cfg_val	= 0x186a,
+	.mac_cfg_16	= true,
+	.mac_cfg_40_zeros = 12,
 };
 
 /*
@@ -267,6 +282,7 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * amt_bssid_ta: macOS, which runs 937, sets this flag on every BSSID row
  * (bcm43602-rev1/macbook-pro-2015, #59645 of vfio-sta-2g6-20/vfio-boot). No
  * test shows that the chip needs it.
+ * machw_bit31: macOS writes 0xb001 to 0x00c2 (#16381 of the same capture).
  * bsinit_cells: where macOS writes the two values (#16503 and #16504 of
  * vfio-sta-2g6-20/vfio-boot). On 937 the cells at 0x17d2 are two of the eight
  * counters that the microcode keeps from 0x17d0.
@@ -289,6 +305,8 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
 static const struct b43_fw_range b43_fw_revs_ucode49[] = {
 	{ 937, 937, { .hdr = &b43_ac_hdr_937,
 		      .tpl = &b43_tpl_layout_ac_937,
+		      .shm = &b43_shm_layout_ac_937,
+		      .machw_bit31 = true,
 		      .keyidxblock = B43_SHM_SH_KEYIDXBLOCK_AC,
 		      .bsinit_cells = 0x17f6,
 		      .new_kidx_api = true, .g_chanid_number = true,
@@ -396,10 +414,10 @@ const struct b43_fw_layout *b43_fw_layout_get(const struct b43_fw_family *family
  * known.
  *
  * The cells are at fixed distances from the block's first one, which each
- * microcode keeps at its own offset (struct b43_shm_layout): 0x08ec on 928,
- * 0x08f4 on 832, 0x0894 on 784. Their drivers write them in the same order
- * and with the same values, but 0x0020 only on 928 and the block at +0x16
- * not on 784 (router-data/dsl3580l/cold01-ch36-bw20.txt, 9248-9292;
+ * microcode keeps at its own offset (struct b43_shm_layout): 0x0908 on 937,
+ * 0x08ec on 928, 0x08f4 on 832, 0x0894 on 784. Their drivers write them in
+ * the same order and with the same values, but 0x0020 only on 928 and 937, the
+ * block at +0x16 not on 784, and 0 in the first twelve from +0x40 on 937 (router-data/dsl3580l/cold01-ch36-bw20.txt, 9248-9292;
  * router-data/archer-t5e/mmiotrace.zip, #13998-14054). With no layout
  * nothing is written: at another microcode's offsets the block can land on
  * live cells, as 928's does on 784's CTS-to-self.
@@ -458,7 +476,8 @@ void b43_shm_mac_config_block(struct b43_wldev *dev, unsigned int cores,
 
 	for (i = 0; i < ARRAY_SIZE(words_40); i++)
 		b43_shm_write16(dev, B43_SHM_SHARED,
-				(u16)(base + 0x40 + i * 2), words_40[i]);
+				(u16)(base + 0x40 + i * 2),
+				i < shm->mac_cfg_40_zeros ? 0 : words_40[i]);
 	if (!shm->mac_cfg_16)
 		return;
 	for (i = 0; i < ARRAY_SIZE(words_16); i++)
