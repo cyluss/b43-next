@@ -2368,7 +2368,14 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	 *   326533-326535]
 	 */
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_SPUWKUP, 512);
-	b43_mhf_maskset(dev, 4, (u16)~0x0008, 0x0008);
+	/*
+	 * macOS has this bit on 5 GHz only: at 443 of 443 chanspec writes there,
+	 * and at none of 344 on 2.4 GHz. What it does is not known.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015, all captures]
+	 */
+	b43_mhf_maskset(dev, 4, (u16)~0x0008,
+			b43_current_band(dev->wl) == NL80211_BAND_5GHZ ?
+			0x0008 : 0);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_RFATT, 0x0480);
 	/* b43_phy_ac_basic_rate_map() takes its pointers from this scan. */
 	b43_rate_dirmap_read(dev);
@@ -2416,12 +2423,13 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	B43_AC_BLOCK(dev, "shm_tail");
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_PRMAXTIME, 0x0000);
 	/*
-	 * Only the first of the map's two passes carries these. The values are
-	 * those of rev 1.
+	 * Only the first of the map's two passes carries these. Rev 1 has 10 ms
+	 * for the burst and 10 for the watchdog.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015, all captures]
 	 */
-	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBURST_TXOP, 0x2710);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBURST_TXOP, 0x32c8);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MIMO_MAXSYM, 0xffff);
-	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_WATCHDOG_8TU, 0x000a);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_WATCHDOG_8TU, 0x0004);
 	b43_phy_ac_chainmask_block(dev, B43_PHY_AC_CHAIN_SETUP);
 	b43_phy_ac_basic_rate_map(dev);
 	B43_AC_BLOCK(dev, "mac_toggles");
@@ -2454,9 +2462,14 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	if (stale)
 		b43_mhf_write(dev, 1);
 	b43_mac_suspend(dev);
-	/* The value of rev 1. */
-	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_AGING_THRSH, 0x0320);
-	b43_mhf_maskset(dev, 3, (u16)~0x0020, 0x0020);
+	/*
+	 * No TX aging: rev 1 has 0x0320 here and sets HOSTF4 bit 5. macOS writes
+	 * 0 at each chip start and never sets the bit. A limit of 0 with the bit
+	 * set would suppress frames.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015, all captures]
+	 */
+	b43_mhf_maskset(dev, 3, (u16)~0x0020, 0);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_AGING_THRSH, 0);
 	b43_mac_enable(dev);
 	/*
 	 * Here the stock driver stops forcing the HT clock, which it holds

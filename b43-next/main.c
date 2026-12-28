@@ -7709,8 +7709,11 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	/* The AC-PHY scans them in b43_phy_ac_op_switch_channel() */
 	if (phy->type == B43_PHYTYPE_LCN)
 		b43_rate_dirmap_read(dev);
-	if (dev->dev->core_rev >= 42 || phy->type == B43_PHYTYPE_LP ||
-	    phy->type == B43_PHYTYPE_LCN40) {
+	if (dev->fw.layout.hostf_shadow) {
+		b43_mhf_write(dev, 3);
+		b43_mhf_write(dev, 4);
+	} else if (dev->dev->core_rev >= 42 || phy->type == B43_PHYTYPE_LP ||
+		   phy->type == B43_PHYTYPE_LCN40) {
 		if (phy->type == B43_PHYTYPE_LP ||
 		    phy->type == B43_PHYTYPE_LCN40)
 			b43_shm_write16(dev, B43_SHM_SHARED,

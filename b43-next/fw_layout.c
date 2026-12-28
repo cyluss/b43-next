@@ -286,6 +286,10 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * bsinit_cells: where macOS writes the two values (#16503 and #16504 of
  * vfio-sta-2g6-20/vfio-boot). On 937 the cells at 0x17d2 are two of the eight
  * counters that the microcode keeps from 0x17d0.
+ * hostf_shadow: macOS never sets HOSTF4 bit 5, the TX aging, and has HOSTF5
+ * bit 3 on 5 GHz only, so the constants of the core init do not fit. The PHY
+ * code of this chip writes 0 to the aging limit, and that must not meet the
+ * bit. So both rows have it.
  * ampdu_mpdus, tx_slots: an A-MSDU of two takes three slots, so 256 slots hold
  * 85 of them. With 64 in the air too few waited for the next A-MPDU. On
  * channel 36 at 80 MHz it had 44 on average, and with 512 slots 58.
@@ -312,10 +316,12 @@ static const struct b43_fw_range b43_fw_revs_ucode49[] = {
 		      .new_kidx_api = true, .g_chanid_number = true,
 		      .kidx_empty_zero = true, .sec_algo_d11 = true,
 		      .dfq_valid = true, .amt_bssid_ta = true,
+		      .tune_only = true, .hostf_shadow = true,
 		      .ampdu = true, .ampdu_mpdus = 64, .tx_slots = 512,
 		      .ampdu_agg = true, .rx_lazy = true,
-		      .tune_only = true, .unknown = true } },
-	{ 0, 0xffff, { B43_FW_AC, .tune_only = true, .unknown = true } },
+		      .unknown = true } },
+	{ 0, 0xffff, { B43_FW_AC, .tune_only = true, .hostf_shadow = true,
+		       .unknown = true } },
 };
 
 B43_FW_FAMILY(ucode49, b43_fw_revs_ucode49);
