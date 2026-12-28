@@ -267,6 +267,9 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * amt_bssid_ta: macOS, which runs 937, sets this flag on every BSSID row
  * (bcm43602-rev1/macbook-pro-2015, #59645 of vfio-sta-2g6-20/vfio-boot). No
  * test shows that the chip needs it.
+ * bsinit_cells: where macOS writes the two values (#16503 and #16504 of
+ * vfio-sta-2g6-20/vfio-boot). On 937 the cells at 0x17d2 are two of the eight
+ * counters that the microcode keeps from 0x17d0.
  * ampdu_mpdus, tx_slots: an A-MSDU of two takes three slots, so 256 slots hold
  * 85 of them. With 64 in the air too few waited for the next A-MPDU. On
  * channel 36 at 80 MHz it had 44 on average, and with 512 slots 58.
@@ -284,6 +287,7 @@ static const struct b43_fw_range b43_fw_revs_ucode49[] = {
 	{ 937, 937, { .hdr = &b43_ac_hdr_937,
 		      .tpl = &b43_tpl_layout_ac_937,
 		      .keyidxblock = B43_SHM_SH_KEYIDXBLOCK_AC,
+		      .bsinit_cells = 0x17f6,
 		      .new_kidx_api = true, .g_chanid_number = true,
 		      .kidx_empty_zero = true, .sec_algo_d11 = true,
 		      .dfq_valid = true, .amt_bssid_ta = true,
