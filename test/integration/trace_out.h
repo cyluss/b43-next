@@ -36,6 +36,8 @@ u32  b43_trace_read_raw(u16 off, int width);
 int  b43_trace_has(const char *cls, u16 addr);
 /* The PHY's table ports are the HT-PHY's (0x0072-0x0074), not the AC's */
 void b43_trace_ht_tables(int on);
+void b43_trace_oracle_switch(void);
+void b43_trace_oracle_rewind(void);
 /* The vendor's RX ring 0 address, if the capture has its write */
 int  b43_trace_vendor_rx_ringlo(u32 *v);
 /* The shared memory reads, with the queue of the `routing` space (the high

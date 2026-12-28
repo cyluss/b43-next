@@ -16,6 +16,7 @@
 # scan-phy and scan-d11reg add up the raw lines of the switches. scan-values
 # has the values at the end of each switch that are equal, and those that
 # differ, over all that macOS has written since its chip start.
+# In the 5 GHz captures they are the last scan before the join, and the join.
 score_key	score_match_min_count	score_wrong_max_count
 r7000-2g/cold06-ch6-bw20	6860	2804
 r7000-2g/01-up-ch1-bw20	5379	1605
@@ -30,6 +31,15 @@ bcm43602/vfio-sta-2g6-20/vfio-boot/phy	8194	6
 bcm43602/vfio-sta-2g6-20/vfio-boot/whole-phy	9184	23
 bcm43602/vfio-sta-2g6-20/vfio-boot/whole-d11reg	2142	47
 bcm43602/vfio-sta-2g6-20/vfio-boot/whole-d11mem	419	17
-bcm43602/vfio-sta-2g6-20/vfio-boot/scan-phy	14194	731
+bcm43602/vfio-sta-2g6-20/vfio-boot/scan-phy	15010	149
 bcm43602/vfio-sta-2g6-20/vfio-boot/scan-d11reg	234	11
-bcm43602/vfio-sta-2g6-20/vfio-boot/scan-values	13665	231
+bcm43602/vfio-sta-2g6-20/vfio-boot/scan-values	13688	208
+bcm43602/vfio-sta-5g36-40/vfio-sta/scan-phy	9491	144
+bcm43602/vfio-sta-5g36-40/vfio-sta/scan-d11reg	187	7
+bcm43602/vfio-sta-5g36-40/vfio-sta/scan-values	10380	64
+bcm43602/vfio-sta-5g36-80/vfio-sta/scan-phy	9503	144
+bcm43602/vfio-sta-5g36-80/vfio-sta/scan-d11reg	187	7
+bcm43602/vfio-sta-5g36-80/vfio-sta/scan-values	10374	70
+bcm43602/vfio-sta-5g149-80/vfio-sta/scan-phy	9500	147
+bcm43602/vfio-sta-5g149-80/vfio-sta/scan-d11reg	187	7
+bcm43602/vfio-sta-5g149-80/vfio-sta/scan-values	10362	82
