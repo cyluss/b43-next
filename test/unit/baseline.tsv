@@ -8,9 +8,8 @@
 # of cmp_skip.py with the same parameters. whole-d11mem is another measure: the
 # cells of the object and the template memory whose last value is equal, and
 # those whose last value differs, against the capture up to op 355174, the end
-# of its last chip start. The last line of a run with B43_FW_DIR prints the
-# three rows. They are not here yet: no run with the firmware files was made
-# on this state of the driver.
+# of its last chip start. The last lines of a run with B43_FW_DIR are the
+# three rows.
 score_key	score_match_min_count	score_wrong_max_count
 r7000-2g/cold06-ch6-bw20	6860	2804
 r7000-2g/01-up-ch1-bw20	5379	1605
@@ -22,3 +21,6 @@ bcm43602/vfio-sta-2g6-20/vfio-sta/all	8186	22
 bcm43602/vfio-sta-2g6-20/vfio-sta/phy	8197	6
 bcm43602/vfio-sta-2g6-20/vfio-boot/all	8183	22
 bcm43602/vfio-sta-2g6-20/vfio-boot/phy	8194	6
+bcm43602/vfio-sta-2g6-20/vfio-boot/whole-phy	9184	23
+bcm43602/vfio-sta-2g6-20/vfio-boot/whole-d11reg	2142	47
+bcm43602/vfio-sta-2g6-20/vfio-boot/whole-d11mem	419	17
