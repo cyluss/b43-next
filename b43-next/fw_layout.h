@@ -130,6 +130,7 @@ struct b43_fw_layout {
 	bool txbf;		/* transmit beamforming block */
 	bool amt_bssid_ta;	/* B43_AMT_F_TA on BSSID rows (937) */
 	bool tune_only;		/* a channel change leaves the radio on */
+	bool hostf_shadow;	/* HOSTF4 and HOSTF5 at the core init as in mhfs[] */
 	bool deprecated;	/* warned about at load */
 	bool unknown;		/* in part assumed, warned about at load */
 };
