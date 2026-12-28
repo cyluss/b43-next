@@ -253,6 +253,52 @@ driver reads a PHY register and writes the same value back 60 times in this
 window where the port does nothing, 14 of them on 0x05ab. No bit changes, so
 the port does not repeat them, and the score counts them as missing.
 
+```sh
+B43_FW_DIR=DIR ./bcm43602_sta.py --whole [vfio-boot-redacted-ops.txt.gz]
+```
+
+runs the whole driver, `b43-trace`, as a station on channel 1 against the first
+bring-up of the `vfio-boot` capture, ops 7931:28860, up to b43's first MAC
+enable after a PHY table select. It prints three rows, and `baseline.tsv`
+holds each under a `whole-` key:
+
+| row | operations | measure |
+|---|---|---|
+| `whole-phy` | PHY, its tables, radio | `cmp_skip.py --min-block 8 --gap-tol 2` |
+| `whole-d11reg` | MAC control, the 802.11 core's registers, the wrappers' I/O control 0x0408 | the same |
+| `whole-d11mem` | object memory (0x0160 to 0x0167) and template memory (0x0130, 0x0134) | last value of each cell |
+
+The third row is not a score of the order. The capture writes most of the
+memory in blocks, which have no values there, and b43 writes it cell by cell,
+so the writes do not align. The row replays the writes of each side and
+compares what they leave: cells with an equal last value, with a different
+one, written by one side only, and not comparable (the capture has a block
+write, or a 0 where it sets values to 0: the key table, the match table, the
+template memory). A cell that macOS only reads counts as written by b43 only:
+it holds what the microcode put there, for example its counters.
+The row does not see the order of the writes, nor a wrong value that a later
+write corrects. `baseline.tsv` holds the equal cells as the least and the
+different cells as the most.
+
+The row takes the capture up to the end of its last chip start, op 355174, on
+the same channel. At the first bring-up macOS has not put its TX power limits
+in force: the TX core masks 0x05d4 to 0x05d8 hold all three chains, and twelve
+per-rate cells between 0x09b6 and 0x0aaa differ from the later starts. The
+count against the first bring-up is printed too and is not held.
+
+`--whole` also checks that the third row sees a fault the driver once had:
+0x7, three TX chains, in the TX core masks 0x05d6 and 0x05d8, where the
+capture has 0x1 on channel 1. It puts the value into the trace, not into the
+driver, and the row must lose two equal cells and gain two different ones. It
+runs on the capture alone, and again on the trace of b43.
+
+`DIR/b43/` has `ucode49.fw`, `ac9initvals49.fw` and `ac9bsinitvals49.fw` of
+the card's driver. The capture cannot give them: its microcode upload is one
+block write of 16384 words without values, and its init values have 52 block
+writes. Without `B43_FW_DIR` only the fault check on the capture runs, and the
+script prints `SKIP whole driver` and exits 0. `make -C ../unit gate-ac-rev18`
+runs it after the two PHY scores.
+
 ### bcma's PMU against the stock attach
 
 ```sh
