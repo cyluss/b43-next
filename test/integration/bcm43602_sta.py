@@ -52,8 +52,11 @@ row does not fall.
 
 --scan scores the channel switches of the whole driver, against the first
 switches that a capture makes between two chip starts (vfio-boot: channels 2
-to 6 and back to 1). b43 starts the chip and then makes the same switches
-(B43_SCAN of main.c). A switch goes from the MAC suspend before the write of
+to 6 and back to 1). A capture that joins a 40 or 80 MHz network (vfio-sta of
+the 5 GHz folders) gives the last scan before the join, and the join. macOS
+starts the chip on channel 1 there too, so the switches are the only 5 GHz
+score. b43 starts the chip and then makes the same switches (B43_SCAN and
+B43_JOIN of main.c). A switch goes from the MAC suspend before the write of
 the channel to the next MAC enable. Three rows over all the switches, each
 with its own row of --baseline:
 
@@ -437,9 +440,9 @@ def firmware_missing():
             "which the capture does not hold.")
 
 
-def b43_run(*, oracle, channel, out, scan=""):
+def b43_run(*, oracle, channel, out, scan="", join=""):
     """The trace of the whole driver as a station on @channel, with the
-    switches of @scan after the start."""
+    switches of @scan and @join (B43_SCAN and B43_JOIN) after the start."""
     subprocess.run(["make", "-s", f"-j{os.cpu_count() or 1}", "-C", HERE,
                     "BCM63XX=0", "b43-trace"], check=True,
                    stdout=subprocess.DEVNULL)
@@ -447,7 +450,7 @@ def b43_run(*, oracle, channel, out, scan=""):
         os.remove(out)
     env = dict(os.environ, B43_BOARD=BOARD, B43_READ_ORACLE=oracle,
                B43_CHANNEL=str(channel), B43_BW="20", B43_SCAN=scan,
-               B43_TRACE_OUT=out)
+               B43_JOIN=join, B43_TRACE_OUT=out)
     res = subprocess.run([os.path.join(HERE, "b43-trace")], env=env,
                          capture_output=True, text=True)
     log = res.stderr.splitlines()
@@ -509,25 +512,39 @@ def switch_windows(lines):
     return windows
 
 
+def channel_of(chanspec):
+    """(channel, width in MHz, channel number of the centre) of a chanspec:
+    the width in bits 0x3800, and in 0x0700 the place of the 20 MHz channel in
+    a wider block, from the lowest."""
+    width = {0x1000: 20, 0x1800: 40, 0x2000: 80}[chanspec & 0x3800]
+    centre = chanspec & 0xff
+    place = chanspec >> 8 & 7 if width > 20 else 0
+    return centre - (width // 10 - 2) + 4 * place, width, centre
+
+
 def capture_scan(lines):
-    """The window of the chip start before the first scan, and the
-    switch_windows() that follow up to the next chip start. A start is a window
-    that selects table 0x0a, which macOS does not touch at a switch."""
+    """The window of a chip start, and the switch_windows() that follow: the
+    first scan of the capture, up to the next chip start, or in a capture that
+    joins a 40 or 80 MHz network the last scan before it and the join. A start
+    is a window that selects table 0x0a, which macOS does not touch at a
+    switch."""
+    windows = switch_windows(lines)
+    joins = [i for i, w in enumerate(windows) if channel_of(w[2])[1] > 20]
+    if joins:
+        windows = windows[:joins[0] + 1]
     begin, scan = None, []
-    for window in switch_windows(lines):
+    for window in windows:
         first, last, _ = window
         if any(t and int(t.group(1), 16) == 0x0a
                for t in map(TABLE.search, lines[first:last])):
-            if scan:
+            if scan and not joins:
                 break
-            begin = window
+            begin, scan = window, []
         elif begin is not None:
             scan.append(window)
     if not scan:
         sys.exit("no channel switch after a chip start in the capture")
-    if any(c & 0xff00 != 0x1000 for *_, c in [begin, *scan]):
-        sys.exit("the scan leaves 2.4 GHz at 20 MHz, which the port has only")
-    if scan[-1][2] != begin[2]:
+    if (scan[:-1] if joins else scan)[-1:][0][2] != begin[2]:
         sys.exit("the scan does not end on the channel it began on, as the "
                  "port's does")
     return begin, scan
@@ -570,23 +587,45 @@ def scan(*, capture, tmp, baseline):
     with gzip.open(capture, "rt") as f:
         lines = f.readlines()
     begin, theirs = capture_scan(lines)
-    channels = [c & 0xff for *_, c in theirs]
+    channels = [channel_of(c) for *_, c in theirs]
+    names = [f"{c}/{w}" for c, w, _ in channels]
     print(f"chip start on channel {begin[2] & 0xff}, then switches to " +
-          ", ".join(map(str, channels)))
+          ", ".join(names))
     missing = firmware_missing()
     if missing:
         print(f"SKIP channel switches: {missing}")
         return True
 
+    # The reads: those up to the first switch for the start of b43, then those
+    # of each switch for the same switch. A capture without the driver load
+    # has no reads for the probe, so the start takes those of vfio-boot, and
+    # macOS's values are then those of that start too: some of them follow
+    # from a measurement and differ between two starts (table 0x0007 from
+    # 0x0140).
+    before, state = lines[:theirs[0][0]], lines[begin[0]:theirs[0][0]]
+    boot = os.path.join(os.path.dirname(capture), "vfio-boot-redacted-ops.txt.gz")
+    if not any(t and int(t.group(1), 16) == 0x0002
+               for t in map(TABLE.search, before)):
+        with gzip.open(boot, "rt") as f:
+            load = f.readlines()
+        before = state = load[:switch_windows(load)[1][0]]
+    reads = list(before)
+    ends = [a for a, *_ in theirs[1:]] + [theirs[-1][1]]
+    for (a, *_), b in zip(theirs, ends):
+        reads += ["# switch\n", *lines[a:b]]
+
     # The scan of main.c goes back to the first channel by itself.
-    port = b43_run(oracle=write_lines(os.path.join(tmp, "cap.m2o"), lines),
+    wide = channels[-1][1] > 20
+    port = b43_run(oracle=write_lines(os.path.join(tmp, "cap.m2o"), reads),
                    channel=begin[2] & 0xff,
-                   scan=",".join(map(str, channels[:-1])),
+                   scan=",".join(str(c) for c, *_ in
+                                 channels[:-2 if wide else -1]),
+                   join="/".join(map(str, channels[-1])) if wide else "",
                    out=os.path.join(tmp, "b43.trace"))
     ours = switch_windows(port)[-len(theirs):]
-    if [c & 0xff for *_, c in ours] != channels:
+    if [c for *_, c in ours] != [c for *_, c in theirs]:
         sys.exit("b43-trace switched to " +
-                 ", ".join(str(c & 0xff) for *_, c in ours))
+                 ", ".join(f"{c:#06x}" for *_, c in ours))
 
     parts = (("phy", "PHY and radio"), ("d11reg", "D11 registers"))
     total = collections.Counter()
@@ -601,7 +640,7 @@ def scan(*, capture, tmp, baseline):
                                  [l for l in ls if block(l) == part])
                      for side, ls in (("cap", lines[a:b]), ("port", port[c:d]))]
             _, equal, wrong, every = score_counts(
-                title=f"switch to channel {channels[n]}, {title}",
+                title=f"switch to channel {names[n]}, {title}",
                 cap=files[0], port=files[1], window=window, led_pins="0",
                 hold=[], show=False)
             total.update({(part, "equal"): equal, (part, "wrong"): wrong,
@@ -609,7 +648,8 @@ def scan(*, capture, tmp, baseline):
             text.append(f"{title} {equal}/{every} = {equal / every:.2%}")
         # From the chip start on both sides: b43 writes much more in a switch
         # than macOS, and must leave that right too.
-        macos, b43 = end_values(lines[begin[0]:b]), end_values(port[:d])
+        macos = end_values(state + lines[theirs[0][0]:b])
+        b43 = end_values(port[:d])
         kinds = collections.Counter()
         for cell, value in macos.items():
             kind = ("only macOS" if cell not in b43 else
@@ -618,7 +658,7 @@ def scan(*, capture, tmp, baseline):
             if kind != "equal":
                 differs[cell] += 1
         total.update({("values", k): v for k, v in kinds.items()})
-        print(f"to channel {channels[n]:2d}, ops {window}: " +
+        print(f"to channel {names[n]}, ops {window}: " +
               ", ".join(text) + f"; {kinds['equal']} equal, "
               f"{kinds['different']} different, "
               f"{kinds['only macOS']} only macOS")

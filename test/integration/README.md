@@ -194,6 +194,9 @@ firmware names (`fw_from_capture --rev 33`). What differs from the CQ57:
   revision and the CRC, come from the board's dump, `B43_SROM=WORD:FILE`
   (its first word at WORD of ChipCommon's SROM window);
 - `B43_SCAN=CH,...`, a station's software scan as mac80211 makes it.
+- `B43_JOIN=CH/BW/CENTER`, the switch to the network's channel after the scan.
+  A line `# switch` in the oracle begins the reads of the next switch of the
+  two.
 
 On 2026-12-15, `--min-block 8 --gap-tol 2`: the attach `raw` 42010/53073 =
 79.16%, PHY+radio+MAC 28827/30546 = 94.37%; the switch PHY+radio+MAC
@@ -316,7 +319,7 @@ under `scan-` keys:
 
 | row | measure |
 |---|---|
-| `scan-phy` | PHY, its tables, radio: `cmp_skip.py --min-block 8 --gap-tol 2`, the operations of the six switches added up |
+| `scan-phy` | PHY, its tables, radio: `cmp_skip.py --min-block 8 --gap-tol 2`, the operations of the switches added up |
 | `scan-d11reg` | the registers of `whole-d11reg`, the same way |
 | `scan-values` | the PHY registers, table cells and radio registers that macOS has written since its chip start: equal or different value at the end of each switch |
 
@@ -325,6 +328,19 @@ channel: b43 runs the full channel setup of the chip start at each switch, and
 macOS runs a part of it. So b43 writes many tables again that macOS leaves
 alone, with the values they have. The third row looks at those cells too. It
 leaves out the TX gain table, of which the capture has a third.
+
+The 5 GHz captures take the same command, with their `vfio-sta` file. macOS
+starts the chip on channel 1 there too, so 5 GHz has no chip start score. The
+last switches before the join are scored:
+
+| capture | switches (channel/MHz) |
+|---|---|
+| `vfio-sta-5g36-40` | 40/20, 1/20, 40/40 |
+| `vfio-sta-5g36-80` | 36/20, 1/20, 36/80 |
+| `vfio-sta-5g149-80` | 149/20, 1/20, 149/80 |
+
+The start of b43 gets the reads of the first chip start in `vfio-boot` of the
+same folder, because `vfio-sta` begins after the driver load.
 
 ### bcma's PMU against the stock attach
 
