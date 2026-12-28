@@ -7111,7 +7111,7 @@ static bool b43_phy_ac_cal_mac_suspend(struct b43_wldev *dev)
 {
 	const struct b43_shm_layout *shm = dev->fw.layout.shm;
 
-	if (shm && !shm->cts_suspended)
+	if (shm && shm->cts_duration && !shm->cts_suspended)
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_CTS_DURATION,
 				shm->cts_duration);
 	if (!dev->mac_suspended && !b43_mac_try_suspend(dev)) {

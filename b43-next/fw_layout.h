@@ -52,7 +52,9 @@ struct b43_shm_layout {
 	u16 mac_cfg_val;	/* and what goes in it */
 	bool mac_cfg_0020;	/* 0x0020 = 0x0800 before the block */
 	bool mac_cfg_16;	/* the seven words from mac_cfg + 0x16 */
-	u16 cts_duration;	/* us, of the CTS-to-self of the RX-cal suspend */
+	u8 mac_cfg_40_zeros;	/* first words from mac_cfg + 0x40 that are 0 */
+	u16 cts_duration;	/* us, of the CTS-to-self of the RX-cal suspend;
+				 * 0 if not armed */
 	bool cts_suspended;	/* armed with the MAC already suspended */
 	u16 txerr;		/* latch of the saved TX fault; 0 if none known */
 };
