@@ -1,6 +1,16 @@
 # Scores of the AC-PHY against the captures, to hold (`make gate-ac-rev1
 # gate-ac-rev18 BASELINE=baseline.tsv`): the raw line of cmp_skip.py, --min-block 8
 # --gap-tol 2. A change that raises a score raises its row in the same commit.
+#
+# The whole-* keys are the whole driver on the BCM43602 (`bcm43602_sta.py
+# --whole`, with B43_FW_DIR), against the first bring-up of vfio-boot, ops
+# 7931:28860, channel 1 at 20 MHz. whole-phy and whole-d11reg are the raw line
+# of cmp_skip.py with the same parameters. whole-d11mem is another measure: the
+# cells of the object and the template memory whose last value is equal, and
+# those whose last value differs, against the capture up to op 355174, the end
+# of its last chip start. The last line of a run with B43_FW_DIR prints the
+# three rows. They are not here yet: no run with the firmware files was made
+# on this state of the driver.
 score_key	score_match_min_count	score_wrong_max_count
 r7000-2g/cold06-ch6-bw20	6860	2804
 r7000-2g/01-up-ch1-bw20	5379	1605
