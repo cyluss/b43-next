@@ -328,5 +328,6 @@ BCM43602 := $(TRACES)/bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
 gate-ac-rev18: $(BIN)
 	../integration/bcm43602_sta.py $(HOLD) $(BCM43602)/vfio-sta-redacted-ops.txt.gz
 	../integration/bcm43602_sta.py $(HOLD) $(BCM43602)/vfio-boot-redacted-ops.txt.gz
+	../integration/bcm43602_sta.py --whole $(HOLD) $(BCM43602)/vfio-boot-redacted-ops.txt.gz
 
 .PHONY: gate-ac-rev1 gate-ac-rev18
