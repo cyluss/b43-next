@@ -140,6 +140,11 @@ struct board_profile {
 	bool sta;
 	/* A SROM on the chip, which bcma reads before b43 probes */
 	bool srom;
+	/*
+	 * The revision of the SROM that the fields above were read from, the
+	 * low byte of its last word; 0 where no code asks for it.
+	 */
+	u8 sromrev;
 };
 
 /*
@@ -824,6 +829,11 @@ static const struct board_profile PROFILE_BCM43602 = {
 	 * and vfio-boot has only words 0-255 as SROM.RD (the rest is CC.RD, see
 	 * above). The board words come from this profile, as in ../unit.
 	 */
+	/*
+	 * Word 511 is 0x7c0c in vfio-boot (CC.RD off=0x0bfe). The AC-PHY rev 18
+	 * refuses to allocate on another revision.
+	 */
+	.sromrev = 12,
 	/* The captures are of macOS joining an AP. */
 	.sta = true,
 };
@@ -871,6 +881,7 @@ static inline void board_profile_to_sprom(const struct board_profile *p,
 	unsigned int c, b, w;
 
 	memset(s, 0, sizeof(*s));
+	s->revision = p->sromrev;
 	/* The 802.11 core's address, which bcma takes from the same NVRAM
 	 * key: b43 registers it as the permanent address. */
 	memcpy(s->il0mac, p->macaddr, sizeof(s->il0mac));
