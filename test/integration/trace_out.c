@@ -79,10 +79,25 @@ struct oracle_key {
 	char cls[32];
 	u16 addr;
 	u32 *vals;
+	unsigned *part;
 	unsigned n, cap, pos;
 	u32 last;
 	int written;
 };
+
+/*
+ * A "# switch" line in the oracle begins a new part, one for each channel
+ * switch of B43_SCAN and B43_JOIN. The reads of a switch are answered from
+ * its part only: the port reads some registers more often than the vendor and
+ * others less, and without the parts a read after a switch would get the
+ * value of another channel. An oracle without such lines is one part.
+ */
+static unsigned vendor_part, port_part;
+
+void b43_trace_oracle_switch(void)
+{
+	port_part++;
+}
 
 /*
  * Registers that read back the last value written: after the driver's first
@@ -164,6 +179,21 @@ static unsigned n_okeys;
 static int oracle_loaded;
 static int oracle_absent_warned;
 
+/*
+ * Back to the first part, for the stop after the switches: it polls the DMA
+ * engines until they are disabled, a state that only the chip start has.
+ */
+void b43_trace_oracle_rewind(void)
+{
+	unsigned i;
+
+	if (!vendor_part)
+		return;
+	port_part = 0;
+	for (i = 0; i < n_okeys; i++)
+		okeys[i].pos = 0;
+}
+
 static struct oracle_key *okey(const char *cls, u16 addr, int create)
 {
 	unsigned i;
@@ -187,7 +217,9 @@ static void oracle_push(const char *cls, u16 addr, u32 val)
 	if (k->n == k->cap) {
 		k->cap = k->cap ? k->cap * 2 : 8;
 		k->vals = realloc(k->vals, k->cap * sizeof(*k->vals));
+		k->part = realloc(k->part, k->cap * sizeof(*k->part));
 	}
+	k->part[k->n] = vendor_part;
 	k->vals[k->n++] = val;
 }
 
@@ -280,6 +312,10 @@ static void oracle_load(void)
 		abort();
 	}
 	while (fgets(line, sizeof(line), f)) {
+		if (!strcmp(line, "# switch\n")) {
+			vendor_part++;
+			continue;
+		}
 		if (sscanf(line, "%*s #%*u cpu%*u %31s addr=0x%x val=0x%x",
 			   cls, &addr, &val) != 3 &&
 		    sscanf(line, "%*s #%*u cpu%*u %31s off=0x%x val=0x%x",
@@ -348,7 +384,16 @@ static u32 oracle_lookup(const char *cls, u16 addr, int width)
 		return 0;
 	if (k->written && oracle_is_latch(cls, addr))
 		return k->last;
-	while (k->pos < k->n) {
+	/* What the port did not read before the switch: the newest one is the
+	 * register's state, unless the port wrote it since. */
+	while (vendor_part && k->pos < k->n && k->part[k->pos] < port_part) {
+		u32 v = k->vals[k->pos++];
+
+		if (!k->written && v != ORACLE_SHADOW)
+			k->last = v;
+	}
+	while (k->pos < k->n &&
+	       (!vendor_part || k->part[k->pos] == port_part)) {
 		u32 v = k->vals[k->pos++];
 
 		if (v == ORACLE_SHADOW)
