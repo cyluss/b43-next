@@ -703,10 +703,15 @@ static const struct board_profile PROFILE_BCM43602 = {
 	.pci_device = 0x43ba, .radio_ver = 0x2069, .radio_rev = 7,
 	.phy_rev = 18, .core_rev = 49,
 	/*
-	 * AC-PHY on a PCIe2 host core. phy_type 0 selects the AC-PHY type and
-	 * host_core 0 selects PCIe2. The boot phase reads core 0x83c from the
-	 * EROM.
+	 * AC-PHY on a PCIe2 host core. host_core 0 selects PCIe2. The boot
+	 * phase reads core 0x83c from the EROM.
+	 *
+	 * phy_type 0 would select the AC-PHY too. It is given because
+	 * ../integration takes the core revision, the PHY version and the
+	 * radio identity from the profile only then. Otherwise its stub
+	 * answers with those of the D6220.
 	 */
+	.phy_type = 0x0b,
 	/* txchain=0x7 and rxchain=0x7 (srom.txt) */
 	.num_cores = 3, .coremask = 0x7, .rxchain = 7,
 	/* ledbh0-3=0xff (srom.txt), so b43 uses its defaults */
@@ -813,7 +818,12 @@ static const struct board_profile PROFILE_BCM43602 = {
 	.rxgains_2g_elnagain = { 3, 3, 3 },
 	.rxgains_2g_triso    = { 7, 7, 7 },
 	.rxgains_2g_trelnabyp = { 1, 1, 1 },
-	.srom = true,
+	/*
+	 * srom stays false, although the card has a SROM: ../integration
+	 * answers the SROM read of bcma from the SROM.RD lines of a capture,
+	 * and vfio-boot has only words 0-255 as SROM.RD (the rest is CC.RD, see
+	 * above). The board words come from this profile, as in ../unit.
+	 */
 	/* The captures are of macOS joining an AP. */
 	.sta = true,
 };
