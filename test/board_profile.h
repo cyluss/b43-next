@@ -814,6 +814,8 @@ static const struct board_profile PROFILE_BCM43602 = {
 	.rxgains_2g_triso    = { 7, 7, 7 },
 	.rxgains_2g_trelnabyp = { 1, 1, 1 },
 	.srom = true,
+	/* The captures are of macOS joining an AP. */
+	.sta = true,
 };
 
 /* One-shot mock storage. Lives for the whole run. */
