@@ -200,15 +200,15 @@ def block(line):
 
 
 def memory_state(lines):
-    """What @lines leave in the object and the template memory.
+    """What the writes in @lines leave in the object and the template memory:
+    {(memory, address): last value written}.
 
-    First {(memory, address): last value written}. A cell is 16 bits at a byte
-    address in shared memory and one word in the other memories; a template
-    cell is the 32-bit word at the pointer of 0x0130. The value is None after
-    a block write, which has no values in the capture.
-    Second {(memory, address): first value read} for the cells read before
-    any write: what the chip or the microcode put there."""
-    cells, reads, pointer = {}, {}, None
+    A cell is 16 bits at a byte address in shared memory and one word in the
+    other memories; a template cell is the 32-bit word at the pointer of
+    0x0130. The value is None after a block write, which has no values in the
+    capture. A read changes nothing here: a cell that a side only reads holds
+    what the microcode put there, for example its counters."""
+    cells, pointer = {}, None
     for line in lines:
         m = OBJ.search(line)
         if m:
@@ -217,8 +217,7 @@ def memory_state(lines):
             if m.group(1) == "WR":
                 cells[memory, addr] = int(m.group(3), 16)
             elif m.group(1) == "RD":
-                if (memory, addr) not in cells:
-                    reads.setdefault((memory, addr), int(m.group(3), 16))
+                continue
             elif memory == "shared":
                 for i in range(int(m.group(4)) * int(m.group(5)) // 16):
                     cells[memory, addr + 2 * i] = None
@@ -232,7 +231,7 @@ def memory_state(lines):
         elif m and pointer is not None:
             cells["template", pointer] = int(m.group(2), 16)
             pointer += 4
-    return cells, reads
+    return cells
 
 
 def memory_cells(cap, port):
@@ -240,31 +239,29 @@ def memory_cells(cap, port):
     "equal", "different", "only macOS", "only b43-next", "not comparable"},
     [(memory, address, macOS value, b43 value) of the different cells]).
 
-    A cell that macOS only reads counts with the value it read. Not
+    A cell that macOS only reads is one that only b43-next writes. Not
     comparable: the capture has no value (a block write), or it has a 0 where
     the capture sets values to 0, in the match table, the template memory
     and the key table. A 0 elsewhere counts as a 0, though the capture also
     sets to 0 any value that holds a part of a MAC address."""
-    (written, read), (ours, _) = cap, port
     count = collections.defaultdict(collections.Counter)
     different = []
-    for key in sorted(set(written) | set(ours)):
+    for key in sorted(set(cap) | set(port)):
         memory, addr = key
-        known = key in written or key in read
-        ref = written[key] if key in written else read.get(key)
-        if key not in ours:
+        ref, ours = cap.get(key), port.get(key)
+        if key not in port:
             kind = "only macOS"
-        elif not known:
+        elif key not in cap:
             kind = "only b43-next"
-        elif ref is None or ours[key] is None or (ref == 0 and (
+        elif ref is None or ours is None or (ref == 0 and (
                 memory in ("match table", "template") or
                 (memory == "shared" and addr in KEY_TABLE))):
             kind = "not comparable"
-        elif ref == ours[key]:
+        elif ref == ours:
             kind = "equal"
         else:
             kind = "different"
-            different.append((memory, addr, ref, ours[key]))
+            different.append((memory, addr, ref, ours))
         count[memory][kind] += 1
     return count, different
 
@@ -324,7 +321,7 @@ def chain_fault(*, cap, port, who):
 
     written = {int(m.group(2), 16) for m in map(CHAIN_WRITE.search, port) if m}
     missing = [f"{a:#06x}" for a in CHAIN_CELLS if a not in written]
-    right = with_value(lambda addr: cap[0].get(("shared", addr)) or 0)
+    right = with_value(lambda addr: cap.get(("shared", addr)) or 0)
     fault = with_value(lambda addr: CHAIN_FAULT)
     n = len(CHAIN_CELLS)
     ok = (not missing and fault["equal"] == right["equal"] - n and

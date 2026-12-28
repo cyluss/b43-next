@@ -274,7 +274,8 @@ so the writes do not align. The row replays the writes of each side and
 compares what they leave: cells with an equal last value, with a different
 one, written by one side only, and not comparable (the capture has a block
 write, or a 0 where it sets values to 0: the key table, the match table, the
-template memory). A cell that macOS only reads counts with the value read.
+template memory). A cell that macOS only reads counts as written by b43 only:
+it holds what the microcode put there, for example its counters.
 The row does not see the order of the writes, nor a wrong value that a later
 write corrects. `baseline.tsv` holds the equal cells as the least and the
 different cells as the most.
