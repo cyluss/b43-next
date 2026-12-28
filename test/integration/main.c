@@ -340,42 +340,88 @@ static void test_cac_end(void)
 	test_start_ap();
 }
 
+static struct ieee80211_channel *test_channel(int ch)
+{
+	int band, i;
+
+	for (band = 0; band < NUM_NL80211_BANDS; band++) {
+		struct ieee80211_supported_band *sb =
+			b43_test_hw->wiphy->bands[band];
+
+		for (i = 0; sb && i < sb->n_channels; i++)
+			if (sb->channels[i].hw_value == ch)
+				return &sb->channels[i];
+	}
+	return NULL;
+}
+
 /*
  * B43_SCAN=CH,CH,...: a station's software scan as mac80211 makes it, a
  * switch to each channel in turn, on 20 MHz without HT, then back to the
- * channel it started on
+ * channel it started on. The channels may be on both bands.
  */
 static void test_scan(void)
 {
 	const char *list = b43_test_env("B43_SCAN");
 	struct cfg80211_chan_def def = b43_test_hw->conf.chandef;
-	struct ieee80211_supported_band *sb;
-	int ch, i;
+	struct ieee80211_channel *chan;
+	int ch;
 
 	if (!list || !*list)
 		return;
-	sb = b43_test_hw->wiphy->bands[def.chan->band];
 	b43_test_hw_ops->sw_scan_start(b43_test_hw, test_vif, test_vif->addr);
 	while (*list) {
 		for (ch = 0; *list >= '0' && *list <= '9'; list++)
 			ch = ch * 10 + *list - '0';
 		if (*list)
 			list++;
-		for (i = 0; i < sb->n_channels; i++)
-			if (sb->channels[i].hw_value == ch)
-				break;
-		if (i == sb->n_channels) {
+		chan = test_channel(ch);
+		if (!chan) {
 			b43_trace_note("B43_SCAN: no channel %d\n", ch);
 			continue;
 		}
-		b43_test_hw->conf.chandef.chan = &sb->channels[i];
+		b43_test_hw->conf.chandef.chan = chan;
 		b43_test_hw->conf.chandef.width = NL80211_CHAN_WIDTH_20_NOHT;
-		b43_test_hw->conf.chandef.center_freq1 = sb->channels[i].center_freq;
+		b43_test_hw->conf.chandef.center_freq1 = chan->center_freq;
+		b43_trace_oracle_switch();
 		test_config(IEEE80211_CONF_CHANGE_CHANNEL);
 	}
 	b43_test_hw->conf.chandef = def;
+	b43_trace_oracle_switch();
 	test_config(IEEE80211_CONF_CHANGE_CHANNEL);
 	b43_test_hw_ops->sw_scan_complete(b43_test_hw, test_vif);
+}
+
+/*
+ * B43_JOIN=CH/BW/CENTER: the switch to the network's channel after the scan.
+ * CENTER is the channel number of the block's centre.
+ */
+static void test_join(void)
+{
+	const char *spec = b43_test_env("B43_JOIN");
+	struct cfg80211_chan_def *def = &b43_test_hw->conf.chandef;
+	struct ieee80211_channel *chan;
+	int v[3] = { 0 }, i;
+
+	if (!spec || !*spec)
+		return;
+	for (i = 0; i < 3; i++) {
+		for (; *spec >= '0' && *spec <= '9'; spec++)
+			v[i] = v[i] * 10 + *spec - '0';
+		if (*spec == '/')
+			spec++;
+	}
+	chan = test_channel(v[0]);
+	if (!chan || (v[1] != 20 && v[1] != 40 && v[1] != 80)) {
+		b43_trace_note("B43_JOIN: no channel %d\n", v[0]);
+		return;
+	}
+	def->chan = chan;
+	def->width = v[1] == 80 ? NL80211_CHAN_WIDTH_80 :
+		     v[1] == 40 ? NL80211_CHAN_WIDTH_40 : NL80211_CHAN_WIDTH_20;
+	def->center_freq1 = chan->center_freq + 5 * (v[2] - v[0]);
+	b43_trace_oracle_switch();
+	test_config(IEEE80211_CONF_CHANGE_CHANNEL);
 }
 
 /*
@@ -525,9 +571,12 @@ int main(void)
 				test_cac_start();
 			else if (test_vif->type == NL80211_IFTYPE_AP)
 				test_start_ap();
-			else
+			else {
 				test_scan();
+				test_join();
+			}
 			test_environment(cac);
+			b43_trace_oracle_rewind();
 			b43_test_hw_ops->remove_interface(b43_test_hw, test_vif);
 			if (b43_test_hw_ops->stop)
 				b43_test_hw_ops->stop(b43_test_hw, false);
