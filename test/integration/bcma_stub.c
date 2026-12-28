@@ -112,6 +112,12 @@ static u32 rx_ringlo;
  * XMTFIFODEF1 read back the selected one's. The commit bit 15 does not read
  * back: b43_txfifo_init_ht() refuses a selector with it, and succeeds on
  * the R6400 v2 after the core's own FIFO writes.
+ *
+ * Bit 0 does not read back either. It is the busy bit of the flush that the
+ * AC cores start with the write of 0x0005, and b43 waits for it to clear. The
+ * BCM43602 capture reads 0x0005 at most once after that write and 0x0004 from
+ * then on (vfio-boot of vfio-sta-2g6-20, #12263 to #12266). The stub has no
+ * flush to wait for, so the first read is already clear.
  */
 static u16 txfifo_cmd, txfifo_def[8][2];
 
@@ -703,7 +709,7 @@ static u32 note_read(struct bcmn_device *core, u16 off, int width)
 		v = dma0_pending;
 		break;
 	case B43_MMIO_XMTFIFOCMD:
-		v = txfifo_cmd & ~0x8000;
+		v = txfifo_cmd & ~0x8001;
 		break;
 	case B43_MMIO_XMTFIFODEF:
 	case B43_MMIO_XMTFIFODEF1:
