@@ -303,6 +303,29 @@ writes. Without `B43_FW_DIR` only the fault check on the capture runs, and the
 script prints `SKIP whole driver` and exits 0. `make -C ../unit gate-ac-rev18`
 runs it after the two PHY scores.
 
+```sh
+B43_FW_DIR=DIR ./bcm43602_sta.py --scan [vfio-boot-redacted-ops.txt.gz]
+```
+
+scores the channel switches of the whole driver. macOS starts the chip on
+channel 1 in the capture, then it goes to channels 2, 3, 4, 5, 6 and back to
+1. b43 makes the same switches after its own start (`B43_SCAN`). A switch goes
+from the MAC suspend before the write of the channel, shared memory 0x00a0, to
+the next MAC enable. `baseline.tsv` holds three rows over the six switches
+under `scan-` keys:
+
+| row | measure |
+|---|---|
+| `scan-phy` | PHY, its tables, radio: `cmp_skip.py --min-block 8 --gap-tol 2`, the operations of the six switches added up |
+| `scan-d11reg` | the registers of `whole-d11reg`, the same way |
+| `scan-values` | the PHY registers, table cells and radio registers that macOS has written since its chip start: equal or different value at the end of each switch |
+
+The first two rows are low, and the third says why that is not a wrong
+channel: b43 runs the full channel setup of the chip start at each switch, and
+macOS runs a part of it. So b43 writes many tables again that macOS leaves
+alone, with the values they have. The third row looks at those cells too. It
+leaves out the TX gain table, of which the capture has a third.
+
 ### bcma's PMU against the stock attach
 
 ```sh
