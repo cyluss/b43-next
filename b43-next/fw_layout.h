@@ -109,6 +109,7 @@ struct b43_fw_layout {
 	const struct b43_tpl_layout *tpl;	/* NULL if not known */
 	const struct b43_shm_layout *shm;	/* NULL if none or not known */
 	u16 keyidxblock;	/* key index/algorithm block */
+	u16 bsinit_cells;	/* two cells of b43_bsinit_ac(), 0 for 0x17d2 */
 	bool new_kidx_api;	/* key indexes not shifted past the TX keys */
 	bool machw_bit31;	/* MAC_HW_CAP bit 31 passed to the microcode */
 	bool edcrs;		/* energy-detect carrier sense in IFSCTL1 */
