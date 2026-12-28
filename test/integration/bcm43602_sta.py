@@ -44,6 +44,11 @@ does not hold them: its block writes have no values. B43_FW_DIR names the
 directory that holds b43/ucode49.fw, b43/ac9initvals49.fw and
 b43/ac9bsinitvals49.fw of the card's driver. Without it --whole prints SKIP
 and exits 0.
+
+--whole also checks that the memory row sees a fault the driver once had,
+three TX chains where macOS writes one or two (chain_fault()): on the
+capture alone, before the SKIP, and on the trace of b43. It exits 1 if the
+row does not fall.
 """
 import argparse
 import collections
@@ -98,6 +103,14 @@ MEMORIES = {0x10000: "shared", 0x20000: "scratch", 0x40000: "match table",
 # The key table, which the capture has as zeros (the capture's README,
 # "Redaction").
 KEY_TABLE = range(0x110c, 0x141c)
+# B43_SHM_SH_TXCORE_AC + 2 and + 4: the TX core masks of the OFDM rates and of
+# one space-time stream. With its TX power limits in force the capture has one
+# chain there on channel 1 (0x1) and two on channels 2 to 11 (0x5). The fault
+# writes all three (0x7).
+CHAIN_CELLS = (0x05d6, 0x05d8)
+CHAIN_FAULT = 0x7
+CHAIN_WRITE = re.compile(r"(OBJ\.WR\s+addr=0x(05d[68]) val=0x)[0-9a-f]+"
+                         r"( sel=0x10000)")
 # The different cells that the memory row lists.
 DIFFERENT_SHOWN = 80
 
@@ -291,6 +304,41 @@ def hold_cells(*, baseline, key, equal, different):
         wrong=different)
 
 
+def chain_fault(*, cap, port, who):
+    """Whether the memory row falls with the 3-chain fault in @port.
+
+    The driver once wrote all three TX chains to shared memory where macOS
+    writes one or two. The fault goes into the trace here, not into the
+    driver: every write to CHAIN_CELLS in @port gets the value of the fault,
+    and for the comparison the last value of the capture. The row covers
+    these cells only if the fault costs it one equal cell and adds one
+    different cell for each of them. It does not if @port never writes them,
+    if the capture has no value for them, or if the capture is taken where it
+    holds all three chains itself."""
+    def with_value(value):
+        lines = [CHAIN_WRITE.sub(
+            lambda m: f"{m.group(1)}{value(int(m.group(2), 16)):04x}"
+                      f"{m.group(3)}", line) for line in port]
+        count, _ = memory_cells(cap, memory_state(lines))
+        return sum(count.values(), collections.Counter())
+
+    written = {int(m.group(2), 16) for m in map(CHAIN_WRITE.search, port) if m}
+    missing = [f"{a:#06x}" for a in CHAIN_CELLS if a not in written]
+    right = with_value(lambda addr: cap[0].get(("shared", addr)) or 0)
+    fault = with_value(lambda addr: CHAIN_FAULT)
+    n = len(CHAIN_CELLS)
+    ok = (not missing and fault["equal"] == right["equal"] - n and
+          fault["different"] == right["different"] + n)
+    print(f"3-chain fault   : {'ok' if ok else 'FAILED'}, {who}: "
+          f"{right['equal']} equal and {right['different']} different with "
+          f"the capture's values in " +
+          " and ".join(f"{a:#06x}" for a in CHAIN_CELLS) +
+          f", {fault['equal']} and {fault['different']} with "
+          f"{CHAIN_FAULT:#x}" +
+          (f"; no write to {', '.join(missing)}" if missing else ""))
+    return ok
+
+
 def run(*, capture, tmp, baseline, first_start):
     with gzip.open(capture, "rt") as f:
         lines = f.readlines()
@@ -400,6 +448,13 @@ def whole(*, capture, tmp, baseline, binary):
         return memory_state(l for l, k, n in zip(lines, kinds, ops)
                             if k == "d11mem" and n is not None and n <= upto)
 
+    state = memory(settled)
+    # Needs no driver: the capture's own writes stand in for the port's.
+    fault = chain_fault(
+        cap=state, who="the capture against itself",
+        port=[l for l, k, n in zip(lines, kinds, ops)
+              if k == "d11mem" and n is not None and n <= settled])
+
     fw = os.environ.get("B43_FW_DIR")
     missing = [f for f in FW_FILES
                if not fw or not os.path.exists(os.path.join(fw, f))]
@@ -409,7 +464,7 @@ def whole(*, capture, tmp, baseline, binary):
                "B43_FW_DIR is not set") +
               ". The rows need the firmware files of the card's driver, "
               "which the capture does not hold.")
-        return True
+        return fault
 
     def path(name):
         return os.path.join(tmp, name)
@@ -452,11 +507,12 @@ def whole(*, capture, tmp, baseline, binary):
     print("== whole driver, D11 memory. NOT the score of the rows above: the "
           "last value of\n   each cell at the first MAC enable of b43, "
           f"against the capture at op {settled}")
-    equal, different = memory_row(cap=memory(settled),
-                                  port=memory_state(port_memory))
+    equal, different = memory_row(cap=state, port=memory_state(port_memory))
     rows.append((key("d11mem"), equal, different))
     holds = hold_cells(baseline=baseline, key=key("d11mem"), equal=equal,
                        different=different) and holds
+    fault = chain_fault(cap=state, port=port_memory,
+                        who="the trace of b43") and fault
     count, _ = memory_cells(memory(end), memory_state(port_memory))
     total = sum(count.values(), collections.Counter())
     print(f"                  against the capture at op {end}, its first MAC "
@@ -465,7 +521,7 @@ def whole(*, capture, tmp, baseline, binary):
     print("rows of ../unit/baseline.tsv for this run:")
     for row in rows:
         print("\t".join(str(v) for v in row))
-    return holds
+    return holds and fault
 
 
 def main():
