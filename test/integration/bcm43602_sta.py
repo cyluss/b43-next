@@ -23,8 +23,30 @@ Usage: bcm43602_sta.py [--first] [--baseline FILE] [CAPTURE-ops.txt.gz]
 bcm43602/FOLDER/CAPTURE/phy of FILE (../unit/baseline.tsv) and exits 1 on a
 drop. FOLDER is the capture's directory. With --first, CAPTURE ends in -first.
 GATE_TMP keeps the working files.
+
+--whole scores the whole driver instead, this directory's `b43-trace` (built
+here with BCM63XX=0, the kernel tree in K and KG as for `make b43-trace`), on
+the first bring-up of a capture that holds the driver load (vfio-boot). The
+trace of b43 is cut at its first MAC enable after a PHY table select. Three
+rows, each with its own row of --baseline:
+
+  CAPTURE/whole-phy     the PHY, its tables and the radio: cmp_skip.py
+  CAPTURE/whole-d11reg  MAC control, the 802.11 core's registers and its
+                        wrapper's 0x0408, without the object memory (0x0160
+                        to 0x0167) and the template memory (0x0130, 0x0134):
+                        cmp_skip.py
+  CAPTURE/whole-d11mem  the object and the template memory. NOT the score of
+                        the two rows above: the last value of each cell when
+                        the MAC is first enabled, see memory_row()
+
+The init values of b43 come from the firmware files, and the public capture
+does not hold them: its block writes have no values. B43_FW_DIR names the
+directory that holds b43/ucode49.fw, b43/ac9initvals49.fw and
+b43/ac9bsinitvals49.fw of the card's driver. Without it --whole prints SKIP
+and exits 0.
 """
 import argparse
+import collections
 import gzip
 import os
 import re
@@ -59,6 +81,25 @@ ENABLE = re.compile(r" MAC\.MCTRL +val=0x[0-9a-f]*[13579bdf](\s|$)")
 CHANSPEC = re.compile(r" OBJ\.WR +addr=0x00a0 val=0x([0-9a-f]+) sel=0x10000")
 TABLE = re.compile(r" PHY\.WR +addr=0x000d val=0x([0-9a-f]+)")
 PHYSEL = re.compile(r" (PHY|RAD)\.| MAC\.MCTRL | WRAP\.(RD|WR) +off=0x0408 ")
+RAW = re.compile(r"raw\s+: (\d+)/\d+ = .*\n\s+(\d+) with the wrong value")
+
+# --whole. The files that fw.c asks for on core rev 49 with the AC-PHY.
+FW_FILES = ("b43/ucode49.fw", "b43/ac9initvals49.fw", "b43/ac9bsinitvals49.fw")
+CLASS = re.compile(r"cpu\d+\s+(\S+)")
+OBJ_ACCESS = re.compile(r" (?:OBJ\.\S+ |REG\.(?:RD|WR) +off=0x016[0-7] )")
+TPL_ACCESS = re.compile(r" REG\.(?:RD|WR) +off=0x013[04] ")
+OBJ = re.compile(r"OBJ\.(RD|WR|BULKW)\s+addr=0x([0-9a-f]+) "
+                 r"(?:val=0x([0-9a-f]+)|len=(\d+) width=(\d+)) "
+                 r"sel=0x([0-9a-f]+)")
+TPL = re.compile(r"REG\.WR\s+off=0x(0130|0134) val=0x([0-9a-f]+)")
+# The object memories by the routing in `sel` (B43_SHM_* << 16).
+MEMORIES = {0x10000: "shared", 0x20000: "scratch", 0x40000: "match table",
+            0: "microcode"}
+# The key table, which the capture has as zeros (the capture's README,
+# "Redaction").
+KEY_TABLE = range(0x110c, 0x141c)
+# The different cells that the memory row lists.
+DIFFERENT_SHOWN = 80
 
 
 def find_window(lines, *, first):
@@ -103,7 +144,14 @@ def find_window(lines, *, first):
     return start, end, tables, chanspec
 
 
-def score(*, title, cap, port, window, led_pins, hold):
+def score(**row):
+    """Print the raw score and its parts; whether it holds its baseline."""
+    return score_counts(**row)[0]
+
+
+def score_counts(*, title, cap, port, window, led_pins, hold):
+    """score(), with the two numbers a baseline row holds: (holds, equal
+    pairs, wrong values)."""
     res = subprocess.run(
         [sys.executable, os.path.join(UNIT, "cmp_skip.py"), cap, port, window,
          "--board", BOARD, "--bus", "--anchor-values",
@@ -117,7 +165,130 @@ def score(*, title, cap, port, window, led_pins, hold):
     print(f"== {title}")
     end = next(i for i, l in enumerate(out) if l == "  end of by kind")
     print("\n".join(out[at:end]))
-    return res.returncode == 0
+    raw = RAW.match("\n".join(out[at:at + 2]))
+    return res.returncode == 0, int(raw.group(1)), int(raw.group(2))
+
+
+def block(line):
+    """The row of --whole that a line belongs to: "phy", "d11reg", "d11mem",
+    or None for the rest of the chip."""
+    m = CLASS.search(line)
+    if not m:
+        return None
+    cls = m.group(1)
+    if cls.startswith(("PHY.", "RAD.", "TBL.")):
+        return "phy"
+    if OBJ_ACCESS.search(line) or TPL_ACCESS.search(line):
+        return "d11mem"
+    if cls.startswith(("MAC.", "REG.")) or (
+            cls.startswith("WRAP.") and "off=0x0408 " in line):
+        return "d11reg"
+    return None
+
+
+def memory_state(lines):
+    """What @lines leave in the object and the template memory.
+
+    First {(memory, address): last value written}. A cell is 16 bits at a byte
+    address in shared memory and one word in the other memories; a template
+    cell is the 32-bit word at the pointer of 0x0130. The value is None after
+    a block write, which has no values in the capture.
+    Second {(memory, address): first value read} for the cells read before
+    any write: what the chip or the microcode put there."""
+    cells, reads, pointer = {}, {}, None
+    for line in lines:
+        m = OBJ.search(line)
+        if m:
+            memory = MEMORIES.get(int(m.group(6), 16), m.group(6))
+            addr = int(m.group(2), 16)
+            if m.group(1) == "WR":
+                cells[memory, addr] = int(m.group(3), 16)
+            elif m.group(1) == "RD":
+                if (memory, addr) not in cells:
+                    reads.setdefault((memory, addr), int(m.group(3), 16))
+            elif memory == "shared":
+                for i in range(int(m.group(4)) * int(m.group(5)) // 16):
+                    cells[memory, addr + 2 * i] = None
+            else:
+                for i in range(int(m.group(4))):
+                    cells[memory, addr + i] = None
+            continue
+        m = TPL.search(line)
+        if m and m.group(1) == "0130":
+            pointer = int(m.group(2), 16)
+        elif m and pointer is not None:
+            cells["template", pointer] = int(m.group(2), 16)
+            pointer += 4
+    return cells, reads
+
+
+def memory_cells(cap, port):
+    """Sort the cells of two memory_state() results: ({memory: Counter of
+    "equal", "different", "only macOS", "only b43-next", "not comparable"},
+    [(memory, address, macOS value, b43 value) of the different cells]).
+
+    A cell that macOS only reads counts with the value it read. Not
+    comparable: the capture has no value (a block write), or it has a 0 where
+    the capture sets values to 0, in the match table, the template memory
+    and the key table. A 0 elsewhere counts as a 0, though the capture also
+    sets to 0 any value that holds a part of a MAC address."""
+    (written, read), (ours, _) = cap, port
+    count = collections.defaultdict(collections.Counter)
+    different = []
+    for key in sorted(set(written) | set(ours)):
+        memory, addr = key
+        known = key in written or key in read
+        ref = written[key] if key in written else read.get(key)
+        if key not in ours:
+            kind = "only macOS"
+        elif not known:
+            kind = "only b43-next"
+        elif ref is None or ours[key] is None or (ref == 0 and (
+                memory in ("match table", "template") or
+                (memory == "shared" and addr in KEY_TABLE))):
+            kind = "not comparable"
+        elif ref == ours[key]:
+            kind = "equal"
+        else:
+            kind = "different"
+            different.append((memory, addr, ref, ours[key]))
+        count[memory][kind] += 1
+    return count, different
+
+
+def memory_row(*, cap, port):
+    """Print the D11 memory row; (equal cells, different cells).
+
+    This is not the score of cmp_skip.py. The capture writes most of this
+    memory in blocks without values, and b43 writes it cell by cell, so the
+    two streams of writes do not align. The row compares what the writes
+    leave instead: the last value of each cell. It does not see the order of
+    the writes, nor a wrong value that a later write corrects."""
+    count, different = memory_cells(cap, port)
+    total = sum(count.values(), collections.Counter())
+    kinds = ("equal", "different", "only macOS", "only b43-next",
+             "not comparable")
+    print("cells           : " + ", ".join(f"{total[k]} {k}" for k in kinds))
+    for memory, c in count.items():
+        print(f"  {memory:14s}: " + ", ".join(f"{c[k]} {k}" for k in kinds))
+    print("different       : memory address, macOS value, b43-next value" +
+          (f"; the first {DIFFERENT_SHOWN}" * (len(different) > DIFFERENT_SHOWN)))
+    for i in range(0, min(len(different), DIFFERENT_SHOWN), 3):
+        print("                  " + "   ".join(
+            f"{m} {a:#06x} {r:#x} {o:#x}" for m, a, r, o in different[i:i + 3]))
+    return total["equal"], total["different"]
+
+
+def hold_cells(*, baseline, key, equal, different):
+    """Hold the memory row to its row of @baseline, as cmp_skip.py holds a
+    score: at least as many equal cells, at most as many different ones."""
+    if not baseline:
+        return True
+    sys.path.insert(0, UNIT)
+    import cmp_skip
+    return cmp_skip.check_baseline(
+        key=key, limits=cmp_skip.load_baseline(baseline, key), eq=equal,
+        wrong=different)
 
 
 def run(*, capture, tmp, baseline, first_start):
@@ -182,24 +353,152 @@ def run(*, capture, tmp, baseline, first_start):
     return every and phy
 
 
+def b43_trace(*, binary, oracle, channel, out):
+    """The trace of the whole driver, cut at its first MAC enable after a
+    PHY table select: the MAC enables before it are the microcode start's."""
+    if os.path.exists(out):
+        os.remove(out)
+    env = dict(os.environ, B43_BOARD=BOARD, B43_READ_ORACLE=oracle,
+               B43_CHANNEL=str(channel), B43_BW="20", B43_TRACE_OUT=out)
+    res = subprocess.run([binary], env=env, capture_output=True, text=True)
+    log = res.stderr.splitlines()
+    for step in ("probe", "start"):
+        if f"b43-integration: {step}: 0" not in log:
+            sys.exit(f"b43-trace exit {res.returncode}, no '{step}: 0':\n" +
+                     "\n".join(log[-20:]))
+    port, tables = [], False
+    with open(out) as f:
+        for line in f:
+            tables = tables or bool(TABLE.search(line))
+            if tables and ENABLE.search(line):
+                return port
+            port.append(line)
+    sys.exit("b43-trace: no MAC enable after a PHY table select")
+
+
+def whole(*, capture, tmp, baseline, binary):
+    with gzip.open(capture, "rt") as f:
+        lines = f.readlines()
+    start, end, _, chanspec = find_window(lines, first=True)
+    if chanspec is None or chanspec & 0xff00 != 0x1000:
+        sys.exit(f"chanspec {chanspec}: the port has 2.4 GHz at 20 MHz only")
+    # The memory row takes the capture at its last start. At the first
+    # bring-up macOS has not yet put the TX power limits in force, and its TX
+    # core masks hold all three chains on every channel.
+    _, settled, _, last = find_window(lines, first=False)
+    if last != chanspec:
+        sys.exit(f"the last start has chanspec {last}, the first bring-up "
+                 f"{chanspec}: the memory row needs the same channel")
+    window = f"{start}:{end}"
+    channel = chanspec & 0xff
+    print(f"first bring-up ops {window}, channel {channel}; the memory row "
+          f"against ops 1:{settled}, the capture's last start")
+    kinds = [block(l) for l in lines]
+    ops = [int(m.group(1)) if (m := OP.match(l)) else None for l in lines]
+
+    def memory(upto):
+        return memory_state(l for l, k, n in zip(lines, kinds, ops)
+                            if k == "d11mem" and n is not None and n <= upto)
+
+    fw = os.environ.get("B43_FW_DIR")
+    missing = [f for f in FW_FILES
+               if not fw or not os.path.exists(os.path.join(fw, f))]
+    if missing:
+        print("SKIP whole driver: " +
+              (f"{', '.join(missing)} not in B43_FW_DIR={fw}" if fw else
+               "B43_FW_DIR is not set") +
+              ". The rows need the firmware files of the card's driver, "
+              "which the capture does not hold.")
+        return True
+
+    def path(name):
+        return os.path.join(tmp, name)
+
+    def write(name, text):
+        with open(path(name), "w") as f:
+            f.writelines(text)
+        return path(name)
+
+    if binary is None:
+        binary = os.path.join(HERE, "b43-trace")
+        subprocess.run(["make", "-s", f"-j{os.cpu_count() or 1}", "-C", HERE,
+                        "BCM63XX=0", "b43-trace"], check=True,
+                       stdout=subprocess.DEVNULL)
+    port = b43_trace(binary=binary, oracle=write("cap.m2o", lines),
+                     channel=channel, out=path("b43.trace"))
+    name = os.path.basename(capture).removesuffix("-redacted-ops.txt.gz")
+    folder = os.path.basename(os.path.dirname(os.path.abspath(capture)))
+    rows, holds = [], True
+
+    def key(part):
+        return f"{BOARD}/{folder}/{name}/whole-{part}"
+
+    # The LED pins only move cmp_skip.py's perimeter line, which score()
+    # does not print.
+    for part, title in (("phy", "PHY and radio"),
+                        ("d11reg", "D11 registers")):
+        ok, equal, wrong = score_counts(
+            title=f"whole driver, {title}",
+            cap=write(f"cap.{part}",
+                      [l for l, k in zip(lines, kinds) if k == part]),
+            port=write(f"port.{part}", [l for l in port if block(l) == part]),
+            window=window, led_pins="0",
+            hold=["--baseline", baseline, "--baseline-key", key(part)]
+            if baseline else [])
+        rows.append((key(part), equal, wrong))
+        holds = holds and ok
+
+    port_memory = [l for l in port if block(l) == "d11mem"]
+    print("== whole driver, D11 memory. NOT the score of the rows above: the "
+          "last value of\n   each cell at the first MAC enable of b43, "
+          f"against the capture at op {settled}")
+    equal, different = memory_row(cap=memory(settled),
+                                  port=memory_state(port_memory))
+    rows.append((key("d11mem"), equal, different))
+    holds = hold_cells(baseline=baseline, key=key("d11mem"), equal=equal,
+                       different=different) and holds
+    count, _ = memory_cells(memory(end), memory_state(port_memory))
+    total = sum(count.values(), collections.Counter())
+    print(f"                  against the capture at op {end}, its first MAC "
+          f"enable, not held: {total['equal']} equal, "
+          f"{total['different']} different")
+    print("rows of ../unit/baseline.tsv for this run:")
+    for row in rows:
+        print("\t".join(str(v) for v in row))
+    return holds
+
+
 def main():
     ap = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("capture", nargs="?",
-                    default=os.path.join(paths.TRACES, DEFAULT))
+    ap.add_argument("capture", nargs="?")
     ap.add_argument("--baseline", help="TSV of the scores to hold")
     ap.add_argument("--first", action="store_true",
                     help="score the first bring-up, not the last start")
+    ap.add_argument("--whole", action="store_true",
+                    help="score the whole driver, in three rows (default "
+                         "capture: vfio-boot of vfio-sta-2g6-20)")
     args = ap.parse_args()
+    if args.whole and args.first:
+        ap.error("--whole always scores the first bring-up")
+    capture = args.capture or os.path.join(
+        paths.TRACES, DEFAULT.replace("vfio-sta-r", "vfio-boot-r")
+        if args.whole else DEFAULT)
+
+    def scores(tmp):
+        if args.whole:
+            return whole(capture=capture, tmp=tmp, baseline=args.baseline,
+                         binary=None)
+        return run(capture=capture, tmp=tmp, baseline=args.baseline,
+                   first_start=args.first)
+
     keep = os.environ.get("GATE_TMP")
     if keep:
         os.makedirs(keep, exist_ok=True)
-        return run(capture=args.capture, tmp=keep, baseline=args.baseline,
-                   first_start=args.first)
+        return scores(keep)
     with tempfile.TemporaryDirectory() as tmp:
-        return run(capture=args.capture, tmp=tmp, baseline=args.baseline,
-                   first_start=args.first)
+        return scores(tmp)
 
 
 if __name__ == "__main__":
