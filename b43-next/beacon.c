@@ -178,6 +178,35 @@ static void b43_write_template_common(struct b43_wldev *dev,
 	b43_shm_write16(dev, B43_SHM_SHARED, shm_size_offset, total);
 }
 
+/*
+ * The template RAM of microcode 937 starts at tpl->ram_base, which does not fit
+ * the 16 bit offsets of b43_tpl_write().
+ */
+static void b43_write_template_937(struct b43_wldev *dev,
+				   const u8 *data, u16 size,
+				   u16 ram_offset,
+				   u16 shm_size_offset, u8 rate)
+{
+	const struct b43_tpl_layout *tpl = dev->fw.layout.tpl;
+	u8 plcp_off = b43_is_cck_rate(rate) ? tpl->plcp_off_cck : tpl->plcp_off;
+	bool swap = b43_read32(dev, B43_MMIO_MACCTL) & B43_MACCTL_BE;
+	unsigned int i, b, total = tpl->hdr_len + size;
+	struct b43_plcp_hdr4 plcp = {};
+	u32 val;
+
+	b43_generate_plcp_hdr(&plcp, size + FCS_LEN, rate);
+
+	b43_write32(dev, B43_MMIO_RAM_CONTROL, tpl->ram_base + ram_offset);
+	for (i = 0; i < total; i += sizeof(u32)) {
+		val = 0;
+		for (b = 0; b < sizeof(u32); b++)
+			val |= (u32)b43_tpl_byte(tpl->hdr_len, plcp_off, &plcp,
+						 data, size, i + b) << (8 * b);
+		b43_write32(dev, B43_MMIO_RAM_DATA, swap ? swab32(val) : val);
+	}
+	b43_shm_write16(dev, B43_SHM_SHARED, shm_size_offset, total);
+}
+
 static void b43_write_beacon_phytxctl(struct b43_wldev *dev, u16 rate)
 {
 	u16 ctl;
@@ -285,8 +314,12 @@ static void b43_write_beacon_template(struct b43_wldev *dev,
 	len = min_t(size_t, beacon_skb->len,
 		    tpl->bcn_size - tpl->hdr_len);
 
-	b43_write_template_common(dev, (const u8 *)bcn,
-				  len, ram_offset, shm_size_offset, rate);
+	if (tpl->ram_base)
+		b43_write_template_937(dev, (const u8 *)bcn, len, ram_offset,
+				       shm_size_offset, rate);
+	else
+		b43_write_template_common(dev, (const u8 *)bcn, len, ram_offset,
+					  shm_size_offset, rate);
 
 	if (dev->fw.layout.phytxctl_shm)
 		b43_write_beacon_phytxctl(dev, rate);
