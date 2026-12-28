@@ -4044,7 +4044,8 @@ static void b43_aqm_init_rev42(struct b43_wldev *dev)
  * on every band init:
  *
  *  - four cells whose meaning is not known: 0x000c = 0x00c0,
- *    0x000e = 0x000a, 0x17d2 = 0x042b, 0x17d4 = 0x0100;
+ *    0x000e = 0x000a, 0x17d2 = 0x042b, 0x17d4 = 0x0100, the last two at
+ *    the layout's bsinit_cells where a microcode has them elsewhere;
  *  - for each OFDM rate, in the block the direct map points to, SIFS plus
  *    the airtime of a 14-, 32- and 20-byte frame (ACK, BlockAck, RTS) at
  *    +6, +16 and +18;
@@ -4063,12 +4064,13 @@ static void b43_bsinit_ac(struct b43_wldev *dev)
 		B43_OFDM_RATE_18MB, B43_OFDM_RATE_24MB, B43_OFDM_RATE_36MB,
 		B43_OFDM_RATE_48MB, B43_OFDM_RATE_54MB,
 	};
+	u16 cells = dev->fw.layout.bsinit_cells ?: 0x17d2;
 	unsigned int i;
 
 	b43_shm_write16(dev, B43_SHM_SHARED, 0x000c, 0x00c0);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_EDCFSTAT, 0x000a);
-	b43_shm_write16(dev, B43_SHM_SHARED, 0x17d2, 0x042b);
-	b43_shm_write16(dev, B43_SHM_SHARED, 0x17d4, 0x0100);
+	b43_shm_write16(dev, B43_SHM_SHARED, cells, 0x042b);
+	b43_shm_write16(dev, B43_SHM_SHARED, cells + 2, 0x0100);
 
 	for (i = 0; i < ARRAY_SIZE(rates); i++) {
 		u8 signal = b43_plcp_get_ratecode_ofdm(rates[i]);
