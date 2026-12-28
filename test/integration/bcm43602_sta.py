@@ -49,6 +49,21 @@ and exits 0.
 three TX chains where macOS writes one or two (chain_fault()): on the
 capture alone, before the SKIP, and on the trace of b43. It exits 1 if the
 row does not fall.
+
+--scan scores the channel switches of the whole driver, against the first
+switches that a capture makes between two chip starts (vfio-boot: channels 2
+to 6 and back to 1). b43 starts the chip and then makes the same switches
+(B43_SCAN of main.c). A switch goes from the MAC suspend before the write of
+the channel to the next MAC enable. Three rows over all the switches, each
+with its own row of --baseline:
+
+  CAPTURE/scan-phy     the PHY, its tables and the radio: cmp_skip.py, added up
+  CAPTURE/scan-d11reg  the D11 registers of whole-d11reg, the same way
+  CAPTURE/scan-values  NOT a score: the PHY registers, table cells and radio
+                       registers that macOS has written since its chip start,
+                       by the value at the end of each switch, end_values()
+
+It needs B43_FW_DIR as --whole does, and prints SKIP without it.
 """
 import argparse
 import collections
@@ -86,7 +101,7 @@ ENABLE = re.compile(r" MAC\.MCTRL +val=0x[0-9a-f]*[13579bdf](\s|$)")
 CHANSPEC = re.compile(r" OBJ\.WR +addr=0x00a0 val=0x([0-9a-f]+) sel=0x10000")
 TABLE = re.compile(r" PHY\.WR +addr=0x000d val=0x([0-9a-f]+)")
 PHYSEL = re.compile(r" (PHY|RAD)\.| MAC\.MCTRL | WRAP\.(RD|WR) +off=0x0408 ")
-RAW = re.compile(r"raw\s+: (\d+)/\d+ = .*\n\s+(\d+) with the wrong value")
+RAW = re.compile(r"raw\s+: (\d+)/(\d+) = .*\n\s+(\d+) with the wrong value")
 
 # --whole. The files that fw.c asks for on core rev 49 with the AC-PHY.
 FW_FILES = ("b43/ucode49.fw", "b43/ac9initvals49.fw", "b43/ac9bsinitvals49.fw")
@@ -113,6 +128,15 @@ CHAIN_WRITE = re.compile(r"(OBJ\.WR\s+addr=0x(05d[68]) val=0x)[0-9a-f]+"
                          r"( sel=0x10000)")
 # The different cells that the memory row lists.
 DIFFERENT_SHOWN = 80
+
+# --scan
+MCTRL = re.compile(r" MAC\.MCTRL +val=0x([0-9a-f]+)")
+PHY_ACCESS = re.compile(r" (PHY|RAD)\.(RD|WR)\s+addr=0x([0-9a-f]+) "
+                        r"val=0x([0-9a-f]+)")
+# B43_PHY_AC_TABLE_ID, _OFFSET and the three data ports: 16-bit entries go
+# through the first one, the 48-bit entries of the TX gain table through the
+# last.
+TABLE_ID, TABLE_OFFSET, TABLE_PORTS = 0x0d, 0x0e, (0x0f, 0x10, 0x11)
 
 
 def find_window(lines, *, first):
@@ -162,9 +186,9 @@ def score(**row):
     return score_counts(**row)[0]
 
 
-def score_counts(*, title, cap, port, window, led_pins, hold):
-    """score(), with the two numbers a baseline row holds: (holds, equal
-    pairs, wrong values)."""
+def score_counts(*, title, cap, port, window, led_pins, hold, show=True):
+    """score(), with the two numbers a baseline row holds and the one the
+    score divides by: (holds, equal pairs, wrong values, all)."""
     res = subprocess.run(
         [sys.executable, os.path.join(UNIT, "cmp_skip.py"), cap, port, window,
          "--board", BOARD, "--bus", "--anchor-values",
@@ -175,11 +199,13 @@ def score_counts(*, title, cap, port, window, led_pins, hold):
     at = next((i for i, l in enumerate(out) if l.startswith("raw ")), None)
     if at is None:
         sys.exit(f"{title}: no score\n{res.stderr}")
-    print(f"== {title}")
-    end = next(i for i, l in enumerate(out) if l == "  end of by kind")
-    print("\n".join(out[at:end]))
+    if show:
+        print(f"== {title}")
+        end = next(i for i, l in enumerate(out) if l == "  end of by kind")
+        print("\n".join(out[at:end]))
     raw = RAW.match("\n".join(out[at:at + 2]))
-    return res.returncode == 0, int(raw.group(1)), int(raw.group(2))
+    return (res.returncode == 0, int(raw.group(1)), int(raw.group(3)),
+            int(raw.group(2)))
 
 
 def block(line):
@@ -398,30 +424,230 @@ def run(*, capture, tmp, baseline, first_start):
     return every and phy
 
 
-def b43_trace(*, binary, oracle, channel, out):
-    """The trace of the whole driver, cut at its first MAC enable after a
-    PHY table select: the MAC enables before it are the microcode start's."""
+def firmware_missing():
+    """Why the whole driver cannot run, or None: the files of FW_FILES."""
+    fw = os.environ.get("B43_FW_DIR")
+    missing = [f for f in FW_FILES
+               if not fw or not os.path.exists(os.path.join(fw, f))]
+    if not missing:
+        return None
+    return ((f"{', '.join(missing)} not in B43_FW_DIR={fw}" if fw else
+             "B43_FW_DIR is not set") +
+            ". The rows need the firmware files of the card's driver, "
+            "which the capture does not hold.")
+
+
+def b43_run(*, oracle, channel, out, scan=""):
+    """The trace of the whole driver as a station on @channel, with the
+    switches of @scan after the start."""
+    subprocess.run(["make", "-s", f"-j{os.cpu_count() or 1}", "-C", HERE,
+                    "BCM63XX=0", "b43-trace"], check=True,
+                   stdout=subprocess.DEVNULL)
     if os.path.exists(out):
         os.remove(out)
     env = dict(os.environ, B43_BOARD=BOARD, B43_READ_ORACLE=oracle,
-               B43_CHANNEL=str(channel), B43_BW="20", B43_TRACE_OUT=out)
-    res = subprocess.run([binary], env=env, capture_output=True, text=True)
+               B43_CHANNEL=str(channel), B43_BW="20", B43_SCAN=scan,
+               B43_TRACE_OUT=out)
+    res = subprocess.run([os.path.join(HERE, "b43-trace")], env=env,
+                         capture_output=True, text=True)
     log = res.stderr.splitlines()
     for step in ("probe", "start"):
         if f"b43-integration: {step}: 0" not in log:
             sys.exit(f"b43-trace exit {res.returncode}, no '{step}: 0':\n" +
                      "\n".join(log[-20:]))
-    port, tables = [], False
     with open(out) as f:
-        for line in f:
-            tables = tables or bool(TABLE.search(line))
-            if tables and ENABLE.search(line):
-                return port
-            port.append(line)
+        return f.readlines()
+
+
+def bring_up(trace):
+    """@trace up to its first MAC enable after a PHY table select: the MAC
+    enables before it are the microcode start's."""
+    tables = False
+    for i, line in enumerate(trace):
+        tables = tables or bool(TABLE.search(line))
+        if tables and ENABLE.search(line):
+            return trace[:i]
     sys.exit("b43-trace: no MAC enable after a PHY table select")
 
 
-def whole(*, capture, tmp, baseline, binary):
+def baseline_key(capture, row):
+    name = os.path.basename(capture).removesuffix("-redacted-ops.txt.gz")
+    folder = os.path.basename(os.path.dirname(os.path.abspath(capture)))
+    return f"{BOARD}/{folder}/{name}/{row}"
+
+
+def write_lines(path, lines):
+    with open(path, "w") as f:
+        f.writelines(lines)
+    return path
+
+
+def print_rows(rows):
+    print("rows of ../unit/baseline.tsv for this run:")
+    for row in rows:
+        print("\t".join(str(v) for v in row))
+
+
+def switch_windows(lines):
+    """[(first index, index after the last, chanspec)] of each MAC suspend to
+    the next MAC enable with a write of the channel in it."""
+    windows, suspend, chanspec = [], None, None
+    for i, line in enumerate(lines):
+        m = CHANSPEC.search(line)
+        if m:
+            chanspec = int(m.group(1), 16)
+            continue
+        m = MCTRL.search(line)
+        if not m:
+            continue
+        if not int(m.group(1), 16) & 1:
+            suspend = i if suspend is None else suspend
+            continue
+        if suspend is not None and chanspec is not None:
+            windows.append((suspend, i + 1, chanspec))
+        suspend = chanspec = None
+    return windows
+
+
+def capture_scan(lines):
+    """The window of the chip start before the first scan, and the
+    switch_windows() that follow up to the next chip start. A start is a window
+    that selects table 0x0a, which macOS does not touch at a switch."""
+    begin, scan = None, []
+    for window in switch_windows(lines):
+        first, last, _ = window
+        if any(t and int(t.group(1), 16) == 0x0a
+               for t in map(TABLE.search, lines[first:last])):
+            if scan:
+                break
+            begin = window
+        elif begin is not None:
+            scan.append(window)
+    if not scan:
+        sys.exit("no channel switch after a chip start in the capture")
+    if any(c & 0xff00 != 0x1000 for *_, c in [begin, *scan]):
+        sys.exit("the scan leaves 2.4 GHz at 20 MHz, which the port has only")
+    if scan[-1][2] != begin[2]:
+        sys.exit("the scan does not end on the channel it began on, as the "
+                 "port's does")
+    return begin, scan
+
+
+def end_values(lines):
+    """{register or table cell: last value written} over @lines.
+
+    A PHY table entry of 16 bits is one access of the first data port, and the
+    offset goes up by one with each. The accesses of the second port are told
+    apart by the offset selected and their number since. Those of the third are
+    left out: the capture has the first of the three accesses of an entry."""
+    values, table, offset, count = {}, None, None, collections.Counter()
+    for line in lines:
+        m = PHY_ACCESS.search(line)
+        if not m:
+            continue
+        bus, access = m.group(1), m.group(2)
+        addr, value = int(m.group(3), 16), int(m.group(4), 16)
+        if bus == "PHY" and addr in (TABLE_ID, TABLE_OFFSET):
+            if access == "WR" and addr == TABLE_ID:
+                table = value
+            elif access == "WR":
+                offset, count = value, collections.Counter()
+            continue
+        if bus == "PHY" and addr in TABLE_PORTS:
+            n = count[addr]
+            count[addr] += 1
+            if offset is None or addr == TABLE_PORTS[2]:
+                continue
+            bus = f"table {table:#x}"
+            addr = (offset + n if addr == TABLE_PORTS[0] else
+                    (offset, addr, n))
+        if access == "WR":
+            values[bus, addr] = value
+    return values
+
+
+def scan(*, capture, tmp, baseline):
+    with gzip.open(capture, "rt") as f:
+        lines = f.readlines()
+    begin, theirs = capture_scan(lines)
+    channels = [c & 0xff for *_, c in theirs]
+    print(f"chip start on channel {begin[2] & 0xff}, then switches to " +
+          ", ".join(map(str, channels)))
+    missing = firmware_missing()
+    if missing:
+        print(f"SKIP channel switches: {missing}")
+        return True
+
+    # The scan of main.c goes back to the first channel by itself.
+    port = b43_run(oracle=write_lines(os.path.join(tmp, "cap.m2o"), lines),
+                   channel=begin[2] & 0xff,
+                   scan=",".join(map(str, channels[:-1])),
+                   out=os.path.join(tmp, "b43.trace"))
+    ours = switch_windows(port)[-len(theirs):]
+    if [c & 0xff for *_, c in ours] != channels:
+        sys.exit("b43-trace switched to " +
+                 ", ".join(str(c & 0xff) for *_, c in ours))
+
+    parts = (("phy", "PHY and radio"), ("d11reg", "D11 registers"))
+    total = collections.Counter()
+    differs = collections.Counter()
+    print("== channel switches, equal / all operations of cmp_skip.py, then "
+          "the values at the end")
+    for n, ((a, b, _), (c, d, _)) in enumerate(zip(theirs, ours)):
+        window = ":".join(OP.match(lines[i]).group(1) for i in (a, b - 1))
+        text = []
+        for part, title in parts:
+            files = [write_lines(os.path.join(tmp, f"{side}.{n}.{part}"),
+                                 [l for l in ls if block(l) == part])
+                     for side, ls in (("cap", lines[a:b]), ("port", port[c:d]))]
+            _, equal, wrong, every = score_counts(
+                title=f"switch to channel {channels[n]}, {title}",
+                cap=files[0], port=files[1], window=window, led_pins="0",
+                hold=[], show=False)
+            total.update({(part, "equal"): equal, (part, "wrong"): wrong,
+                          (part, "all"): every})
+            text.append(f"{title} {equal}/{every} = {equal / every:.2%}")
+        # From the chip start on both sides: b43 writes much more in a switch
+        # than macOS, and must leave that right too.
+        macos, b43 = end_values(lines[begin[0]:b]), end_values(port[:d])
+        kinds = collections.Counter()
+        for cell, value in macos.items():
+            kind = ("only macOS" if cell not in b43 else
+                    "equal" if b43[cell] == value else "different")
+            kinds[kind] += 1
+            if kind != "equal":
+                differs[cell] += 1
+        total.update({("values", k): v for k, v in kinds.items()})
+        print(f"to channel {channels[n]:2d}, ops {window}: " +
+              ", ".join(text) + f"; {kinds['equal']} equal, "
+              f"{kinds['different']} different, "
+              f"{kinds['only macOS']} only macOS")
+
+    rows, holds = [], True
+    for part, title in parts:
+        equal, wrong = total[part, "equal"], total[part, "wrong"]
+        every = total[part, "all"]
+        print(f"{title:16s}: {equal}/{every} = {equal / every:.2%}, "
+              f"{wrong} with the wrong value")
+        rows.append((baseline_key(capture, f"scan-{part}"), equal, wrong))
+    print("values at the end: " + ", ".join(
+        f"{total['values', k]} {k}"
+        for k in ("equal", "different", "only macOS")))
+    rows.append((baseline_key(capture, "scan-values"),
+                 total["values", "equal"], total["values", "different"]))
+    always = [c for c, n in differs.items() if n == len(theirs)]
+    print("not equal after each switch: " + ", ".join(
+        f"{bus} {addr:#x}" if isinstance(addr, int) else
+        f"{bus} {addr[0]:#x} port {addr[1]:#x} number {addr[2]}"
+        for bus, addr in sorted(always, key=str)))
+    for key, equal, wrong in rows:
+        holds = hold_cells(baseline=baseline, key=key, equal=equal,
+                           different=wrong) and holds
+    print_rows(rows)
+    return holds
+
+
+def whole(*, capture, tmp, baseline):
     with gzip.open(capture, "rt") as f:
         lines = f.readlines()
     start, end, _, chanspec = find_window(lines, first=True)
@@ -452,44 +678,26 @@ def whole(*, capture, tmp, baseline, binary):
         port=[l for l, k, n in zip(lines, kinds, ops)
               if k == "d11mem" and n is not None and n <= settled])
 
-    fw = os.environ.get("B43_FW_DIR")
-    missing = [f for f in FW_FILES
-               if not fw or not os.path.exists(os.path.join(fw, f))]
+    missing = firmware_missing()
     if missing:
-        print("SKIP whole driver: " +
-              (f"{', '.join(missing)} not in B43_FW_DIR={fw}" if fw else
-               "B43_FW_DIR is not set") +
-              ". The rows need the firmware files of the card's driver, "
-              "which the capture does not hold.")
+        print(f"SKIP whole driver: {missing}")
         return fault
 
-    def path(name):
-        return os.path.join(tmp, name)
-
     def write(name, text):
-        with open(path(name), "w") as f:
-            f.writelines(text)
-        return path(name)
+        return write_lines(os.path.join(tmp, name), text)
 
-    if binary is None:
-        binary = os.path.join(HERE, "b43-trace")
-        subprocess.run(["make", "-s", f"-j{os.cpu_count() or 1}", "-C", HERE,
-                        "BCM63XX=0", "b43-trace"], check=True,
-                       stdout=subprocess.DEVNULL)
-    port = b43_trace(binary=binary, oracle=write("cap.m2o", lines),
-                     channel=channel, out=path("b43.trace"))
-    name = os.path.basename(capture).removesuffix("-redacted-ops.txt.gz")
-    folder = os.path.basename(os.path.dirname(os.path.abspath(capture)))
+    port = bring_up(b43_run(oracle=write("cap.m2o", lines), channel=channel,
+                            out=os.path.join(tmp, "b43.trace")))
     rows, holds = [], True
 
     def key(part):
-        return f"{BOARD}/{folder}/{name}/whole-{part}"
+        return baseline_key(capture, f"whole-{part}")
 
     # The LED pins only move cmp_skip.py's perimeter line, which score()
     # does not print.
     for part, title in (("phy", "PHY and radio"),
                         ("d11reg", "D11 registers")):
-        ok, equal, wrong = score_counts(
+        ok, equal, wrong, _ = score_counts(
             title=f"whole driver, {title}",
             cap=write(f"cap.{part}",
                       [l for l, k in zip(lines, kinds) if k == part]),
@@ -515,9 +723,7 @@ def whole(*, capture, tmp, baseline, binary):
     print(f"                  against the capture at op {end}, its first MAC "
           f"enable, not held: {total['equal']} equal, "
           f"{total['different']} different")
-    print("rows of ../unit/baseline.tsv for this run:")
-    for row in rows:
-        print("\t".join(str(v) for v in row))
+    print_rows(rows)
     return holds and fault
 
 
@@ -532,17 +738,20 @@ def main():
     ap.add_argument("--whole", action="store_true",
                     help="score the whole driver, in three rows (default "
                          "capture: vfio-boot of vfio-sta-2g6-20)")
+    ap.add_argument("--scan", action="store_true",
+                    help="score the channel switches of the whole driver "
+                         "(default capture: as --whole)")
     args = ap.parse_args()
-    if args.whole and args.first:
-        ap.error("--whole always scores the first bring-up")
+    if args.whole + args.first + args.scan > 1:
+        ap.error("--first, --whole and --scan exclude each other")
     capture = args.capture or os.path.join(
         paths.TRACES, DEFAULT.replace("vfio-sta-r", "vfio-boot-r")
-        if args.whole else DEFAULT)
+        if args.whole or args.scan else DEFAULT)
 
     def scores(tmp):
-        if args.whole:
-            return whole(capture=capture, tmp=tmp, baseline=args.baseline,
-                         binary=None)
+        if args.whole or args.scan:
+            return (whole if args.whole else scan)(
+                capture=capture, tmp=tmp, baseline=args.baseline)
         return run(capture=capture, tmp=tmp, baseline=args.baseline,
                    first_start=args.first)
 
