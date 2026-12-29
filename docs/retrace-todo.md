@@ -1282,6 +1282,9 @@ at 20 MHz, and any capture of a second board.
   80 MHz and channel 40 at 40 MHz. Bits 14 and 15 of `0x030f` for the
   primaries 40, 44 and 48 at 80 MHz, and `0x0d32` for channel 36 at 40 MHz,
   follow from these two. Next: a capture of one of them.
+- **Channels 149 to 165 at 40 MHz,** and the primaries 153, 157 and 161 at
+  80 MHz, follow from channels 36 to 48. The captures have the five channels at
+  20 MHz and channel 149 at 80 MHz. Next: a capture of one of them.
 - **The CRS threshold of a later setup at 80 MHz.** macOS writes `0x3d` at the
   first one and `0x43` at the others of `vfio-sta-5g36-80` and
   `vfio-sta-5g149-80`. The driver writes `0x3d` each time, as on rev 1, until
