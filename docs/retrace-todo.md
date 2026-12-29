@@ -1282,6 +1282,9 @@ at 20 MHz, and any capture of a second board.
   80 MHz and channel 40 at 40 MHz. Bits 14 and 15 of `0x030f` for the
   primaries 40, 44 and 48 at 80 MHz, and `0x0d32` for channel 36 at 40 MHz,
   follow from these two. Next: a capture of one of them.
+- **Channels 149 to 165 at 40 MHz,** and the primaries 153, 157 and 161 at
+  80 MHz, follow from channels 36 to 48. The captures have the five channels at
+  20 MHz and channel 149 at 80 MHz. Next: a capture of one of them.
 - **TX power on 5 GHz has the limits of the other AC-PHY chips,** so the
   target differs from that of macOS.
 - **The layout of `pdoffsetcck`,** five bits per core in entry 17 of table
