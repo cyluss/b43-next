@@ -99,7 +99,10 @@ jobs:
       - name: phy_ac
         run: |
           test/linked.sh TRACES bcm4360-rev3/r7000/traces \
-            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
+            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20 \
+            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-5g36-40 \
+            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-5g36-80 \
+            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-5g149-80
           test/linked.sh TRACE_TOOLS src
           make -j4 -O -C test/unit gate-ac-rev1 gate-ac-rev18
       - run: make -j4 -C test/integration b43-trace
@@ -112,7 +115,10 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           test/linked.sh TRACES bcm4360-rev3/r7000/traces \
-            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
+            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20 \
+            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-5g36-40 \
+            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-5g36-80 \
+            bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-5g149-80
           test/linked.sh TRACE_TOOLS src
       - run: |
           make -j4 -O -C test/unit gate-ac-rev1 gate-ac-rev18 \
