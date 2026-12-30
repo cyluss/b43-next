@@ -5036,7 +5036,11 @@ static bool b43_tx_pull(struct b43_wldev *dev, bool ofdm_op)
 /*
  * Release the frames that wait for a dozing station in mac80211's TX
  * queues and in t->queue for a PS-Poll or a U-APSD service period. They
- * go out singly and in order from the VO queue. mac80211 asks from its RX
+ * go out singly, from the queue of their own access category:
+ * ieee80211_tx_dequeue() charged their airtime there, and the TX status takes
+ * it back from the skb's queue mapping. One release takes frames of one access
+ * category, as the last frame ends the service period and two rings have no
+ * common order. MOREDATA announces the others. mac80211 asks from its RX
  * path, which b43 runs outside wl->mutex (b43_rx_deliver()), so the TX work
  * does it, under wl->mutex like the rest of the TX A-MPDU state. mac80211
  * asks for no other release before this one's service period ends.
@@ -5049,11 +5053,8 @@ b43_op_release_buffered_frames(struct ieee80211_hw *hw,
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	struct b43_sta *bsta = (struct b43_sta *)sta->drv_priv;
-	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
 	u32 req = B43_PS_RELEASE_VALID;
 
-	if (!dev || !b43_ampdu_tx_host(dev))
-		return;
 	req |= FIELD_PREP(B43_PS_RELEASE_TIDS, tids);
 	req |= FIELD_PREP(B43_PS_RELEASE_FRAMES, min(nframes, 255));
 	if (reason == IEEE80211_FRAME_RELEASE_UAPSD)
@@ -5079,7 +5080,7 @@ static void b43_ps_release_sta(void *data, struct ieee80211_sta *sta)
 	struct ieee80211_hdr *hdr;
 	struct sk_buff *skb;
 	unsigned long count;
-	int tid;
+	int tid, ac = -1;
 
 	if (!req)
 		return;
@@ -5089,12 +5090,13 @@ static void b43_ps_release_sta(void *data, struct ieee80211_sta *sta)
 
 		if (!(tids & BIT(tid)))
 			continue;
-		while (nframes) {
+		while (nframes && (ac < 0 || sta->txq[tid]->ac == ac)) {
 			skb = b43_ampdu_tx_dequeue(t);
 			if (!skb)
 				skb = ieee80211_tx_dequeue(hw, sta->txq[tid]);
 			if (!skb)
 				break;
+			ac = sta->txq[tid]->ac;
 			__skb_queue_tail(&frames, skb);
 			nframes--;
 		}
@@ -5112,8 +5114,9 @@ static void b43_ps_release_sta(void *data, struct ieee80211_sta *sta)
 	skb_queue_walk(&frames, skb) {
 		info = IEEE80211_SKB_CB(skb);
 		hdr = (struct ieee80211_hdr *)skb->data;
+		/* It goes out singly, the AC would put it in an A-MPDU. */
+		info->flags &= ~IEEE80211_TX_CTL_AMPDU;
 		info->control.flags |= IEEE80211_TX_CTRL_PS_RESPONSE;
-		skb_set_queue_mapping(skb, IEEE80211_AC_VO);
 		if (!skb_queue_is_last(&frames, skb) || more_data)
 			hdr->frame_control |=
 				cpu_to_le16(IEEE80211_FCTL_MOREDATA);
@@ -5130,7 +5133,7 @@ static void b43_ps_release_sta(void *data, struct ieee80211_sta *sta)
 	    ieee80211_is_data_qos(hdr->frame_control))
 		*ieee80211_get_qos_ctl(hdr) |= IEEE80211_QOS_CTL_EOSP;
 	while ((skb = __skb_dequeue(&frames)))
-		skb_queue_tail(&wl->tx_queue[IEEE80211_AC_VO], skb);
+		skb_queue_tail(&wl->tx_queue[ac], skb);
 }
 
 /* The releases b43_op_release_buffered_frames() asked for. Called under
