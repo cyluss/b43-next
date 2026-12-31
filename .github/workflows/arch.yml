@@ -1,0 +1,50 @@
+# Builds the 5 GHz commits of the BCM43602 for two 32-bit targets, with -Werror and the 1024-byte frame limit.
+# A test branch of the fork, not for upstream.
+name: arch
+on:
+  push:
+    branches: [ci/520-32bit-builds]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { arch: arm, cross: arm-linux-gnueabihf, config: multi_v7_defconfig, commits: 7 }
+          - { arch: mips, cross: mips-linux-gnu, config: bmips_be_defconfig, commits: 1 }
+    name: ${{ matrix.target.arch }}
+    env:
+      ARCH: ${{ matrix.target.arch }}
+      CROSS_COMPILE: ${{ matrix.target.cross }}-
+      KSRC: /tmp/linux
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 10
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-${{ matrix.target.cross }} bc flex bison libelf-dev libgmp-dev libmpc-dev
+          git clone -q --depth 1 --branch v6.18 https://github.com/torvalds/linux "$KSRC"
+          cd "$KSRC"
+          make ${{ matrix.target.config }}
+          scripts/config --set-val FRAME_WARN 1024 -e MODULES -e PCI -e WIRELESS -e WLAN -m CFG80211 -m MAC80211 -e WLAN_VENDOR_BROADCOM -m B43 -m CORDIC
+          make -j4 olddefconfig modules_prepare
+          grep '^CONFIG_FRAME_WARN=1024$' .config
+          grep '^CONFIG_MAC80211=m$' .config
+          grep '^CONFIG_PCI=y$' .config
+          grep -c '^CONFIG_64BIT=y$' .config && exit 1 || true
+      - run: |
+          for c in $(git rev-list --reverse -n ${{ matrix.target.commits }} HEAD~1); do
+            git clean -fdxq
+            git checkout -q "$c"
+            echo "== $(git log -1 --format='%h %s')"
+            make -j4 BUILD= KCFLAGS=-Werror KBUILD_MODPOST_WARN=1 B43_NEXT_BCM43602=y > /tmp/build.log 2>&1 || { tail -n 60 /tmp/build.log; exit 1; }
+            grep -i -e 'warning' -e 'undefined' /tmp/build.log | head -n 20 || true
+            file $(find . -name 'b43-next.ko') | grep 'ELF 32-bit'
+            for s in __aeabi_uldivmod __aeabi_ldivmod __udivdi3 __divdi3; do
+              if ${CROSS_COMPILE}nm "$(find . -name 'b43-next.ko')" | grep " U $s$"; then exit 1; fi
+            done
+          done
