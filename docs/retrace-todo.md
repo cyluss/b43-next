@@ -1291,8 +1291,11 @@ at 20 MHz, and any capture of a second board.
   first one and `0x43` at the others of `vfio-sta-5g36-80` and
   `vfio-sta-5g149-80`. The driver writes `0x3d` each time, as on rev 1, until
   the next noise sample. Next: line the writes up with the noise samples.
-- **TX power on 5 GHz has the limits of the other AC-PHY chips,** so the
-  target differs from that of macOS.
+- **The TX power target of channels 36 to 48 comes from one country.** macOS
+  writes 52, 49 and 50 at 20, 40 and 80 MHz in `vfio-sta-5g36-40` and
+  `vfio-sta-5g36-80`, and 66 on the scans of `vfio-sta-5g149-80`. The chain
+  masks and the legacy rates on 5 GHz have the limits of the other AC-PHY
+  chips. Next: compare `0x05d6` and the per-rate block with these captures.
 - **The layout of `pdoffsetcck`,** five bits per core in entry 17 of table
   `0x21`, was found after the value was known. Whether the bits are signed is
   not known either. A second board would confirm or disprove it.
