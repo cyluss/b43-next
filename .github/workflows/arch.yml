@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - { arch: arm, cross: arm-linux-gnueabihf, config: multi_v7_defconfig, commits: 7 }
+          - { arch: arm, cross: arm-linux-gnueabihf, config: multi_v7_defconfig, commits: 9 }
           - { arch: mips, cross: mips-linux-gnu, config: bmips_be_defconfig, commits: 1 }
     name: ${{ matrix.target.arch }}
     env:
@@ -30,21 +30,28 @@ jobs:
           git clone -q --depth 1 --branch v6.18 https://github.com/torvalds/linux "$KSRC"
           cd "$KSRC"
           make ${{ matrix.target.config }}
-          scripts/config --set-val FRAME_WARN 1024 -e MODULES -e PCI -e WIRELESS -e WLAN -m CFG80211 -m MAC80211 -e WLAN_VENDOR_BROADCOM -m B43 -m CORDIC
+          scripts/config --set-val FRAME_WARN 1024 -e MODULES -e PCI -e WIRELESS -e WLAN -m CFG80211 -m MAC80211 -e WLAN_VENDOR_BROADCOM -m B43 -m CORDIC -e EXPERT -e CFG80211_CERTIFICATION_ONUS
           make -j4 olddefconfig modules_prepare
           grep '^CONFIG_FRAME_WARN=1024$' .config
           grep '^CONFIG_MAC80211=m$' .config
           grep '^CONFIG_PCI=y$' .config
+          grep '^CONFIG_CFG80211_CERTIFICATION_ONUS=y$' .config
           grep -c '^CONFIG_64BIT=y$' .config && exit 1 || true
       - run: |
-          for c in $(git rev-list --reverse -n ${{ matrix.target.commits }} HEAD~1); do
+          head=347a5d8592dd2c5ed23a3e6fd11b73e518ebe744
+          git fetch -q --depth 12 origin "$head"
+          build() {
             git clean -fdxq
-            git checkout -q "$c"
-            echo "== $(git log -1 --format='%h %s')"
-            make -j4 BUILD= KCFLAGS=-Werror KBUILD_MODPOST_WARN=1 B43_NEXT_BCM43602=y > /tmp/build.log 2>&1 || { tail -n 60 /tmp/build.log; exit 1; }
+            git checkout -q "$1"
+            echo "== $(git log -1 --format='%h %s') $2"
+            make -j4 BUILD= KCFLAGS=-Werror KBUILD_MODPOST_WARN=1 B43_NEXT_BCM43602=y $2 > /tmp/build.log 2>&1 || { tail -n 60 /tmp/build.log; exit 1; }
             grep -i -e 'warning' -e 'undefined' /tmp/build.log | head -n 20 || true
             file $(find . -name 'b43-next.ko') | grep 'ELF 32-bit'
             for s in __aeabi_uldivmod __aeabi_ldivmod __udivdi3 __divdi3; do
               if ${CROSS_COMPILE}nm "$(find . -name 'b43-next.ko')" | grep " U $s$"; then exit 1; fi
             done
-          done
+          }
+          list=$(git rev-list --reverse -n ${{ matrix.target.commits }} "$head")
+          test "$(echo "$list" | wc -l)" = ${{ matrix.target.commits }}
+          for c in $list; do build "$c" ""; done
+          build "$head" B43_NEXT_DFS=y
