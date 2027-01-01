@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Run the controller restart of main.c: one that works, one that fails, and
- * one while the device is down. Then remove the device.
+ * Run the controller restart of main.c with a model of the shared memory and
+ * the address match table. The memory must be the same before and after it.
+ * Then run it while the device is down, and remove the device.
  */
 #include <assert.h>
 #include <stdbool.h>
@@ -157,6 +158,19 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	return 0;
 }
 
+static struct ieee80211_key_conf keys[4] = {
+	{ .keylen = 16, .key = "first AP group" },
+	{ .keylen = 16, .key = "station A", .flags = IEEE80211_KEY_FLAG_PAIRWISE },
+	{ .keylen = 16, .key = "second AP group" },
+	{ .keylen = 16, .key = "station B", .flags = IEEE80211_KEY_FLAG_PAIRWISE },
+};
+
+static void set_key(struct b43_wldev *dev, int index, int n, const u8 *addr)
+{
+	assert(!b43_key_write(dev, index, B43_SEC_ALGO_AES, keys[n].key,
+			      keys[n].keylen, addr, &keys[n]));
+}
+
 /* How often a restart loads the configuration */
 static unsigned int restart_loads(struct b43_wldev *dev)
 {
@@ -167,6 +181,9 @@ static unsigned int restart_loads(struct b43_wldev *dev)
 
 int main(void)
 {
+	static const u8 zero[ETH_ALEN], a[ETH_ALEN] = { 2, 1 }, b[ETH_ALEN] = { 2, 2 };
+	static u16 shared_before[ARRAY_SIZE(shared)];
+	static u32 rows_before[ARRAY_SIZE(rows)];
 	static struct ieee80211_hw hw;
 	static struct ieee80211_vif vif;
 	static struct b43_bus_dev bus = { .core_rev = 42 };
@@ -183,8 +200,24 @@ int main(void)
 	b43_wireless_core_init(&dev);
 	b43_wireless_core_start(&dev);
 
+	/* As b43_op_set_key() does for two APs. Then station A leaves. */
+	set_key(&dev, 1, 0, NULL);
+	set_key(&dev, -1, 1, a);
+	set_key(&dev, -1, 2, zero);
+	set_key(&dev, -1, 3, b);
+	b43_key_clear(&dev, keys[1].hw_key_idx);
+	assert(keys[2].hw_key_idx == 5 && keys[3].hw_key_idx == 6);
+	assert(rows[3] == (u32)B43_AMT_F_KEY << 16);
+	memcpy(shared_before, shared, sizeof(shared));
+	memcpy(rows_before, rows, sizeof(rows));
+
 	assert(restart_loads(&dev) == 1);
 	assert(dev.status == B43_STAT_STARTED);
+	assert(rows[3] == (u32)B43_AMT_F_KEY << 16);
+	assert(keys[0].hw_key_idx == 1 && keys[2].hw_key_idx == 5);
+	assert(keys[3].hw_key_idx == 6);
+	assert(!memcmp(rows_before, rows, sizeof(rows)));
+	assert(!memcmp(shared_before, shared, sizeof(shared)));
 	assert(!warnings);
 
 	/* A restart that fails, and one that waited behind it */
