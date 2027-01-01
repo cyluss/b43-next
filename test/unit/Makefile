@@ -163,11 +163,15 @@ build/txstatus_test: txstatus_test.c build/txstatus.inc build/txstatus_struct.in
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
 # The functions of dma.c that dma_ring_test runs.
-DMA_FUNCS := op64_slot_index op64_get_current_rxslot op64_set_current_rxslot \
-             next_slot prev_slot b43_dma_rx_give b43_dma_rx
+DMA_FUNCS := op64_idx2desc op64_slot_index op64_get_current_rxslot \
+             op64_set_current_rxslot next_slot prev_slot b43_dma_rx_give \
+             unmap_descbuffer_attrs unmap_descbuffer b43_txhdr_is_coherent \
+             unmap_tx_descbuffer free_descriptor_buffer free_all_descbuffers \
+             first_used_slot dma_tx_unwind b43_dma_ampdu_complete b43_dma_rx
 
 build/dma_ring.inc: $(B43)/dma.c | build
 	awk -v names=" $(DMA_FUNCS) " ' \
+		/^#define TX_SLOTS_MIN[[:space:]]/ { print } \
 		/^ *[a-z].*\(/ { name = $$0; sub(/\(.*/, "", name); \
 			sub(/.*[ *]/, "", name); \
 			if (index(names, " " name " ")) on = 1 } \
@@ -181,8 +185,9 @@ build/dma_ring_h.inc: $(B43)/dma.h $(B43)/xmit.h $(B43)/b43.h | build
 		-e '/^\/\* txstatus supp_reason values/,/^};/p' $(B43)/xmit.h >> $@
 	sed '/^#include/d' $(B43)/dma.h >> $@
 
+# b43_dma_ampdu_complete() sets a variable that it does not read.
 build/dma_ring_test: dma_ring_test.c build/dma_ring.inc build/dma_ring_h.inc
-	$(CC) -Wall -Werror -Ibuild $< -o $@
+	$(CC) -Wall -Werror -Wno-unused-but-set-variable -Ibuild $< -o $@
 
 check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test build/txstatus_test build/dma_ring_test
 	./build/mac_suspend_test
