@@ -162,11 +162,34 @@ build/txstatus_struct.inc: $(B43)/xmit.h $(B43)/b43.h | build
 build/txstatus_test: txstatus_test.c build/txstatus.inc build/txstatus_struct.inc
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test build/txstatus_test
+# The functions of dma.c that dma_ring_test runs.
+DMA_FUNCS := op64_slot_index op64_get_current_rxslot op64_set_current_rxslot \
+             next_slot prev_slot b43_dma_rx_give b43_dma_rx
+
+build/dma_ring.inc: $(B43)/dma.c | build
+	awk -v names=" $(DMA_FUNCS) " ' \
+		/^ *[a-z].*\(/ { name = $$0; sub(/\(.*/, "", name); \
+			sub(/.*[ *]/, "", name); \
+			if (index(names, " " name " ")) on = 1 } \
+		on { print } \
+		/^\}/ { on = 0 }' $< > $@
+
+build/dma_ring_h.inc: $(B43)/dma.h $(B43)/xmit.h $(B43)/b43.h | build
+	awk '/^#define B43_PHYTYPE_HT[[:space:]]/' $(B43)/b43.h > $@
+	sed -n -e '/^#define B43_TXH_AC_RATES[[:space:]]/p' \
+		-e '/^struct b43_txstatus {/,/^};/p' \
+		-e '/^\/\* txstatus supp_reason values/,/^};/p' $(B43)/xmit.h >> $@
+	sed '/^#include/d' $(B43)/dma.h >> $@
+
+build/dma_ring_test: dma_ring_test.c build/dma_ring.inc build/dma_ring_h.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test build/txstatus_test build/dma_ring_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
 	./build/beacon_tpl_test
 	./build/txstatus_test
+	./build/dma_ring_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null
